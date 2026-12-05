@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -33,7 +34,7 @@ namespace lume {
 namespace {
 
 struct StringHash {
-  using is_transparent = void;
+  using is_transparent = void;  // NOLINT(readability-identifier-naming)
 
   auto operator()(std::string_view value) const noexcept -> std::size_t {
     return std::hash<std::string_view>{}(value);
@@ -45,7 +46,7 @@ struct StringHash {
 };
 
 struct StringEqual {
-  using is_transparent = void;
+  using is_transparent = void;  // NOLINT(readability-identifier-naming)
 
   auto operator()(std::string_view left, std::string_view right) const noexcept -> bool {
     return left == right;
@@ -56,7 +57,7 @@ using TextCache = std::unordered_map<std::string, std::string, StringHash, Strin
 
 auto ToByte(float value) -> std::uint8_t {
   const float clamped = std::clamp(value, 0.0F, 1.0F);
-  return static_cast<std::uint8_t>(clamped * 255.0F + 0.5F);
+  return static_cast<std::uint8_t>(std::lround((clamped * 255.0F)));
 }
 
 auto ToTgfxColor(const Color& color) -> tgfx::Color {
@@ -93,6 +94,7 @@ struct NativeWindow::Impl {
   tgfx::Canvas* canvas = nullptr;
   std::shared_ptr<tgfx::Typeface> typeface;
   TextCache text_cache;
+  tgfx::Paint paint;
   int surface_width = 0;
   int surface_height = 0;
 };
@@ -207,17 +209,16 @@ auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
 
 void NativeWindow::DrawRect(const Rect& rect, const Color& color) {
   if (impl_ != nullptr && impl_->canvas != nullptr) {
-    tgfx::Paint paint;
-    paint.setColor(ToTgfxColor(color));
-    impl_->canvas->drawRect(ToTgfxRect(rect), paint);
+    impl_->paint.setColor(ToTgfxColor(color));
+    impl_->canvas->drawRect(ToTgfxRect(rect), impl_->paint);
   }
 }
 
 void NativeWindow::DrawRRect(const Rect& rect, const Color& color, float radius) {
   if (impl_ != nullptr && impl_->canvas != nullptr) {
-    tgfx::Paint paint;
-    paint.setColor(ToTgfxColor(color));
-    impl_->canvas->drawRRect(tgfx::RRect::MakeRectXY(ToTgfxRect(rect), radius, radius), paint);
+    impl_->paint.setColor(ToTgfxColor(color));
+    impl_->canvas->drawRRect(tgfx::RRect::MakeRectXY(ToTgfxRect(rect), radius, radius),
+                             impl_->paint);
   }
 }
 
@@ -226,8 +227,7 @@ void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float
   if (impl_ == nullptr || impl_->canvas == nullptr || impl_->typeface == nullptr) {
     return;
   }
-  tgfx::Paint paint;
-  paint.setColor(ToTgfxColor(color));
+  impl_->paint.setColor(ToTgfxColor(color));
   const tgfx::Font font(impl_->typeface, font_size);
   auto cached = impl_->text_cache.find(text);
   if (cached == impl_->text_cache.end()) {
@@ -238,7 +238,7 @@ void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float
     std::string value{text};
     cached = impl_->text_cache.emplace(std::move(key), std::move(value)).first;
   }
-  impl_->canvas->drawSimpleText(cached->second, origin.x, origin.y, font, paint);
+  impl_->canvas->drawSimpleText(cached->second, origin.x, origin.y, font, impl_->paint);
 }
 
 void NativeWindow::EndFrame() {

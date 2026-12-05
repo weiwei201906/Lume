@@ -10,14 +10,25 @@ The backend is recorded in `thirdparty/_install/lume_backend.txt`, which
 | --- | --- | --- |
 | Windows | OpenGL / WGL | default, CI-tested |
 | Linux | OpenGL ES / EGL + X11 | default, CI-tested |
-| Windows | Vulkan | adapter implemented; build recipe below |
-| Windows | D3D12 | adapter implemented; build recipe below |
+| Windows | Vulkan | builds and runs with the pinned payloads |
+| Windows | D3D12 | builds and runs with the pinned payloads |
 | macOS | OpenGL / CGL | adapter shell under `platform/macos.mm` |
 | macOS | Metal | explicit opt-in; needs the shader payload |
 
 Linux Vulkan is not available in the current Tgfx revision: `VulkanWindow` has
 Win32, Android, and OHOS constructors but no X11 surface constructor. Linux
 therefore stays on EGL/OpenGL.
+
+## Verified locally
+
+The Windows Vulkan and D3D12 paths were built with the pinned payloads and the
+MinGW GCC 16.1.0 toolchain. Both `LUME_BACKEND=vulkan` and
+`LUME_BACKEND=d3d12` produced a `lume_demo` that started the render thread and
+exited cleanly after `--max_frames=3`.
+
+The MinGW prelude at `thirdparty/shims/mingw_prelude.h` is required for both
+paths: Tgfx assumes the Microsoft SDK include order, while MinGW's
+`<basetyps.h>`/`<rpc.h>` define macros that collide with Tgfx identifiers.
 
 ## Why extra payloads are needed
 
