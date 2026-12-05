@@ -66,6 +66,12 @@ if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then
   else
     CMAKE_ARGS+=(-DCMAKE_MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}")
   fi
+  if [[ "${BACKEND}" == "d3d12" ]]; then
+    DCOMP_LIB="$("${CXX:-g++}" -print-file-name=libdcomp.a 2>/dev/null || true)"
+    if [[ -f "${DCOMP_LIB}" ]]; then
+      CMAKE_ARGS+=(-DDCOMP_LIB="${DCOMP_LIB}")
+    fi
+  fi
 fi
 
 cmake "${CMAKE_ARGS[@]}"
