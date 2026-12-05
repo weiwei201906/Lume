@@ -102,6 +102,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     coroutines_.BeginFrame(
         std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time.time_since_epoch()));
     (void)coroutines_.RunReady(256);
+    root->Layout(viewport_width, viewport_height);
 
     frame->commands.clear();
     frame->number = frame_number++;

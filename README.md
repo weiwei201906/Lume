@@ -97,7 +97,7 @@ src/
   render/     command stream and resource handles
   layout/     Taitank wrapper
   text/       FreeType CPU text metrics
-  widget/     widgets, tree, widget registry
+  widget/     base Widget, registry, Row/Column/Text/Button modules
   animation/  tickers, controllers, curves (planned)
   gesture/    events, hit testing, recognizers (planned)
   engine/     state machine, message loop, render thread

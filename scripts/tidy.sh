@@ -68,6 +68,7 @@ strip_source() {
   sed -E \
     -e '/^[[:space:]]*module[[:space:]]*;/d' \
     -e '/^[[:space:]]*(export[[:space:]]+)?module[[:space:]]+[A-Za-z0-9_.:]+[[:space:]]*;/d' \
+    -e '/^[[:space:]]*export[[:space:]]+import[[:space:]]+[A-Za-z0-9_.:]+[[:space:]]*;/d' \
     -e '/^[[:space:]]*import[[:space:]]+[A-Za-z0-9_.:]+[[:space:]]*;/d' \
     -e 's/^[[:space:]]*export[[:space:]]+//' \
     "$1"
@@ -84,6 +85,11 @@ MODULES=(
   src/layout/layout.cppm
   src/text/text.cppm
   src/widget/widget.cppm
+  src/widget/row.cppm
+  src/widget/column.cppm
+  src/widget/text.cppm
+  src/widget/button.cppm
+  src/widget/defaults.cppm
   src/animation/animation.cppm
   src/gesture/gesture.cppm
   src/engine/state.cppm
@@ -97,6 +103,9 @@ IMPLEMENTATIONS=(
   src/layout/layout.cpp
   src/text/text.cpp
   src/widget/widget.cpp
+  src/widget/text.cpp
+  src/widget/button.cpp
+  src/widget/defaults.cpp
   src/animation/animation.cpp
   src/gesture/gesture.cpp
   src/engine/render_thread.cpp

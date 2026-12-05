@@ -11,7 +11,7 @@ export import lume.foundation;
 export import lume.render;
 export import lume.layout;
 export import lume.text;
-export import lume.widget;
+export import lume.widget.defaults;
 export import lume.animation;
 export import lume.gesture;
 export import lume.engine;

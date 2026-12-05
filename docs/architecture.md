@@ -89,7 +89,12 @@ lume.foundation          SPSC ring, semaphore, Task, scheduler
 lume.render              command stream, display list, resources
 lume.layout              Taitank wrapper, constraints, layout tree
 lume.text                FreeType CPU text metrics (layout thread)
-lume.widget              Widget, Element, ElementTree, BuildContext
+lume.widget              Widget base and WidgetRegistry
+lume.widget.row          Row flex container (Taitank)
+lume.widget.column       Column flex container (Taitank)
+lume.widget.text         Text widget
+lume.widget.button       Button widget
+lume.widget.defaults     re-exports the concrete widgets and registration
 lume.animation           Ticker, AnimationController, curves
 lume.gesture             events, hit testing, recognizers, arena
 lume.engine              state machine, frame scheduler, engine loop

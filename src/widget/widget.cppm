@@ -1,9 +1,13 @@
-// Widgets, the element-like tree, layout synchronization, and painting.
+// Widget base class and the application-level widget registry.
 //
 // Ownership: a parent owns its children with shared_ptr. A child points back
 // with weak_ptr, so the tree has no ownership cycles. Each widget owns one
 // LayoutNode; Taitank stores raw parent/child links, which are valid for as
 // long as the widget tree is alive.
+//
+// Concrete widgets live in their own modules (lume.widget.row,
+// lume.widget.column, lume.widget.text, lume.widget.button) and are re-exported
+// by lume.widget.defaults.
 export module lume.widget;
 
 import std;
@@ -69,6 +73,8 @@ class Widget : public std::enable_shared_from_this<Widget> {
     return background_;
   }
 
+  void MarkNeedsLayout();
+
   virtual void Paint(PaintContext& context) const;
 
  private:
@@ -83,57 +89,11 @@ class Widget : public std::enable_shared_from_this<Widget> {
   Color background_ = Color::Transparent();
   float opacity_ = 1.0F;
   Rect bounds_;
+  float layout_width_ = -1.0F;
+  float layout_height_ = -1.0F;
+  bool layout_dirty_ = true;
   std::function<void()> on_click_;
   bool pressed_ = false;
-};
-
-class Row : public Widget {
- public:
-  Row() {
-    SetFlexDirection(FlexDirection::kRow);
-  }
-};
-
-class Column : public Widget {
- public:
-  Column() {
-    SetFlexDirection(FlexDirection::kColumn);
-  }
-};
-
-class Text : public Widget {
- public:
-  explicit Text(std::string text, float font_size = 18.0F,
-                Color color = Color::FromRgba8(235, 238, 245));
-  auto SetColor(const Color& color) -> Text&;
-
- protected:
-  void Paint(PaintContext& context) const override;
-  auto Measure(float max_width, float max_height) const -> Size;
-
- private:
-  std::string text_;
-  float font_size_;
-  Color color_;
-};
-
-class Button : public Widget {
- public:
-  explicit Button(std::string label = "Button", std::function<void()> on_click = nullptr);
-  auto SetLabel(std::string label) -> Button&;
-  auto SetTextColor(const Color& color) -> Button&;
-  auto SetCornerRadius(float radius) -> Button&;
-  auto OnPointerEvent(const PointerEvent& event) -> bool override;
-
- protected:
-  void Paint(PaintContext& context) const override;
-
- private:
-  std::string label_;
-  Color text_color_ = Color::FromRgba8(240, 243, 248);
-  float font_size_ = 16.0F;
-  float corner_radius_ = 8.0F;
-  bool visual_pressed_ = false;
 };
 
 // Application-level widget registry. A factory creates a widget by name; the
@@ -159,7 +119,5 @@ class WidgetRegistry {
   WidgetRegistry() = default;
   std::unordered_map<std::string, Factory> factories_;
 };
-
-void RegisterDefaultWidgets();
 
 }  // namespace lume

@@ -25,6 +25,12 @@ auto main() -> int {
     return 1;
   }
 
+  child->SetWidth(80.0F);
+  root->Layout(400.0F, 300.0F);
+  if (child->Bounds().Width() != 80.0F) {
+    return 1;
+  }
+
   std::println("test_layout: ok");
   return 0;
 }

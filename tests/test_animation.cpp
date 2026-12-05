@@ -3,8 +3,8 @@ import lume;
 
 namespace {
 
-auto RunSequence(lume::AnimationController* first, lume::AnimationController* second, int* steps)
-    -> lume::Task<void> {
+auto RunSequence(lume::AnimationController* first, lume::AnimationController* second,
+                 int* steps) -> lume::Task<void> {  // NOLINT(misc-const-correctness)
   co_await first->Wait();
   ++*steps;
   co_await second->Wait();

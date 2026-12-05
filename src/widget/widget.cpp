@@ -1,7 +1,6 @@
 module;
 
 #include <algorithm>
-#include <cmath>
 
 module lume.widget;
 
@@ -9,7 +8,6 @@ import std;
 import lume.core;
 import lume.layout;
 import lume.render;
-import lume.text;
 
 namespace lume {
 
@@ -29,6 +27,7 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   child->parent_ = weak_from_this();
   layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
   children_.push_back(std::move(child));
+  MarkNeedsLayout();
   return *this;
 }
 
@@ -44,41 +43,49 @@ auto Widget::SetOpacity(float opacity) -> Widget& {
 
 auto Widget::SetWidth(float width) -> Widget& {
   layout_->SetWidth(width);
+  MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetHeight(float height) -> Widget& {
   layout_->SetHeight(height);
+  MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetFlexGrow(float grow) -> Widget& {
   layout_->SetFlexGrow(grow);
+  MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetPadding(float padding) -> Widget& {
   layout_->SetPadding(padding);
+  MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetMargin(float margin) -> Widget& {
   layout_->SetMargin(margin);
+  MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetFlexDirection(FlexDirection direction) -> Widget& {
   layout_->SetFlexDirection(direction);
+  MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetJustifyContent(JustifyContent justify) -> Widget& {
   layout_->SetJustifyContent(justify);
+  MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetAlignItems(AlignItems align) -> Widget& {
   layout_->SetAlignItems(align);
+  MarkNeedsLayout();
   return *this;
 }
 
@@ -123,11 +130,29 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
   return false;
 }
 
+void Widget::MarkNeedsLayout() {
+  if (layout_dirty_) {
+    return;
+  }
+  layout_dirty_ = true;
+  if (parent_raw_ != nullptr) {
+    parent_raw_->MarkNeedsLayout();
+  } else if (auto parent = parent_.lock()) {
+    parent->MarkNeedsLayout();
+  }
+}
+
 void Widget::Layout(float width, float height) {
   if (layout_ == nullptr) {
     return;
   }
+  if (!layout_dirty_ && width == layout_width_ && height == layout_height_) {
+    return;
+  }
   layout_->Layout(width, height);
+  layout_width_ = width;
+  layout_height_ = height;
+  layout_dirty_ = false;
   UpdateBounds(0.0F, 0.0F);
 }
 
@@ -135,6 +160,7 @@ void Widget::UpdateBounds(float parent_left, float parent_top) {
   const float left = parent_left + layout_->Left();
   const float top = parent_top + layout_->Top();
   bounds_ = Rect::FromOriginSize({left, top}, {layout_->Width(), layout_->Height()});
+  layout_dirty_ = false;
   for (const auto& child : children_) {
     child->UpdateBounds(left, top);
   }
@@ -153,90 +179,6 @@ void Widget::Paint(PaintContext& context) const {
   if (color.alpha > 0.0F) {
     context.DrawRect(bounds_, color);
   }
-}
-
-Text::Text(std::string text, float font_size, Color color)
-    : text_(std::move(text)), font_size_(font_size), color_(color) {
-  LayoutNodeRef()->SetTextNode();
-  LayoutNodeRef()->SetMeasureFunction(
-      [this](float max_width, float max_height) { return Measure(max_width, max_height); });
-}
-
-auto Text::SetColor(const Color& color) -> Text& {
-  color_ = color;
-  return *this;
-}
-
-void Text::Paint(PaintContext& context) const {
-  Widget::Paint(context);
-  const Rect& bounds = Bounds();
-  Color color = color_;
-  color.alpha *= Opacity();
-  context.DrawText(text_, {bounds.left, bounds.top + font_size_}, font_size_, color);
-}
-
-auto Text::Measure(float max_width, float max_height) const -> Size {
-  const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
-  if (max_width > 0.0F && metrics.width > max_width) {
-    const float lines = std::ceil(metrics.width / max_width);
-    return Size{max_width, lines * metrics.height};
-  }
-  if (max_height > 0.0F) {
-    return Size{metrics.width, std::min(metrics.height, max_height)};
-  }
-  return Size{metrics.width, metrics.height};
-}
-
-Button::Button(std::string label, std::function<void()> on_click) : label_(std::move(label)) {
-  SetHeight(44.0F);
-  SetPadding(12.0F);
-  SetBackground(Color::FromRgba8(48, 54, 70));
-  SetOnClick(std::move(on_click));
-}
-
-auto Button::SetLabel(std::string label) -> Button& {
-  label_ = std::move(label);
-  return *this;
-}
-
-auto Button::SetTextColor(const Color& color) -> Button& {
-  text_color_ = color;
-  return *this;
-}
-
-auto Button::SetCornerRadius(float radius) -> Button& {
-  corner_radius_ = std::max(0.0F, radius);
-  return *this;
-}
-
-auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
-  const Point point{event.x, event.y};
-  if (event.action == PointerAction::kDown && Bounds().Contains(point)) {
-    visual_pressed_ = true;
-  } else if (event.action == PointerAction::kUp) {
-    visual_pressed_ = false;
-  }
-  return Widget::OnPointerEvent(event);
-}
-
-void Button::Paint(PaintContext& context) const {
-  Color background = Background();
-  if (visual_pressed_) {
-    background.red = std::min(1.0F, background.red + 0.12F);
-    background.green = std::min(1.0F, background.green + 0.12F);
-    background.blue = std::min(1.0F, background.blue + 0.12F);
-  }
-  background.alpha *= Opacity();
-  if (background.alpha > 0.0F) {
-    context.DrawRRect(Bounds(), background, corner_radius_);
-  }
-
-  const float text_width = static_cast<float>(label_.size()) * font_size_ * 0.56F;
-  const float x = Bounds().left + (Bounds().Width() - text_width) * 0.5F;
-  const float y = Bounds().top + (Bounds().Height() + font_size_ * 0.7F) * 0.5F;
-  Color text_color = text_color_;
-  text_color.alpha *= Opacity();
-  context.DrawText(label_, {x, y}, font_size_, text_color);
 }
 
 auto WidgetRegistry::Instance() -> WidgetRegistry& {
@@ -259,15 +201,6 @@ auto WidgetRegistry::Create(std::string_view name) const -> std::shared_ptr<Widg
 
 auto WidgetRegistry::Contains(std::string_view name) const -> bool {
   return factories_.find(std::string{name}) != factories_.end();
-}
-
-void RegisterDefaultWidgets() {
-  auto& registry = WidgetRegistry::Instance();
-  registry.Register("Widget", [] { return std::make_shared<Widget>(); });
-  registry.Register("Row", [] { return std::make_shared<Row>(); });
-  registry.Register("Column", [] { return std::make_shared<Column>(); });
-  registry.Register("Text", [] { return std::make_shared<Text>("Text"); });
-  registry.Register("Button", [] { return std::make_shared<Button>(); });
 }
 
 }  // namespace lume
