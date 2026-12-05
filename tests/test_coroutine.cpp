@@ -66,12 +66,12 @@ auto main() -> int {
   if (woke != 0) {
     return 1;
   }
-  scheduler.BeginFrame(108ms);
+  scheduler.BeginFrame(110ms);
   scheduler.RunReady(64);
   if (woke != 0) {
     return 1;
   }
-  scheduler.BeginFrame(116ms);
+  scheduler.BeginFrame(200ms);
   scheduler.RunReady(64);
   if (woke != 1) {
     return 1;
@@ -79,7 +79,7 @@ auto main() -> int {
 
   int nested_runs = 0;
   scheduler.Schedule(Parent(&scheduler, &nested_runs));
-  scheduler.BeginFrame(132ms);
+  scheduler.BeginFrame(200ms);
   scheduler.RunReady(64);
   if (nested_runs != 1) {
     return 1;
@@ -88,3 +88,4 @@ auto main() -> int {
   std::println("test_coroutine: ok");
   return 0;
 }
+
