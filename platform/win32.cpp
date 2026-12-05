@@ -14,13 +14,14 @@ module;
 #include <windows.h>
 #endif
 
-#include "tgfx/gpu/opengl/wgl/WGLWindow.h"
 #if defined(LUME_BACKEND_VULKAN)
 #include "tgfx/gpu/vulkan/VulkanDevice.h"
 #include "tgfx/gpu/vulkan/VulkanWindow.h"
 #elif defined(LUME_BACKEND_D3D12)
 #include "tgfx/gpu/d3d12/D3D12Device.h"
 #include "tgfx/gpu/d3d12/D3D12Window.h"
+#else
+#include "tgfx/gpu/opengl/wgl/WGLWindow.h"
 #endif
 
 module lume.embedder;
