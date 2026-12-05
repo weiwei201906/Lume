@@ -14,6 +14,7 @@ module;
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <imm.h>
 #include <windowsx.h>
 #endif
 
@@ -173,6 +174,14 @@ class Win32Window final : public PlatformWindow {
           self->keys_->push_back(key);
         }
         return 0;
+      case WM_IME_COMPOSITION:
+        if (self != nullptr && (lparam & GCS_RESULTSTR) != 0) {
+          PushIme(self);
+        }
+        return 0;
+      case WM_IME_STARTCOMPOSITION:
+      case WM_IME_ENDCOMPOSITION:
+        return 0;
       case WM_SIZE:
         if (self != nullptr) {
           self->width_ = LOWORD(lparam);
@@ -211,6 +220,43 @@ class Win32Window final : public PlatformWindow {
     event.x = static_cast<float>(GET_X_LPARAM(lparam));
     event.y = static_cast<float>(GET_Y_LPARAM(lparam));
     self->events_->push_back(event);
+  }
+
+  static void PushIme(Win32Window* self) {
+    if (self == nullptr || self->keys_ == nullptr) {
+      return;
+    }
+    HIMC context = ImmGetContext(self->hwnd_);
+    if (context == nullptr) {
+      return;
+    }
+    const LONG bytes = ImmGetCompositionStringW(context, GCS_RESULTSTR, nullptr, 0);
+    if (bytes > 0) {
+      std::wstring text(static_cast<std::size_t>(bytes) / sizeof(wchar_t), L'\0');
+      const LONG copied = ImmGetCompositionStringW(context, GCS_RESULTSTR, text.data(), bytes);
+      if (copied > 0) {
+        text.resize(static_cast<std::size_t>(copied) / sizeof(wchar_t));
+        char32_t high = 0;
+        for (const wchar_t unit : text) {
+          const auto value = static_cast<std::uint32_t>(unit);
+          if (value >= 0xD800 && value <= 0xDBFF) {
+            high = static_cast<char32_t>(value);
+            continue;
+          }
+          char32_t character = static_cast<char32_t>(value);
+          if (high != 0 && value >= 0xDC00 && value <= 0xDFFF) {
+            character = 0x10000 + ((static_cast<char32_t>(high) - 0xD800) << 10) +
+                        (static_cast<char32_t>(value) - 0xDC00);
+          }
+          high = 0;
+          RawKeyEvent key;
+          key.action = 2;
+          key.character = character;
+          self->keys_->push_back(key);
+        }
+      }
+    }
+    (void)ImmReleaseContext(self->hwnd_, context);
   }
 
   static void PushKey(Win32Window* self, int virtual_key) {
