@@ -282,6 +282,7 @@ endif()
 if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(tgfx PRIVATE
     -Wno-error=pointer-sign
+    -Wno-error=incompatible-pointer-types
     -Wno-error=sign-conversion)
 endif()
 
