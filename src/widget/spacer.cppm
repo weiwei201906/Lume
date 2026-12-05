@@ -7,6 +7,7 @@ export namespace lume {
 
 class Spacer : public Widget {
  public:
+  // Widget is fully constructed before this body runs.
   Spacer() {
     SetFlexGrow(1.0F);
   }

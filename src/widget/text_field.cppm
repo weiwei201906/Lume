@@ -33,6 +33,8 @@ class TextField : public Widget {
   std::string placeholder_;
   float font_size_;
   std::size_t cursor_ = 0;
+  mutable std::size_t cached_cursor_ = std::numeric_limits<std::size_t>::max();
+  mutable float cached_caret_width_ = 0.0F;
   std::function<void(std::string_view)> on_changed_;
   std::function<void(std::string_view)> on_submit_;
 };

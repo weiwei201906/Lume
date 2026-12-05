@@ -52,6 +52,8 @@ class AnimationController {
   friend class AnimationAwaiter;
 
   struct Waiter {
+    // The scheduler and promise must outlive the animation wait; the controller
+    // removes the waiter on completion, and the awaiting Task owns the frame.
     CoroutineScheduler* scheduler = nullptr;
     PromiseBase* promise = nullptr;
   };

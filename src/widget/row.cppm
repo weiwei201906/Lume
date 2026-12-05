@@ -8,6 +8,8 @@ export namespace lume {
 
 class Row : public Widget {
  public:
+  // Widget is fully constructed before this body runs; the flex direction is
+  // the only style Row adds.
   Row() {
     SetFlexDirection(FlexDirection::kRow);
   }

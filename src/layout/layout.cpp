@@ -19,6 +19,7 @@ auto ToTaitankDirection(FlexDirection direction) -> taitank::FlexDirection {
     case FlexDirection::kRowReverse:
       return taitank::FLEX_DIRECTION_ROW_REVERSE;
     case FlexDirection::kColumnReverse:
+      // COLUNM is Taitank's spelling; keep it to match the upstream enum.
       return taitank::FLEX_DIRECTION_COLUNM_REVERSE;
   }
   return taitank::FLEX_DIRECTION_COLUMN;
@@ -91,6 +92,7 @@ struct LayoutNode::Impl {
 
 LayoutNode::LayoutNode() : impl_(std::make_unique<Impl>()) {
   impl_->node = taitank::NodeCreate();
+  // LayoutNode is non-movable, so the context pointer remains valid.
   taitank::SetContext(impl_->node, impl_.get());
 }
 

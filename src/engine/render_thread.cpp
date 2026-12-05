@@ -101,7 +101,8 @@ void RenderThread::Impl::PublishError(std::string message) {
   PushEvent(std::move(event));
 }
 
-void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {  EngineEvent event;
+void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {
+  EngineEvent event;
   event.type = EngineEventType::kPointer;
   event.pointer = pointer;
   PushEvent(std::move(event));
@@ -228,6 +229,8 @@ auto RenderThread::Start() -> bool {
     return true;
   }
 
+  // The future synchronizes window creation with the render thread. On macOS
+  // the main thread must pump the AppKit queue while it waits.
   std::promise<bool> ready;
   std::future<bool> future = ready.get_future();
   impl_->thread =

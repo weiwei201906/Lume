@@ -55,6 +55,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     return 1;
   }
 
+  // RenderThread joins its render thread in its destructor; keeping it on the
+  // stack ties that join to the end of Run.
   RenderThread render_thread(config_);
   if (!render_thread.Start()) {
     LOG(ERROR) << "could not create the native window";
@@ -123,8 +125,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
         root->SetWidth(viewport_width);
         root->SetHeight(viewport_height);
         root->Layout(viewport_width, viewport_height);
-      } else if (event.type == EngineEventType::kStopped ||
-                 event.type == EngineEventType::kError) {
+      } else if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
         if (event.type == EngineEventType::kError) {
           LOG(ERROR) << "engine error: " << event.message;
         }
@@ -161,7 +162,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     root->PaintTree(context);
 
     if (!render_thread.Submit(frame)) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      NativeWindow::PumpMainThread();
+      std::this_thread::yield();
       continue;
     }
 

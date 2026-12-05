@@ -165,13 +165,14 @@ void TextField::InsertCharacter(char32_t character) {
 }
 
 void TextField::NotifyChanged() {
+  cached_cursor_ = std::numeric_limits<std::size_t>::max();
   if (on_changed_) {
     on_changed_(text_);
   }
 }
 
 void TextField::Paint(PaintContext& context) const {
-  const bool focused = Focused().get() == this;
+  const bool focused = Widget::IsFocused(this);
   Color background = Background();
   background.alpha *= Opacity();
   context.DrawRRect(Bounds(), background, 8.0F);
@@ -188,9 +189,12 @@ void TextField::Paint(PaintContext& context) const {
   context.DrawText(shown, {text_x, text_y}, font_size_, color);
 
   if (focused) {
-    const std::string_view prefix = std::string_view{text_}.substr(0, cursor_);
-    const TextMetrics metrics = FontMetrics::Instance().Measure(prefix, font_size_);
-    const float caret_x = text_x + metrics.width;
+    if (cached_cursor_ != cursor_) {
+      const std::string_view prefix = std::string_view{text_}.substr(0, cursor_);
+      cached_caret_width_ = FontMetrics::Instance().Measure(prefix, font_size_).width;
+      cached_cursor_ = cursor_;
+    }
+    const float caret_x = text_x + cached_caret_width_;
     context.DrawRect({caret_x, Bounds().top + 10.0F, caret_x + 1.5F, Bounds().bottom - 10.0F},
                      Color::FromRgba8(88, 166, 255));
   }

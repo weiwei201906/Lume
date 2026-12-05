@@ -71,6 +71,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   void RequestFocus();
   static void ClearFocus();
   [[nodiscard]] static auto Focused() -> std::shared_ptr<Widget>;
+  [[nodiscard]] static auto IsFocused(const Widget* widget) noexcept -> bool;
 
   [[nodiscard]] auto Bounds() const noexcept -> const Rect& {
     return bounds_;

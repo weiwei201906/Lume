@@ -17,6 +17,11 @@ auto FocusSlot() -> std::weak_ptr<Widget>& {
   return focused;
 }
 
+auto FocusRawSlot() -> Widget*& {
+  static Widget* focused = nullptr;
+  return focused;
+}
+
 }  // namespace
 
 Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
@@ -191,14 +196,20 @@ void Widget::RequestFocus() {
     return;
   }
   FocusSlot() = weak_from_this();
+  FocusRawSlot() = this;
 }
 
 void Widget::ClearFocus() {
   FocusSlot().reset();
+  FocusRawSlot() = nullptr;
 }
 
 auto Widget::Focused() -> std::shared_ptr<Widget> {
   return FocusSlot().lock();
+}
+
+auto Widget::IsFocused(const Widget* widget) noexcept -> bool {
+  return widget != nullptr && FocusRawSlot() == widget;
 }
 
 auto Widget::OnKeyEvent(const KeyEvent& /*event*/) -> bool {
