@@ -48,8 +48,12 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   }
   child->parent_raw_ = this;
   child->parent_ = weak_from_this();
+  if (!child->parent_.expired()) {
+    child->parent_raw_ = nullptr;
+  }
   layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
   children_.emplace_back(std::move(child));
+  children_.back()->AdoptChildren();
   MarkNeedsLayout();
   return *this;
 }
@@ -291,6 +295,7 @@ void Widget::Layout(float width, float height) {
   if (layout_ == nullptr) {
     return;
   }
+  AdoptChildren();
   if (!layout_dirty_ && width == layout_width_ && height == layout_height_) {
     return;
   }
@@ -308,6 +313,18 @@ void Widget::UpdateBounds(float parent_left, float parent_top) {
   layout_dirty_ = false;
   for (const auto& child : children_) {
     child->UpdateBounds(left, top);
+  }
+}
+
+void Widget::AdoptChildren() {
+  const auto self = weak_from_this();
+  if (self.expired()) {
+    return;
+  }
+  for (const auto& child : children_) {
+    child->parent_ = self;
+    child->parent_raw_ = nullptr;
+    child->AdoptChildren();
   }
 }
 

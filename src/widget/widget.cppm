@@ -102,6 +102,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
  private:
   void UpdateBounds(float parent_left, float parent_top);
+  void AdoptChildren();
   [[nodiscard]] auto HitTestRaw(const Point& point) -> Widget*;
 
   // Destruction order: parent_, children_, layout_. Children are destroyed
