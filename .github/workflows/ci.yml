@@ -66,3 +66,23 @@ jobs:
         run: ./scripts/build.sh
       - name: Run tests
         run: ./scripts/test.sh
+
+  macos:
+    # Objective-C++ adapter coverage. Kept non-blocking until the macOS
+    # toolchain path has a stable green run.
+    continue-on-error: true
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install tools
+        run: |
+          brew install cmake
+          python3 -m pip install --user "mcpp-bin==2026.10.24.1"
+      - name: Build native thirdparty
+        run: ./scripts/build-thirdparty.sh
+      - name: Build Lume
+        run: ./scripts/build.sh
+      - name: Run tests
+        run: ./scripts/test.sh
