@@ -4,6 +4,7 @@ module;
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@ module;
 
 module lume.embedder;
 
+import lume.config;
 import lume.core;
 
 #include "platform.h"
@@ -49,14 +51,8 @@ auto LoadTypeface(const std::string& requested_path) -> std::shared_ptr<tgfx::Ty
       return typeface;
     }
   }
-  const char* candidates[] = {
-      "C:/Windows/Fonts/segoeui.ttf",
-      "C:/Windows/Fonts/arial.ttf",
-      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-      "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-  };
-  for (const char* candidate : candidates) {
-    if (auto typeface = tgfx::Typeface::MakeFromPath(candidate)) {
+  for (const std::string_view candidate : kDefaultFontCandidates) {
+    if (auto typeface = tgfx::Typeface::MakeFromPath(std::string{candidate})) {
       return typeface;
     }
   }

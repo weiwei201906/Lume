@@ -13,6 +13,8 @@ module;
 
 module lume.text;
 
+import lume.config;
+
 namespace lume {
 namespace {
 
@@ -120,15 +122,8 @@ auto FontMetrics::Load(std::string_view path) -> bool {
   if (!path.empty()) {
     return impl_->LoadPath(std::string{path});
   }
-  const char* candidates[] = {
-      "C:/Windows/Fonts/segoeui.ttf",
-      "C:/Windows/Fonts/arial.ttf",
-      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-      "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-      "/System/Library/Fonts/Helvetica.ttc",
-  };
-  for (const char* candidate : candidates) {
-    if (impl_->LoadPath(candidate)) {
+  for (const std::string_view candidate : kDefaultFontCandidates) {
+    if (impl_->LoadPath(std::string{candidate})) {
       return true;
     }
   }

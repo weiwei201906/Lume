@@ -21,6 +21,17 @@ struct Config {
   std::string font_path;
 };
 
+// Platform font locations tried when the user does not configure font_path.
+// Framework and embedder both consume this single list.
+inline constexpr std::array<std::string_view, 6> kDefaultFontCandidates = {
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/SFNS.ttf",
+};
+
 // Parses gflags, validates the runtime knobs, and initializes glog. The caller
 // owns the returned mutable configuration and may set window fields before
 // constructing an Application.
