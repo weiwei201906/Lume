@@ -134,13 +134,13 @@ auto main() -> int {
   link_archive("libgflags.a");
   link_archive("libglog.a");
   if (backend != "opengl") {
-    link_archive("libshaderc_combined.a");
     link_archive("libspirv-cross-hlsl.a");
     link_archive("libspirv-cross-msl.a");
     link_archive("libspirv-cross-glsl.a");
     link_archive("libspirv-cross-cpp.a");
     link_archive("libspirv-cross-reflect.a");
     link_archive("libspirv-cross-core.a");
+    link_archive("libshaderc_combined.a");
   }
 
 #ifdef _WIN32
@@ -156,8 +156,12 @@ auto main() -> int {
   Emit("mcpp:link-lib=ole32");
   Emit("mcpp:link-lib=uuid");
   Emit("mcpp:link-lib=windowscodecs");
+  Emit("mcpp:link-lib=dwrite");
+  Emit("mcpp:link-lib=bcrypt");
+  Emit("mcpp:link-lib=ws2_32");
   Emit("mcpp:link-lib=d3d11");
   Emit("mcpp:link-lib=dxgi");
+  Emit("mcpp:link-lib=d3dcompiler");
   if (backend == "d3d12") {
     Emit("mcpp:link-lib=d3d12");
     Emit("mcpp:link-lib=dcomp");

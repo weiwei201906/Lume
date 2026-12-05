@@ -70,6 +70,7 @@ if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then
     DCOMP_LIB="$("${CXX:-g++}" -print-file-name=libdcomp.a 2>/dev/null || true)"
     if [[ -f "${DCOMP_LIB}" ]]; then
       CMAKE_ARGS+=(-DDCOMP_LIB="${DCOMP_LIB}")
+      CMAKE_ARGS+=(-DCMAKE_LIBRARY_PATH="$(dirname "${DCOMP_LIB}")")
     fi
   fi
 fi
