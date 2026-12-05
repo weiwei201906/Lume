@@ -42,3 +42,5 @@ build-report/
 *.exe
 # Local backend dependency probes (not distributed)
 thirdparty/_deps/
+thirdparty/_build*
+thirdparty/_install*

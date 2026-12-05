@@ -103,6 +103,11 @@ auto main() -> int {
   platform_source = project_root / "platform" / "win32.cpp";
 #elif defined(__linux__)
   platform_source = project_root / "platform" / "linux.cpp";
+#elif defined(__APPLE__)
+  platform_source = project_root / "platform" / "macos_bridge.cpp";
+  const std::filesystem::path macos_source = project_root / "platform" / "macos.mm";
+  Emit("mcpp:source=" + macos_source.string());
+  Emit("mcpp:rerun-if-changed=" + macos_source.string());
 #endif
   Emit("mcpp:source=" + platform_source.string());
   Emit("mcpp:rerun-if-changed=" + platform_source.string());
@@ -124,6 +129,15 @@ auto main() -> int {
   link_archive("libgflags_static.a");
   link_archive("libgflags.a");
   link_archive("libglog.a");
+  if (backend != "opengl") {
+    link_archive("libshaderc_combined.a");
+    link_archive("libspirv-cross-hlsl.a");
+    link_archive("libspirv-cross-msl.a");
+    link_archive("libspirv-cross-glsl.a");
+    link_archive("libspirv-cross-cpp.a");
+    link_archive("libspirv-cross-reflect.a");
+    link_archive("libspirv-cross-core.a");
+  }
 
 #ifdef _WIN32
   // GCC 16 emits the libstdc++ make_shared tag as a strong local symbol in
@@ -143,8 +157,6 @@ auto main() -> int {
   if (backend == "d3d12") {
     Emit("mcpp:link-lib=d3d12");
     Emit("mcpp:link-lib=dcomp");
-  } else if (backend == "vulkan") {
-    Emit("mcpp:link-lib=vulkan-1");
   }
 #endif
 #ifdef __linux__
@@ -160,6 +172,18 @@ auto main() -> int {
   Emit("mcpp:link-lib=dl");
   Emit("mcpp:link-lib=pthread");
   Emit("mcpp:link-lib=crypto");
+#endif
+#ifdef __APPLE__
+  Emit("mcpp:link-flag=-Wl,-framework,Cocoa");
+  Emit("mcpp:link-flag=-Wl,-framework,Foundation");
+  Emit("mcpp:link-flag=-Wl,-framework,QuartzCore");
+  Emit("mcpp:link-flag=-Wl,-framework,CoreGraphics");
+  if (backend == "metal") {
+    Emit("mcpp:link-flag=-Wl,-framework,Metal");
+    Emit("mcpp:link-flag=-Wl,-framework,MetalKit");
+  } else {
+    Emit("mcpp:link-flag=-Wl,-framework,OpenGL");
+  }
 #endif
 
   return 0;

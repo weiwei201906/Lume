@@ -7,7 +7,7 @@ cd "${ROOT}"
 
 FILES="$(
   git ls-files --cached --others --exclude-standard \
-    '*.cppm' '*.cpp' '*.h' '*.hpp' '*.sh' '*.toml' '*.md' '*.txt' '*.yml' '*.yaml' \
+    '*.cppm' '*.cpp' '*.h' '*.hpp' '*.mm' '*.m' '*.sh' '*.toml' '*.md' '*.txt' '*.yml' '*.yaml' \
     ':!:thirdparty/*' ':!:LICENSE'
 )"
 

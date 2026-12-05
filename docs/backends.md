@@ -1,0 +1,74 @@
+# Graphics backends
+
+Lume selects one Tgfx backend when the native thirdparty stack is configured.
+The backend is recorded in `thirdparty/_install/lume_backend.txt`, which
+`build.mcpp` reads to define `LUME_BACKEND_*` and link the matching libraries.
+
+## Support matrix
+
+| Platform | Backend | Status |
+| --- | --- | --- |
+| Windows | OpenGL / WGL | default, CI-tested |
+| Linux | OpenGL ES / EGL + X11 | default, CI-tested |
+| Windows | Vulkan | adapter implemented; build recipe below |
+| Windows | D3D12 | adapter implemented; build recipe below |
+| macOS | OpenGL / CGL | adapter shell under `platform/macos.mm` |
+| macOS | Metal | explicit opt-in; needs the shader payload |
+
+Linux Vulkan is not available in the current Tgfx revision: `VulkanWindow` has
+Win32, Android, and OHOS constructors but no X11 surface constructor. Linux
+therefore stays on EGL/OpenGL.
+
+## Why extra payloads are needed
+
+Tgfx compiles GLSL to SPIR-V/HLSL/MSL at runtime for Vulkan, D3D12, and Metal.
+Those paths link:
+
+- shaderc, with glslang and SPIRV-Tools;
+- SPIRV-Cross;
+- Vulkan-Headers, volk, and VulkanMemoryAllocator for Vulkan.
+
+They live inside the `thirdparty/tgfx` submodule worktree, so they are fetched
+by `scripts/fetch-backend-deps.sh` rather than tracked as Lume submodules. Every
+commit is pinned to the value in `thirdparty/tgfx/DEPS`.
+
+## Build
+
+Windows Vulkan:
+
+```bash
+LUME_BACKEND=vulkan \
+LUME_PYTHON=/path/to/python.exe \
+./scripts/build-thirdparty.sh
+```
+
+Windows D3D12:
+
+```bash
+LUME_BACKEND=d3d12 \
+LUME_PYTHON=/path/to/python.exe \
+./scripts/build-thirdparty.sh
+```
+
+`LUME_PYTHON` is only a build-time requirement for shaderc's build-version
+generation. A normal `python3` on Linux/macOS is found automatically.
+
+The script fetches the pinned payloads, configures Tgfx with the selected
+backend, and installs the static shaderc/SPIRV-Cross archives next to `tgfx.a`.
+
+Then build Lume against the same install tree:
+
+```bash
+LUME_BACKEND=vulkan ./scripts/build.sh
+mcpp run lume_demo -- --max_frames=120
+```
+
+## Current limitations
+
+- Vulkan and D3D12 are Windows adapters. Linux Vulkan needs an X11
+  `VulkanWindow`, which Tgfx does not expose.
+- Metal is an explicit macOS opt-in and shares the shaderc/SPIRV-Cross payload.
+- The macOS AppKit window is created and polled on the render thread today;
+  AppKit requires the main thread. `platform/macos.mm` fails fast with a
+  diagnostic until the embedder grows a main-thread window pump.
+- OpenGL remains the release-verified backend.

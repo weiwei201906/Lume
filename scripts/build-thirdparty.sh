@@ -16,15 +16,30 @@ fi
 # tgfx's CMake includes these generated shims; they are never committed.
 mkdir -p "${THIRDPARTY}/tgfx/third_party/vendor_tools"
 cp "${THIRDPARTY}/stubs/vendor.cmake" "${THIRDPARTY}/tgfx/third_party/vendor_tools/vendor.cmake"
-mkdir -p "${THIRDPARTY}/tgfx/third_party/shaderc/third_party/glslang"
+
+BACKEND="${LUME_BACKEND:-auto}"
+if [[ "${BACKEND}" != "opengl" && "${BACKEND}" != "auto" ]]; then
+  "${ROOT}/scripts/fetch-backend-deps.sh" "${BACKEND}"
+else
+  # Keep tgfx's configure-time shaderc sync out of the OpenGL build.
+  mkdir -p "${THIRDPARTY}/tgfx/third_party/shaderc/third_party/glslang"
+fi
 
 CMAKE_ARGS=(
   -S "${THIRDPARTY}"
   -B "${BUILD_DIR}"
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_INSTALL_PREFIX="${INSTALL_DIR}"
-  -DLUME_BACKEND="${LUME_BACKEND:-auto}"
+  -DLUME_BACKEND="${BACKEND}"
 )
+
+if [[ -n "${LUME_PYTHON:-}" ]]; then
+  CMAKE_ARGS+=(-DPython_EXECUTABLE="${LUME_PYTHON}" -DPython3_EXECUTABLE="${LUME_PYTHON}")
+elif command -v python3 >/dev/null 2>&1; then
+  CMAKE_ARGS+=(-DPython_EXECUTABLE="$(command -v python3)" -DPython3_EXECUTABLE="$(command -v python3)")
+elif command -v python >/dev/null 2>&1; then
+  CMAKE_ARGS+=(-DPython_EXECUTABLE="$(command -v python)" -DPython3_EXECUTABLE="$(command -v python)")
+fi
 
 if [[ -n "${CMAKE_GENERATOR:-}" ]]; then
   CMAKE_ARGS+=(-G "${CMAKE_GENERATOR}")

@@ -114,7 +114,9 @@ set(LUME_BACKEND "auto" CACHE STRING
 set_property(CACHE LUME_BACKEND PROPERTY STRINGS auto opengl vulkan d3d12 metal)
 if(LUME_BACKEND STREQUAL "auto")
   if(APPLE)
-    set(LUME_BACKEND "metal")
+    # CGL/OpenGL is available without the shaderc payload; Metal remains an
+    # explicit opt-in until its shader toolchain is vendored.
+    set(LUME_BACKEND "opengl")
   else()
     set(LUME_BACKEND "opengl")
   endif()
@@ -184,6 +186,33 @@ if(NOT EXISTS "${LUME_VENDOR_DIR}/tgfx/third_party/vendor_tools/vendor.cmake")
     "configuring this project directly")
 endif()
 
+# ---------------------------------------------------------------------------
+# Shader toolchain for Vulkan, D3D12, and Metal.
+# ---------------------------------------------------------------------------
+if(LUME_BACKEND STREQUAL "vulkan" OR LUME_BACKEND STREQUAL "d3d12" OR
+   LUME_BACKEND STREQUAL "metal")
+  set(SHADERC_SKIP_TESTS ON CACHE BOOL "" FORCE)
+  set(SHADERC_SKIP_EXAMPLES ON CACHE BOOL "" FORCE)
+  set(SHADERC_SKIP_COPYRIGHT_CHECK ON CACHE BOOL "" FORCE)
+  set(SHADERC_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+  set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+  set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+  set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+  set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
+  set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS ON CACHE BOOL "" FORCE)
+  add_subdirectory(
+    "${LUME_VENDOR_DIR}/tgfx/third_party/shaderc"
+    "${CMAKE_BINARY_DIR}/shaderc"
+  )
+  add_subdirectory(
+    "${LUME_VENDOR_DIR}/tgfx/third_party/SPIRV-Cross"
+    "${CMAKE_BINARY_DIR}/SPIRV-Cross"
+  )
+endif()
+
 add_subdirectory(tgfx)
 
 # ---------------------------------------------------------------------------
@@ -205,6 +234,23 @@ target_link_libraries(tgfx
   lume_pathkit
   freetype
 )
+
+if(LUME_BACKEND STREQUAL "vulkan" OR LUME_BACKEND STREQUAL "d3d12" OR
+   LUME_BACKEND STREQUAL "metal")
+  target_include_directories(tgfx PRIVATE
+    "${LUME_VENDOR_DIR}/tgfx/third_party/shaderc/libshaderc/include"
+    "${LUME_VENDOR_DIR}/tgfx/third_party/SPIRV-Cross"
+  )
+  target_link_libraries(tgfx
+    shaderc_combined
+    spirv-cross-core
+    spirv-cross-glsl
+    spirv-cross-hlsl
+    spirv-cross-msl
+    spirv-cross-cpp
+    spirv-cross-reflect
+  )
+endif()
 
 if(WIN32)
   target_link_libraries(tgfx opengl32 gdi32)
@@ -242,6 +288,20 @@ install(TARGETS tgfx lume_pathkit lume_skcms lume_hwy gflags_static glog
   ARCHIVE DESTINATION lib
   RUNTIME DESTINATION bin
 )
+
+if(LUME_BACKEND STREQUAL "vulkan" OR LUME_BACKEND STREQUAL "d3d12" OR
+   LUME_BACKEND STREQUAL "metal")
+  install(TARGETS
+    shaderc_combined
+    spirv-cross-core
+    spirv-cross-glsl
+    spirv-cross-hlsl
+    spirv-cross-msl
+    spirv-cross-cpp
+    spirv-cross-reflect
+    ARCHIVE DESTINATION lib
+  )
+endif()
 install(DIRECTORY "${LUME_VENDOR_DIR}/tgfx/include/" DESTINATION include)
 install(DIRECTORY "${LUME_VENDOR_DIR}/freetype/include/" DESTINATION include)
 install(DIRECTORY "${CMAKE_BINARY_DIR}/gflags/include/" DESTINATION include)
