@@ -152,6 +152,17 @@ experimental; see [docs/backends.md](docs/backends.md).
 - Weak pointers are only for cycles and cross-layer handles; ownership is
   always strong and explicit.
 
+## Releases
+
+The project version is declared once in `mcpp.toml` and exposed at runtime as
+`lume::kLumeVersion`; gflags' `--version` and the glog startup banner use the
+same value. Pushing a `v*` tag runs
+[.github/workflows/cd.yml](.github/workflows/cd.yml): it builds the native
+stack, runs the tests, produces the mcpp source tarball plus `lume.lua`, uploads
+them to the GitHub release, and records a SHA-256 checksum. The generated
+`lume.lua` descriptor is prepared for publication as `mcpplibs.lume` in
+[`mcpp-index`](https://github.com/mcpplibs/mcpp-index).
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
