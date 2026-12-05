@@ -1,0 +1,97 @@
+# Lume
+
+Lume is a modern C++23 UI framework with a Flutter-like three-layer
+architecture, built as a single [mcpp](https://github.com/mcpp-community/mcpp)
+package.
+
+- **Framework**: widgets, a weak-parent tree, Taitank flex layout, paint
+  recording, widget registry, gestures, and coroutine-driven animation.
+- **Engine**: a two-thread frame pipeline, bounded SPSC command/event rings, a
+  semaphore-driven state machine and frame synchronization, and a
+  single-threaded coroutine scheduler.
+- **Embedder**: native platform window, Tgfx device, surface, input, and
+  present. This is the only layer that includes Tgfx.
+
+Lume is designed for predictable frame times: no mutex on the frame path, no
+unbounded queues, and an explicit one-frame-in-flight handshake. See
+[docs/architecture.md](docs/architecture.md) and
+[docs/coroutines.md](docs/coroutines.md).
+
+## Status
+
+The vertical slice is functional:
+
+- [x] Package and module skeleton
+- [x] Architecture and coroutine design
+- [x] SPSC ring, semaphore, task scheduler
+- [x] Engine state machine, message loop, frame synchronization
+- [x] Win32 native window and Tgfx WGL surface
+- [x] Taitank flex layout and base widgets (Widget, Row, Column, Text)
+- [x] Widget registry and gflags-backed configuration
+- [ ] Animation controllers and gesture recognizers
+- [ ] Linux/macOS native windows (the embedder interface is ready)
+- [ ] Offscreen render tests and frame-slot allocation
+
+## Requirements
+
+- mcpp 2026.10.24.1 or newer
+- GCC 16 (default toolchain) for the module build
+- CMake 3.20 or newer for the native thirdparty build
+- Bash (Git Bash on Windows) for the scripts
+- clang-format and clang-tidy for the lint gates (Linux CI installs both)
+
+On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
+`PATH`, and set `CMAKE_MAKE_PROGRAM` to `mingw32-make` if CMake cannot find it.
+
+## Build
+
+```bash
+./scripts/bootstrap.sh          # initialize thirdparty submodules
+./scripts/build-thirdparty.sh   # build Tgfx and native dependencies once
+./scripts/build.sh              # mcpp build
+./scripts/test.sh               # mcpp test
+./scripts/tidy.sh               # clang-tidy gate
+./scripts/format.sh --check     # formatting gate
+./scripts/check-ascii.sh        # ASCII-only gate
+```
+
+Run the demo for 120 frames:
+
+```bash
+mcpp run lume_demo -- --lume_max_frames=120
+```
+
+## Layout
+
+```
+src/
+  core/       value types and error vocabulary
+  config/     gflags-backed immutable configuration
+  foundation/ SPSC rings, semaphores, tasks, scheduler
+  render/     command stream and resource handles
+  layout/     Taitank wrapper
+  widget/     widgets, tree, widget registry
+  animation/  tickers, controllers, curves (planned)
+  gesture/    events, hit testing, recognizers (planned)
+  engine/     state machine, message loop, render thread
+  embedder/   native window and Tgfx integration
+  app/        Application and run()
+  lume.cppm   public root
+examples/     runnable demo
+tests/        smoke, correctness, stress, benchmark binaries
+docs/         architecture and design notes
+thirdparty/   git submodules and native build output
+scripts/      bash tooling
+```
+
+## Conventions
+
+- Google C++ style, 100 columns, clang-tidy clean.
+- ASCII only in source, scripts, and documentation.
+- Every mutable object has one owning thread.
+- Weak pointers are only for cycles and cross-layer handles; ownership is
+  always strong and explicit.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

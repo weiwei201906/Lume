@@ -1,0 +1,40 @@
+# Build output
+target/
+.mcpp/
+compile_commands.json
+
+# Local reference material, never committed
+.mcpp-docs/
+.acl-recovery/
+.tidy/
+
+# Thirdparty build output (sources are submodules and stay tracked)
+thirdparty/_build/
+thirdparty/_install/
+thirdparty/**/build/
+thirdparty/**/build-*/
+thirdparty/**/out/
+
+# Editor and OS files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Logs and reports
+*.log
+logs/
+build-report/
+
+# Binaries and libraries
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+*.exe

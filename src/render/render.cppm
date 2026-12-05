@@ -1,0 +1,62 @@
+// Render command stream and the frame object handed to the render thread.
+export module lume.render;
+
+import std;
+import lume.core;
+
+export namespace lume {
+
+enum class RenderCommandType : std::uint8_t {
+  kRect,
+  kRRect,
+  kText,
+};
+
+struct RenderCommand {
+  RenderCommandType type = RenderCommandType::kRect;
+  Rect rect;
+  Color color;
+  float radius = 0.0F;
+  float font_size = 16.0F;
+  Point text_origin;
+  std::string text;
+};
+
+struct Frame {
+  Color clear_color = Color::FromRgba8(24, 26, 32);
+  std::uint64_t number = 0;
+  std::vector<RenderCommand> commands;
+};
+
+class PaintContext {
+ public:
+  explicit PaintContext(Frame& frame) noexcept : frame_(&frame) {}
+
+  void DrawRect(const Rect& rect, const Color& color) {
+    frame_->commands.push_back(RenderCommand{RenderCommandType::kRect, rect, color});
+  }
+
+  void DrawRRect(const Rect& rect, const Color& color, float radius) {
+    RenderCommand command;
+    command.type = RenderCommandType::kRRect;
+    command.rect = rect;
+    command.color = color;
+    command.radius = radius;
+    frame_->commands.push_back(std::move(command));
+  }
+
+  void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
+    RenderCommand command;
+    command.type = RenderCommandType::kText;
+    command.text = std::string{text};
+    command.text_origin = origin;
+    command.font_size = font_size;
+    command.color = color;
+    frame_->commands.push_back(std::move(command));
+  }
+
+ private:
+  Frame* frame_;
+};
+
+}  // namespace lume

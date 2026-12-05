@@ -1,0 +1,24 @@
+[submodule "thirdparty/taitank"]
+	path = thirdparty/taitank
+	url = https://github.com/Tencent/taitank.git
+[submodule "thirdparty/tgfx"]
+	path = thirdparty/tgfx
+	url = https://github.com/Tencent/tgfx.git
+[submodule "thirdparty/freetype"]
+	path = thirdparty/freetype
+	url = https://github.com/freetype/freetype.git
+[submodule "thirdparty/pathkit"]
+	path = thirdparty/pathkit
+	url = https://github.com/libpag/pathkit.git
+[submodule "thirdparty/skcms"]
+	path = thirdparty/skcms
+	url = https://github.com/libpag/skcms.git
+[submodule "thirdparty/concurrentqueue"]
+	path = thirdparty/concurrentqueue
+	url = https://github.com/cameron314/concurrentqueue.git
+[submodule "thirdparty/highway"]
+	path = thirdparty/highway
+	url = https://github.com/google/highway.git
+[submodule "thirdparty/gflags"]
+	path = thirdparty/gflags
+	url = https://gitee.com/mirrors/gflags.git

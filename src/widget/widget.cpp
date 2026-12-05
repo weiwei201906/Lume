@@ -1,0 +1,177 @@
+module;
+
+#include <algorithm>
+#include <cmath>
+
+module lume.widget;
+
+import std;
+import lume.core;
+import lume.layout;
+import lume.render;
+
+namespace lume {
+
+Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
+
+Widget::~Widget() {
+  // Destroy child layout nodes before this widget's node. Taitank keeps raw
+  // child pointers, but it does not touch them during node destruction.
+  children_.clear();
+}
+
+auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
+  if (child == nullptr) {
+    return *this;
+  }
+  child->parent_ = shared_from_this();
+  layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
+  children_.push_back(std::move(child));
+  return *this;
+}
+
+auto Widget::SetBackground(const Color& color) -> Widget& {
+  background_ = color;
+  return *this;
+}
+
+auto Widget::SetWidth(float width) -> Widget& {
+  layout_->SetWidth(width);
+  return *this;
+}
+
+auto Widget::SetHeight(float height) -> Widget& {
+  layout_->SetHeight(height);
+  return *this;
+}
+
+auto Widget::SetFlexGrow(float grow) -> Widget& {
+  layout_->SetFlexGrow(grow);
+  return *this;
+}
+
+auto Widget::SetPadding(float padding) -> Widget& {
+  layout_->SetPadding(padding);
+  return *this;
+}
+
+auto Widget::SetMargin(float margin) -> Widget& {
+  layout_->SetMargin(margin);
+  return *this;
+}
+
+auto Widget::SetFlexDirection(FlexDirection direction) -> Widget& {
+  layout_->SetFlexDirection(direction);
+  return *this;
+}
+
+auto Widget::SetJustifyContent(JustifyContent justify) -> Widget& {
+  layout_->SetJustifyContent(justify);
+  return *this;
+}
+
+auto Widget::SetAlignItems(AlignItems align) -> Widget& {
+  layout_->SetAlignItems(align);
+  return *this;
+}
+
+void Widget::Layout(float width, float height) {
+  if (layout_ == nullptr) {
+    return;
+  }
+  layout_->Layout(width, height);
+  UpdateBounds(0.0F, 0.0F);
+}
+
+void Widget::UpdateBounds(float parent_left, float parent_top) {
+  const float left = parent_left + layout_->Left();
+  const float top = parent_top + layout_->Top();
+  bounds_ = Rect::FromOriginSize({left, top}, {layout_->Width(), layout_->Height()});
+  for (const auto& child : children_) {
+    child->UpdateBounds(left, top);
+  }
+}
+
+void Widget::PaintTree(PaintContext& context) const {
+  Paint(context);
+  for (const auto& child : children_) {
+    child->PaintTree(context);
+  }
+}
+
+void Widget::Paint(PaintContext& context) const {
+  if (background_.alpha > 0.0F) {
+    context.DrawRect(bounds_, background_);
+  }
+}
+
+auto Widget::Measure(float /*max_width*/, float /*max_height*/) const -> Size {
+  return Size{};
+}
+
+Text::Text(std::string text, float font_size, Color color)
+    : text_(std::move(text)), font_size_(font_size), color_(color) {
+  LayoutNodeRef()->SetTextNode();
+  LayoutNodeRef()->SetMeasureFunction(
+      [this](float max_width, float max_height) { return Measure(max_width, max_height); });
+}
+
+auto Text::SetColor(const Color& color) -> Text& {
+  color_ = color;
+  return *this;
+}
+
+void Text::Paint(PaintContext& context) const {
+  Widget::Paint(context);
+  const Rect& bounds = Bounds();
+  context.DrawText(text_, {bounds.left, bounds.top + font_size_}, font_size_, color_);
+}
+
+auto Text::Measure(float max_width, float max_height) const -> Size {
+  constexpr float kAverageGlyphWidth = 0.56F;
+  constexpr float kLineHeight = 1.35F;
+
+  const float natural_width = static_cast<float>(text_.size()) * font_size_ * kAverageGlyphWidth;
+  const float line_height = font_size_ * kLineHeight;
+
+  if (max_width > 0.0F && natural_width > max_width) {
+    const float lines = std::ceil(natural_width / max_width);
+    return Size{max_width, lines * line_height};
+  }
+  if (max_height > 0.0F) {
+    return Size{natural_width, std::min(line_height, max_height)};
+  }
+  return Size{natural_width, line_height};
+}
+
+auto WidgetRegistry::Instance() -> WidgetRegistry& {
+  static WidgetRegistry registry;
+  return registry;
+}
+
+auto WidgetRegistry::Register(std::string name, Factory factory) -> WidgetRegistry& {
+  factories_.insert_or_assign(std::move(name), std::move(factory));
+  return *this;
+}
+
+auto WidgetRegistry::Create(std::string_view name) const -> std::shared_ptr<Widget> {
+  const auto iterator = factories_.find(std::string{name});
+  if (iterator == factories_.end() || !iterator->second) {
+    return nullptr;
+  }
+  return iterator->second();
+}
+
+auto WidgetRegistry::Contains(std::string_view name) const -> bool {
+  return factories_.find(std::string{name}) != factories_.end();
+}
+
+void RegisterDefaultWidgets() {
+  auto& registry = WidgetRegistry::Instance();
+  registry.Register("Widget", [] { return std::make_shared<Widget>(); });
+  registry.Register("Row", [] { return std::make_shared<Row>(); });
+  registry.Register("Column", [] { return std::make_shared<Column>(); });
+  registry.Register("Text", [] { return std::make_shared<Text>("Text"); });
+}
+
+}  // namespace lume

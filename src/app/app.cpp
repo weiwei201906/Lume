@@ -1,0 +1,96 @@
+module;
+
+#include <cstdio>
+
+module lume.app;
+
+import std;
+import lume.config;
+import lume.core;
+import lume.engine.render;
+import lume.render;
+import lume.widget;
+
+namespace lume {
+
+Application::Application(std::shared_ptr<const Config> config)
+    : config_(config == nullptr ? GetConfig() : std::move(config)) {}
+
+Application::~Application() {
+  Stop();
+}
+
+auto Application::Run(std::shared_ptr<Widget> root) -> int {
+  if (root == nullptr) {
+    return 1;
+  }
+
+  RenderThread render_thread(config_);
+  if (!render_thread.Start()) {
+    std::fprintf(stderr, "lume: could not create the native window\n");
+    return 1;
+  }
+
+  root->Layout(static_cast<float>(config_->window_width),
+               static_cast<float>(config_->window_height));
+
+  const auto frame_interval =
+      std::chrono::microseconds(1'000'000 / std::max(1, config_->target_fps));
+  auto next_frame = std::chrono::steady_clock::now();
+  std::uint64_t frame_number = 0;
+  stop_.store(false);
+
+  while (render_thread.Running() && !stop_.load()) {
+    if (config_->max_frames > 0 &&
+        frame_number >= static_cast<std::uint64_t>(config_->max_frames)) {
+      break;
+    }
+
+    auto frame = std::make_shared<Frame>();
+    frame->number = frame_number++;
+    if (frame->number == 0) {
+      frame->clear_color = Color::FromRgba8(18, 20, 26);
+    }
+    PaintContext context(*frame);
+    root->PaintTree(context);
+
+    if (!render_thread.Submit(std::move(frame))) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      continue;
+    }
+
+    // Frame synchronization: do not build frame N+1 until frame N has been
+    // presented by the render thread.
+    if (!render_thread.WaitFrame(std::chrono::milliseconds(250))) {
+      if (!render_thread.Running()) {
+        break;
+      }
+      continue;
+    }
+
+    EngineEvent event;
+    while (render_thread.TryPopEvent(event)) {
+      if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
+        stop_.store(true);
+      }
+    }
+
+    next_frame += frame_interval;
+    const auto now = std::chrono::steady_clock::now();
+    if (next_frame > now) {
+      std::this_thread::sleep_until(next_frame);
+    } else {
+      next_frame = now;
+    }
+  }
+
+  render_thread.Stop();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  return 0;
+}
+
+void Application::Stop() {
+  stop_.store(true);
+}
+
+}  // namespace lume

@@ -1,0 +1,31 @@
+// Application entry point: owns the UI loop and the render thread.
+export module lume.app;
+
+import std;
+import lume.config;
+import lume.engine.render;
+import lume.render;
+import lume.widget;
+
+export namespace lume {
+
+class Application {
+ public:
+  explicit Application(std::shared_ptr<const Config> config = nullptr);
+  ~Application();
+
+  Application(const Application&) = delete;
+  Application& operator=(const Application&) = delete;
+
+  // Runs the UI loop until the native window closes. Must be called on the
+  // thread that will own the widget tree.
+  auto Run(std::shared_ptr<Widget> root) -> int;
+
+  void Stop();
+
+ private:
+  std::shared_ptr<const Config> config_;
+  std::atomic<bool> stop_{false};
+};
+
+}  // namespace lume

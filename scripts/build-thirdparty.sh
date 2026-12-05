@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Build the native thirdparty stack (Tgfx, FreeType, gflags, and the small
+# vendor libraries Tgfx needs) and install it under thirdparty/_install.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+THIRDPARTY="${LUME_THIRDPARTY_DIR:-${ROOT}/thirdparty}"
+BUILD_DIR="${THIRDPARTY}/_build"
+INSTALL_DIR="${THIRDPARTY}/_install"
+
+if [[ ! -d "${THIRDPARTY}/tgfx" ]]; then
+  echo "thirdparty/tgfx is missing; run scripts/bootstrap.sh first" >&2
+  exit 1
+fi
+
+# tgfx's CMake includes these generated shims; they are never committed.
+mkdir -p "${THIRDPARTY}/tgfx/third_party/vendor_tools"
+cp "${THIRDPARTY}/stubs/vendor.cmake" "${THIRDPARTY}/tgfx/third_party/vendor_tools/vendor.cmake"
+mkdir -p "${THIRDPARTY}/tgfx/third_party/shaderc/third_party/glslang"
+
+CMAKE_ARGS=(
+  -S "${THIRDPARTY}"
+  -B "${BUILD_DIR}"
+  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_INSTALL_PREFIX="${INSTALL_DIR}"
+)
+
+if [[ -n "${CMAKE_GENERATOR:-}" ]]; then
+  CMAKE_ARGS+=(-G "${CMAKE_GENERATOR}")
+fi
+
+if [[ -n "${CC:-}" ]]; then
+  CMAKE_ARGS+=(-DCMAKE_C_COMPILER="${CC}")
+fi
+if [[ -n "${CXX:-}" ]]; then
+  CMAKE_ARGS+=(-DCMAKE_CXX_COMPILER="${CXX}")
+fi
+
+if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then
+  if [[ -z "${CMAKE_GENERATOR:-}" ]]; then
+    CMAKE_ARGS+=(-G "MinGW Makefiles")
+  fi
+  if [[ -z "${CMAKE_MAKE_PROGRAM:-}" ]]; then
+    if command -v mingw32-make >/dev/null 2>&1; then
+      CMAKE_ARGS+=(-DCMAKE_MAKE_PROGRAM="$(command -v mingw32-make)")
+    else
+      echo "mingw32-make not found; set CMAKE_MAKE_PROGRAM" >&2
+      exit 1
+    fi
+  else
+    CMAKE_ARGS+=(-DCMAKE_MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}")
+  fi
+fi
+
+cmake "${CMAKE_ARGS[@]}"
+cmake --build "${BUILD_DIR}" --parallel
+cmake --install "${BUILD_DIR}"
+
+echo "thirdparty installed at ${INSTALL_DIR}"

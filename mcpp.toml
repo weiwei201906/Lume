@@ -1,0 +1,21 @@
+[package]
+name        = "lume"
+version     = "0.1.0"
+description = "A modular C++23 UI framework with a Flutter-like layered architecture"
+license     = "GPL-3.0-or-later"
+authors     = ["Lume Authors"]
+standard    = "c++23"
+
+[lib]
+path = "src/lume.cppm"
+
+[targets.lume]
+kind = "lib"
+
+[targets.lume_demo]
+kind = "bin"
+main = "examples/demo.cpp"
+
+[build]
+include_dirs = ["src"]
+cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wsign-conversion"]

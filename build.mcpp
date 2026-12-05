@@ -1,0 +1,107 @@
+// Lume build configuration.
+//
+// mcpp compiles and runs this program before the module build. It locates the
+// native thirdparty install tree and contributes the private include paths,
+// static libraries, and the Taitank translation units that Lume needs.
+//
+// The thirdparty root is resolved in this order:
+//   1. LUME_THIRDPARTY_DIR
+//   2. ../ when Lume is nested at <project>/thirdparty/Lume
+//   3. ./thirdparty for standalone Lume development
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace {
+
+auto GetEnv(const char* name) -> std::string {
+  const char* value = std::getenv(name);
+  return value == nullptr ? std::string{} : std::string{value};
+}
+
+auto FindThirdpartyRoot(const std::filesystem::path& project_root) -> std::filesystem::path {
+  const std::string override_dir = GetEnv("LUME_THIRDPARTY_DIR");
+  if (!override_dir.empty()) {
+    return std::filesystem::path{override_dir};
+  }
+
+  const std::filesystem::path parent = project_root.parent_path();
+  if (parent.filename() == "thirdparty" &&
+      std::filesystem::exists(parent / "tgfx" / "include")) {
+    return parent;
+  }
+  return project_root / "thirdparty";
+}
+
+void Emit(const std::string& line) { std::puts(line.c_str()); }
+
+}  // namespace
+
+auto main() -> int {
+  const std::string manifest = GetEnv("MCPP_MANIFEST_DIR");
+  const std::filesystem::path project_root =
+      manifest.empty() ? std::filesystem::current_path() : std::filesystem::path{manifest};
+  const std::filesystem::path thirdparty = FindThirdpartyRoot(project_root);
+
+  Emit("mcpp:rerun-if-env-changed=LUME_THIRDPARTY_DIR");
+  Emit("mcpp:rerun-if-changed=" + (project_root / "build.mcpp").string());
+  Emit("mcpp:rerun-if-changed=" + (thirdparty / "_install" / "lib").string());
+
+  const std::filesystem::path install = thirdparty / "_install";
+  if (!std::filesystem::exists(install / "lib")) {
+    Emit("mcpp:warning=thirdparty is not built; run scripts/build-thirdparty.sh before building Lume");
+    return 0;
+  }
+
+  Emit("mcpp:include-dir=" + (install / "include").string());
+  Emit("mcpp:include-dir=" + (thirdparty / "taitank" / "src").string());
+  Emit("mcpp:link-search=" + (install / "lib").string());
+  Emit("mcpp:cfg=TGFX_USE_OPENGL");
+
+  // Taitank is small and has no generated configuration; compile it directly
+  // as part of the Lume library instead of keeping a second build target.
+  const std::filesystem::path taitank_src = thirdparty / "taitank" / "src";
+  if (std::filesystem::exists(taitank_src)) {
+    for (const auto& entry : std::filesystem::directory_iterator(taitank_src)) {
+      if (entry.is_regular_file() && entry.path().extension() == ".cc") {
+        Emit("mcpp:source=" + entry.path().string());
+      }
+    }
+  }
+
+  // Static link order matters: tgfx first, then its vendor archives. Use the
+  // archive paths directly because some targets (tgfx) do not carry the lib
+  // prefix that -l expects.
+  const auto link_archive = [&install](const char* name) {
+    const std::filesystem::path archive = install / "lib" / name;
+    if (std::filesystem::exists(archive)) {
+      Emit("mcpp:link-flag=\"" + archive.string() + "\"");
+    }
+  };
+  link_archive("tgfx.a");
+  link_archive("liblume_pathkit.a");
+  link_archive("liblume_skcms.a");
+  link_archive("liblume_hwy.a");
+  link_archive("libfreetype.a");
+  link_archive("libgflags_static.a");
+
+#ifdef _WIN32
+  // GCC 16 emits the libstdc++ make_shared tag as a strong local symbol in
+  // every module TU on MinGW. The tag is only used for type identification
+  // (RTTI is enabled), so a single COMDAT selection is safe.
+  Emit("mcpp:link-flag=-Wl,--allow-multiple-definition");
+  Emit("mcpp:link-lib=opengl32");
+  Emit("mcpp:link-lib=gdi32");
+  Emit("mcpp:link-lib=user32");
+  Emit("mcpp:link-lib=shlwapi");
+  Emit("mcpp:link-lib=ole32");
+  Emit("mcpp:link-lib=uuid");
+  Emit("mcpp:link-lib=windowscodecs");
+  Emit("mcpp:link-lib=d3d11");
+  Emit("mcpp:link-lib=dxgi");
+#endif
+
+  return 0;
+}
