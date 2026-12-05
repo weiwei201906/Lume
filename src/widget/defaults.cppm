@@ -7,6 +7,7 @@ export import lume.widget.row;
 export import lume.widget.column;
 export import lume.widget.text;
 export import lume.widget.button;
+export import lume.widget.text_field;
 export import lume.widget.spacer;
 
 export namespace lume {

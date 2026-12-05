@@ -13,7 +13,12 @@ class Text : public Widget {
  public:
   explicit Text(std::string text, float font_size = 18.0F,
                 Color color = Color::FromRgba8(235, 238, 245));
+  auto SetText(std::string text) -> Text&;
   auto SetColor(const Color& color) -> Text&;
+
+  [[nodiscard]] auto Value() const noexcept -> const std::string& {
+    return text_;
+  }
 
  protected:
   void Paint(PaintContext& context) const override;

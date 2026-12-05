@@ -15,6 +15,12 @@ struct RawPointerEvent {
   float y = 0.0F;
 };
 
+struct RawKeyEvent {
+  int action = 0;
+  int code = 0;
+  char32_t character = 0;
+};
+
 class PlatformWindow {
  public:
   PlatformWindow() = default;
@@ -24,7 +30,8 @@ class PlatformWindow {
   PlatformWindow& operator=(const PlatformWindow&) = delete;
 
   virtual auto Create(int width, int height, std::string_view title) -> bool = 0;
-  virtual auto PollEvents(std::vector<RawPointerEvent>& events) -> bool = 0;
+  virtual auto PollEvents(std::vector<RawPointerEvent>& events, std::vector<RawKeyEvent>& keys)
+      -> bool = 0;
   virtual void Close() = 0;
   virtual auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> = 0;
   [[nodiscard]] virtual auto Width() const -> int = 0;

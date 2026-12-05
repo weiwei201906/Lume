@@ -56,6 +56,7 @@ class LayoutNode {
   void SetMaxHeight(float height);
   void SetFlexGrow(float grow);
   void SetFlexShrink(float shrink);
+  void SetFlexBasis(float basis);
   void SetFlexDirection(FlexDirection direction);
   void SetFlexWrap(FlexWrap wrap);
   void SetJustifyContent(JustifyContent justify);

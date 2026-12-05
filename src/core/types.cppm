@@ -34,6 +34,31 @@ struct PointerEvent {
   float y = 0.0F;
 };
 
+enum class KeyAction : std::uint8_t {
+  kDown,
+  kUp,
+  kChar,
+};
+
+enum class KeyCode : std::uint8_t {
+  kUnknown,
+  kBackspace,
+  kEnter,
+  kEscape,
+  kTab,
+  kLeft,
+  kRight,
+  kUp,
+  kDown,
+  kDelete,
+};
+
+struct KeyEvent {
+  KeyAction action = KeyAction::kDown;
+  KeyCode code = KeyCode::kUnknown;
+  char32_t character = 0;
+};
+
 struct Size {
   float width = 0.0F;
   float height = 0.0F;

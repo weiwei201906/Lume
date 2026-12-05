@@ -38,6 +38,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   if (!FontMetrics::Instance().Load(config_->font_path)) {
     LOG(WARNING) << "no font loaded; text measurement will use fallback metrics";
   }
+  root->SetWidth(static_cast<float>(config_->window_width));
+  root->SetHeight(static_cast<float>(config_->window_height));
   root->Layout(static_cast<float>(config_->window_width),
                static_cast<float>(config_->window_height));
 
@@ -78,9 +80,15 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     while (render_thread.TryPopEvent(event)) {
       if (event.type == EngineEventType::kPointer) {
         dispatch_pointer(event.pointer);
+      } else if (event.type == EngineEventType::kKey) {
+        if (auto focused = Widget::Focused()) {
+          (void)focused->OnKeyEvent(event.key);
+        }
       } else if (event.type == EngineEventType::kResize) {
         viewport_width = static_cast<float>(event.width);
         viewport_height = static_cast<float>(event.height);
+        root->SetWidth(viewport_width);
+        root->SetHeight(viewport_height);
         root->Layout(viewport_width, viewport_height);
       } else if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
         stop_.store(true);

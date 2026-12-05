@@ -51,6 +51,7 @@ struct RenderThread::Impl {
   void Run(std::promise<bool> ready);
   void Publish(EngineEventType type, std::uint64_t frame_number);
   void PublishPointer(const PointerEvent& pointer);
+  void PublishKey(const KeyEvent& key);
   void PublishResize(int width, int height);
 
   std::shared_ptr<const Config> config;
@@ -81,6 +82,13 @@ void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {
   EngineEvent event;
   event.type = EngineEventType::kPointer;
   event.pointer = pointer;
+  (void)events.TryPush(event);
+}
+
+void RenderThread::Impl::PublishKey(const KeyEvent& key) {
+  EngineEvent event;
+  event.type = EngineEventType::kKey;
+  event.key = key;
   (void)events.TryPush(event);
 }
 
@@ -116,15 +124,21 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
   last_height = window.Height();
 
   std::vector<PointerEvent> input_events;
+  std::vector<KeyEvent> key_events;
   input_events.reserve(32);
+  key_events.reserve(16);
 
   while (!stop.load()) {
     input_events.clear();
-    if (!window.PollEvents(input_events)) {
+    key_events.clear();
+    if (!window.PollEvents(input_events, key_events)) {
       break;
     }
     for (const PointerEvent& pointer : input_events) {
       PublishPointer(pointer);
+    }
+    for (const KeyEvent& key : key_events) {
+      PublishKey(key);
     }
     const int width = window.Width();
     const int height = window.Height();

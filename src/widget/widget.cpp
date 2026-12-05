@@ -10,6 +10,14 @@ import lume.layout;
 import lume.render;
 
 namespace lume {
+namespace {
+
+auto FocusSlot() -> std::weak_ptr<Widget>& {
+  static std::weak_ptr<Widget> focused;
+  return focused;
+}
+
+}  // namespace
 
 Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
 
@@ -89,6 +97,12 @@ auto Widget::SetFlexShrink(float shrink) -> Widget& {
   return *this;
 }
 
+auto Widget::SetFlexBasis(float basis) -> Widget& {
+  layout_->SetFlexBasis(basis);
+  MarkNeedsLayout();
+  return *this;
+}
+
 auto Widget::SetPadding(float padding) -> Widget& {
   layout_->SetPadding(padding);
   MarkNeedsLayout();
@@ -142,6 +156,27 @@ auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
   return *this;
 }
 
+auto Widget::SetFocusable(bool focusable) -> Widget& {
+  focusable_ = focusable;
+  return *this;
+}
+
+void Widget::RequestFocus() {
+  FocusSlot() = weak_from_this();
+}
+
+void Widget::ClearFocus() {
+  FocusSlot().reset();
+}
+
+auto Widget::Focused() -> std::shared_ptr<Widget> {
+  return FocusSlot().lock();
+}
+
+auto Widget::OnKeyEvent(const KeyEvent& /*event*/) -> bool {
+  return false;
+}
+
 auto Widget::HitTest(const Point& point) -> std::shared_ptr<Widget> {
   for (auto iterator = children_.rbegin(); iterator != children_.rend(); ++iterator) {
     const auto& child = *iterator;
@@ -164,6 +199,9 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
   if (event.action == PointerAction::kDown) {
     if (bounds_.Contains(point)) {
       pressed_ = true;
+      if (focusable_) {
+        RequestFocus();
+      }
     }
     return false;
   }

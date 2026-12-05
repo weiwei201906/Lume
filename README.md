@@ -37,6 +37,8 @@ The vertical slice is functional:
 - [x] Animation controllers and a frame ticker
 - [x] UI coroutine scheduler with awaitable animation completion
 - [x] Tap/drag gesture detector with pointer capture
+- [x] Single-line text field with focus and keyboard editing
+- [x] Calendar demo with Taitank month grid
 - [x] Stress benchmarks for queues, frame encoding, coroutines, layout
 - [ ] Gesture arena and multi-pointer gestures
 - [ ] Offscreen render tests and frame-slot allocation

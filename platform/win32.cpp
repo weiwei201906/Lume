@@ -57,16 +57,19 @@ class Win32Window final : public PlatformWindow {
     if (hwnd_ == nullptr) {
       return false;
     }
+    SetWindowTextW(hwnd_, wide_title.c_str());
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
     return true;
   }
 
-  auto PollEvents(std::vector<RawPointerEvent>& events) -> bool override {
+  auto PollEvents(std::vector<RawPointerEvent>& events, std::vector<RawKeyEvent>& keys)
+      -> bool override {
     if (hwnd_ == nullptr) {
       return false;
     }
     events_ = &events;
+    keys_ = &keys;
     MSG message{};
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0) {
       if (message.message == WM_QUIT) {
@@ -77,6 +80,7 @@ class Win32Window final : public PlatformWindow {
       DispatchMessageW(&message);
     }
     events_ = nullptr;
+    keys_ = nullptr;
     return !closed_ && IsWindow(hwnd_) != 0;
   }
 
@@ -140,6 +144,17 @@ class Win32Window final : public PlatformWindow {
       case WM_MOUSEMOVE:
         Push(self, 2, 0, lparam);
         return 0;
+      case WM_KEYDOWN:
+        PushKey(self, static_cast<int>(wparam));
+        return 0;
+      case WM_CHAR:
+        if (self != nullptr && self->keys_ != nullptr && wparam >= 32) {
+          RawKeyEvent key;
+          key.action = 2;
+          key.character = static_cast<char32_t>(wparam);
+          self->keys_->push_back(key);
+        }
+        return 0;
       case WM_SIZE:
         if (self != nullptr) {
           self->width_ = LOWORD(lparam);
@@ -180,6 +195,48 @@ class Win32Window final : public PlatformWindow {
     self->events_->push_back(event);
   }
 
+  static void PushKey(Win32Window* self, int virtual_key) {
+    if (self == nullptr || self->keys_ == nullptr) {
+      return;
+    }
+    int code = 0;
+    switch (virtual_key) {
+      case VK_BACK:
+        code = 1;
+        break;
+      case VK_RETURN:
+        code = 2;
+        break;
+      case VK_ESCAPE:
+        code = 3;
+        break;
+      case VK_TAB:
+        code = 4;
+        break;
+      case VK_LEFT:
+        code = 5;
+        break;
+      case VK_RIGHT:
+        code = 6;
+        break;
+      case VK_UP:
+        code = 7;
+        break;
+      case VK_DOWN:
+        code = 8;
+        break;
+      case VK_DELETE:
+        code = 9;
+        break;
+      default:
+        return;
+    }
+    RawKeyEvent key;
+    key.action = 0;
+    key.code = code;
+    self->keys_->push_back(key);
+  }
+
   static auto RegisterWindowClass() -> bool {
     static const bool registered = [] {
       WNDCLASSEXW window_class{};
@@ -199,6 +256,7 @@ class Win32Window final : public PlatformWindow {
   int height_ = 0;
   bool closed_ = false;
   std::vector<RawPointerEvent>* events_ = nullptr;
+  std::vector<RawKeyEvent>* keys_ = nullptr;
 #if defined(LUME_BACKEND_VULKAN)
   std::shared_ptr<tgfx::VulkanDevice> vulkan_device_;
 #elif defined(LUME_BACKEND_D3D12)

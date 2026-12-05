@@ -48,6 +48,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetMaxHeight(float height) -> Widget&;
   auto SetFlexGrow(float grow) -> Widget&;
   auto SetFlexShrink(float shrink) -> Widget&;
+  auto SetFlexBasis(float basis) -> Widget&;
   auto SetPadding(float padding) -> Widget&;
   auto SetMargin(float margin) -> Widget&;
   auto SetFlexDirection(FlexDirection direction) -> Widget&;
@@ -56,6 +57,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetAlignItems(AlignItems align) -> Widget&;
   auto SetAlignSelf(AlignItems align) -> Widget&;
   auto SetVisible(bool visible) -> Widget&;
+  auto SetFocusable(bool focusable) -> Widget&;
   auto SetOnClick(std::function<void()> callback) -> Widget&;
 
   void Layout(float width, float height);
@@ -63,6 +65,11 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
   [[nodiscard]] auto HitTest(const Point& point) -> std::shared_ptr<Widget>;
   virtual auto OnPointerEvent(const PointerEvent& event) -> bool;
+  virtual auto OnKeyEvent(const KeyEvent& event) -> bool;
+
+  void RequestFocus();
+  static void ClearFocus();
+  [[nodiscard]] static auto Focused() -> std::shared_ptr<Widget>;
 
   [[nodiscard]] auto Bounds() const noexcept -> const Rect& {
     return bounds_;
@@ -102,6 +109,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   bool layout_dirty_ = true;
   std::function<void()> on_click_;
   bool pressed_ = false;
+  bool focusable_ = false;
 };
 
 // Application-level widget registry. A factory creates a widget by name; the

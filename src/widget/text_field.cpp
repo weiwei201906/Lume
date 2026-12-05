@@ -1,0 +1,168 @@
+module;
+
+#include <algorithm>
+
+module lume.widget.text_field;
+
+import std;
+import lume.core;
+import lume.render;
+import lume.text;
+import lume.widget;
+
+namespace lume {
+namespace {
+
+void AppendUtf8(std::string& text, char32_t character) {
+  if (character < 0x80) {
+    text.push_back(static_cast<char>(character));
+  } else if (character < 0x800) {
+    text.push_back(static_cast<char>(0xC0 | (character >> 6)));
+    text.push_back(static_cast<char>(0x80 | (character & 0x3F)));
+  } else if (character < 0x10000) {
+    text.push_back(static_cast<char>(0xE0 | (character >> 12)));
+    text.push_back(static_cast<char>(0x80 | ((character >> 6) & 0x3F)));
+    text.push_back(static_cast<char>(0x80 | (character & 0x3F)));
+  } else {
+    text.push_back(static_cast<char>(0xF0 | (character >> 18)));
+    text.push_back(static_cast<char>(0x80 | ((character >> 12) & 0x3F)));
+    text.push_back(static_cast<char>(0x80 | ((character >> 6) & 0x3F)));
+    text.push_back(static_cast<char>(0x80 | (character & 0x3F)));
+  }
+}
+
+}  // namespace
+
+TextField::TextField(std::string placeholder, float font_size)
+    : placeholder_(std::move(placeholder)), font_size_(font_size) {
+  SetHeight(44.0F);
+  SetPadding(12.0F);
+  SetBackground(Color::FromRgba8(26, 29, 37));
+  SetFocusable(true);
+}
+
+auto TextField::SetText(std::string text) -> TextField& {
+  text_ = std::move(text);
+  cursor_ = text_.size();
+  MarkNeedsLayout();
+  NotifyChanged();
+  return *this;
+}
+
+auto TextField::SetPlaceholder(std::string placeholder) -> TextField& {
+  placeholder_ = std::move(placeholder);
+  return *this;
+}
+
+auto TextField::SetOnChanged(std::function<void(std::string_view)> callback) -> TextField& {
+  on_changed_ = std::move(callback);
+  return *this;
+}
+
+auto TextField::SetOnSubmit(std::function<void(std::string_view)> callback) -> TextField& {
+  on_submit_ = std::move(callback);
+  return *this;
+}
+
+auto TextField::OnPointerEvent(const PointerEvent& event) -> bool {
+  const Point point{event.x, event.y};
+  if (event.action == PointerAction::kDown && Bounds().Contains(point)) {
+    RequestFocus();
+    cursor_ = text_.size();
+    return true;
+  }
+  return event.action == PointerAction::kUp && Bounds().Contains(point);
+}
+
+auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
+  if (event.action == KeyAction::kChar) {
+    if (event.character >= 32) {
+      InsertCharacter(event.character);
+      return true;
+    }
+    return false;
+  }
+  if (event.action != KeyAction::kDown) {
+    return false;
+  }
+
+  switch (event.code) {
+    case KeyCode::kBackspace:
+      if (cursor_ > 0) {
+        text_.erase(cursor_ - 1, 1);
+        --cursor_;
+        MarkNeedsLayout();
+        NotifyChanged();
+      }
+      return true;
+    case KeyCode::kDelete:
+      if (cursor_ < text_.size()) {
+        text_.erase(cursor_, 1);
+        MarkNeedsLayout();
+        NotifyChanged();
+      }
+      return true;
+    case KeyCode::kLeft:
+      if (cursor_ > 0) {
+        --cursor_;
+      }
+      return true;
+    case KeyCode::kRight:
+      if (cursor_ < text_.size()) {
+        ++cursor_;
+      }
+      return true;
+    case KeyCode::kEnter:
+      if (on_submit_) {
+        on_submit_(text_);
+      }
+      return true;
+    case KeyCode::kEscape:
+      ClearFocus();
+      return true;
+    default:
+      return false;
+  }
+}
+
+void TextField::InsertCharacter(char32_t character) {
+  std::string encoded;
+  AppendUtf8(encoded, character);
+  text_.insert(cursor_, encoded);
+  cursor_ += encoded.size();
+  MarkNeedsLayout();
+  NotifyChanged();
+}
+
+void TextField::NotifyChanged() {
+  if (on_changed_) {
+    on_changed_(text_);
+  }
+}
+
+void TextField::Paint(PaintContext& context) const {
+  const bool focused = Focused().get() == this;
+  Color background = Background();
+  background.alpha *= Opacity();
+  context.DrawRRect(Bounds(), background, 8.0F);
+  if (focused) {
+    context.DrawRect({Bounds().left, Bounds().bottom - 2.0F, Bounds().right, Bounds().bottom},
+                     Color::FromRgba8(88, 166, 255));
+  }
+
+  const float text_x = Bounds().left + 12.0F;
+  const float text_y = Bounds().top + (Bounds().Height() + font_size_ * 0.7F) * 0.5F;
+  const std::string_view shown = text_.empty() ? std::string_view{placeholder_} : text_;
+  const Color color =
+      text_.empty() ? Color::FromRgba8(110, 118, 132) : Color::FromRgba8(235, 238, 245);
+  context.DrawText(shown, {text_x, text_y}, font_size_, color);
+
+  if (focused) {
+    const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
+    const float caret_x = text_x + metrics.width;
+    context.DrawRect({caret_x, Bounds().top + 10.0F, caret_x + 1.5F, Bounds().bottom - 10.0F},
+                     Color::FromRgba8(88, 166, 255));
+  }
+}
+
+}  // namespace lume

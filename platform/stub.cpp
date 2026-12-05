@@ -17,7 +17,8 @@ class UnsupportedWindow final : public PlatformWindow {
     return false;
   }
 
-  auto PollEvents(std::vector<RawPointerEvent>& /*events*/) -> bool override {
+  auto PollEvents(std::vector<RawPointerEvent>& /*events*/, std::vector<RawKeyEvent>& /*keys*/)
+      -> bool override {
     return false;
   }
 

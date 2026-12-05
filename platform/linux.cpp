@@ -7,6 +7,7 @@ module;
 
 #ifdef __linux__
 #include <X11/Xlib.h>
+#include <X11/keysym.h>
 #include <X11/Xutil.h>
 #endif
 
@@ -54,10 +55,12 @@ class LinuxWindow final : public PlatformWindow {
     return true;
   }
 
-  auto PollEvents(std::vector<RawPointerEvent>& events) -> bool override {
+  auto PollEvents(std::vector<RawPointerEvent>& events, std::vector<RawKeyEvent>& keys)
+      -> bool override {
     if (display_ == nullptr || window_ == 0) {
       return false;
     }
+    keys_ = &keys;
     while (XPending(display_) > 0) {
       XEvent event{};
       XNextEvent(display_, &event);
@@ -83,10 +86,14 @@ class LinuxWindow final : public PlatformWindow {
         case ButtonRelease:
           Push(events, 1, ButtonFromX11(event.xbutton.button), event.xbutton.x, event.xbutton.y);
           break;
+        case KeyPress:
+          PushKey(event.xkey);
+          break;
         default:
           break;
       }
     }
+    keys_ = nullptr;
     return !closed_;
   }
 
@@ -128,6 +135,60 @@ class LinuxWindow final : public PlatformWindow {
     }
   }
 
+  void PushKey(XKeyEvent& event) {
+    if (keys_ == nullptr) {
+      return;
+    }
+    char buffer[8] = {};
+    KeySym symbol = 0;
+    const int count = XLookupString(&event, buffer, sizeof(buffer), &symbol, nullptr);
+    if (count > 0 && static_cast<unsigned char>(buffer[0]) >= 32) {
+      RawKeyEvent key;
+      key.action = 2;
+      key.character = static_cast<char32_t>(static_cast<unsigned char>(buffer[0]));
+      keys_->push_back(key);
+      return;
+    }
+
+    int code = 0;
+    switch (symbol) {
+      case XK_BackSpace:
+        code = 1;
+        break;
+      case XK_Return:
+      case XK_KP_Enter:
+        code = 2;
+        break;
+      case XK_Escape:
+        code = 3;
+        break;
+      case XK_Tab:
+        code = 4;
+        break;
+      case XK_Left:
+        code = 5;
+        break;
+      case XK_Right:
+        code = 6;
+        break;
+      case XK_Up:
+        code = 7;
+        break;
+      case XK_Down:
+        code = 8;
+        break;
+      case XK_Delete:
+        code = 9;
+        break;
+      default:
+        return;
+    }
+    RawKeyEvent key;
+    key.action = 0;
+    key.code = code;
+    keys_->push_back(key);
+  }
+
   static void Push(std::vector<RawPointerEvent>& events, int action, int button, int x, int y) {
     RawPointerEvent event;
     event.action = action;
@@ -143,6 +204,7 @@ class LinuxWindow final : public PlatformWindow {
   int width_ = 0;
   int height_ = 0;
   bool closed_ = false;
+  std::vector<RawKeyEvent>* keys_ = nullptr;
 };
 
 }  // namespace

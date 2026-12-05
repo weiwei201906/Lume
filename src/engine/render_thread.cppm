@@ -17,6 +17,7 @@ enum class EngineEventType : std::uint8_t {
   kStopped,
   kError,
   kPointer,
+  kKey,
   kResize,
 };
 
@@ -24,6 +25,7 @@ struct EngineEvent {
   EngineEventType type = EngineEventType::kFramePresented;
   std::uint64_t frame_number = 0;
   PointerEvent pointer;
+  KeyEvent key;
   int width = 0;
   int height = 0;
 };

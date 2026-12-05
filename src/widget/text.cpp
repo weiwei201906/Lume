@@ -19,6 +19,12 @@ Text::Text(std::string text, float font_size, Color color)
       [this](float max_width, float max_height) { return Measure(max_width, max_height); });
 }
 
+auto Text::SetText(std::string text) -> Text& {
+  text_ = std::move(text);
+  MarkNeedsLayout();
+  return *this;
+}
+
 auto Text::SetColor(const Color& color) -> Text& {
   color_ = color;
   return *this;

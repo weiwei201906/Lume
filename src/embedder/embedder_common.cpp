@@ -108,14 +108,18 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
   return true;
 }
 
-auto NativeWindow::PollEvents(std::vector<PointerEvent>& events) -> bool {
+auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<KeyEvent>& keys)
+    -> bool {
   if (impl_ == nullptr || impl_->platform == nullptr) {
     return false;
   }
   std::vector<detail::RawPointerEvent> raw_events;
+  std::vector<detail::RawKeyEvent> raw_keys;
   raw_events.reserve(32);
-  const bool alive = impl_->platform->PollEvents(raw_events);
+  raw_keys.reserve(16);
+  const bool alive = impl_->platform->PollEvents(raw_events, raw_keys);
   events.clear();
+  keys.clear();
   for (const detail::RawPointerEvent& raw : raw_events) {
     PointerEvent event;
     event.action = static_cast<PointerAction>(raw.action);
@@ -123,6 +127,13 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events) -> bool {
     event.x = raw.x;
     event.y = raw.y;
     events.push_back(event);
+  }
+  for (const detail::RawKeyEvent& raw : raw_keys) {
+    KeyEvent event;
+    event.action = static_cast<KeyAction>(raw.action);
+    event.code = static_cast<KeyCode>(raw.code);
+    event.character = raw.character;
+    keys.push_back(event);
   }
   return alive;
 }

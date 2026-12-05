@@ -89,6 +89,7 @@ MODULES=(
   src/widget/column.cppm
   src/widget/text.cppm
   src/widget/button.cppm
+  src/widget/text_field.cppm
   src/widget/spacer.cppm
   src/widget/defaults.cppm
   src/animation/animation.cppm
@@ -106,6 +107,7 @@ IMPLEMENTATIONS=(
   src/widget/widget.cpp
   src/widget/text.cpp
   src/widget/button.cpp
+  src/widget/text_field.cpp
   src/widget/defaults.cpp
   src/animation/animation.cpp
   src/gesture/gesture.cpp

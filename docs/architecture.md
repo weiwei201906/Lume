@@ -94,6 +94,7 @@ lume.widget.row          Row flex container (Taitank)
 lume.widget.column       Column flex container (Taitank)
 lume.widget.text         Text widget
 lume.widget.button       Button widget
+lume.widget.text_field   single-line focusable text input
 lume.widget.defaults     re-exports the concrete widgets and registration
 lume.animation           Ticker, AnimationController, curves
 lume.gesture             events, hit testing, recognizers, arena

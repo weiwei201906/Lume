@@ -132,6 +132,10 @@ void LayoutNode::SetFlexShrink(float shrink) {
   taitank::SetFlexShrink(impl_->node, shrink);
 }
 
+void LayoutNode::SetFlexBasis(float basis) {
+  taitank::SetFlexBasis(impl_->node, basis);
+}
+
 void LayoutNode::SetFlexDirection(FlexDirection direction) {
   taitank::SetFlexDirection(impl_->node, ToTaitankDirection(direction));
 }
