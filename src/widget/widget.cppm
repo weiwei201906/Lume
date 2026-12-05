@@ -35,6 +35,13 @@ class Widget : public std::enable_shared_from_this<Widget> {
     return parent_.lock();
   }
 
+  // Non-owning back-pointer for hot traversal paths. It is set on attach and
+  // cleared on detach or parent destruction, so it stays valid for widgets
+  // built inside a constructor where weak_from_this() is still empty.
+  [[nodiscard]] auto ParentRaw() const noexcept -> Widget* {
+    return parent_raw_;
+  }
+
   auto SetBackground(const Color& color) -> Widget&;
   auto SetOpacity(float opacity) -> Widget&;
   auto SetWidth(float width) -> Widget&;
@@ -103,9 +110,13 @@ class Widget : public std::enable_shared_from_this<Widget> {
   [[nodiscard]] auto HitTestRaw(const Point& point) -> Widget*;
 
   // Destruction order: parent_, children_, layout_. Children are destroyed
-  // before this widget's Taitank node.
+  // before this widget's Taitank node. parent_raw_ is the lock-free traversal
+  // form of parent_ (the weak_ptr is only needed for the owning Parent() API)
+  // and is cleared wherever parent_ is cleared.
   std::weak_ptr<Widget> parent_;
+  Widget* parent_raw_ = nullptr;
   std::vector<std::shared_ptr<Widget>> children_;
+  bool children_adopted_ = false;
   std::shared_ptr<LayoutNode> layout_;
   Color background_ = Color::Transparent();
   float opacity_ = 1.0F;

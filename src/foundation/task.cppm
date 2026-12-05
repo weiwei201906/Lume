@@ -151,6 +151,24 @@ class PromiseBase {
     return detached_;
   }
 
+  // Shared final-suspend behavior: resume the awaiting coroutine, or return to
+  // the runtime when the task was scheduled as a detached root.
+  struct FinalAwaiter {
+    [[nodiscard]] auto await_ready() const noexcept -> bool {
+      return false;
+    }
+
+    template <typename Promise>
+    auto await_suspend(std::coroutine_handle<Promise> handle) const noexcept
+        -> std::coroutine_handle<> {
+      static_assert(std::is_base_of_v<PromiseBase, Promise>);
+      const std::coroutine_handle<> continuation = handle.promise().Continuation();
+      return continuation != nullptr ? continuation : std::noop_coroutine();
+    }
+
+    void await_resume() const noexcept {}
+  };
+
  private:
   std::coroutine_handle<> continuation_{};
   SchedulerNode node_{};
@@ -212,20 +230,6 @@ class Task {
   };
 
   struct promise_type : public PromiseBase {
-    struct FinalAwaiter {
-      [[nodiscard]] auto await_ready() const noexcept -> bool {
-        return false;
-      }
-
-      auto await_suspend(std::coroutine_handle<promise_type> handle) const noexcept
-          -> std::coroutine_handle<> {
-        const std::coroutine_handle<> continuation = handle.promise().Continuation();
-        return continuation != nullptr ? continuation : std::noop_coroutine();
-      }
-
-      void await_resume() const noexcept {}
-    };
-
     [[nodiscard]] auto get_return_object() noexcept -> Task {
       return Task{Handle::from_promise(*this)};
     }
@@ -234,7 +238,7 @@ class Task {
       return {};
     }
 
-    [[nodiscard]] auto final_suspend() const noexcept -> FinalAwaiter {
+    [[nodiscard]] auto final_suspend() const noexcept -> PromiseBase::FinalAwaiter {
       return {};
     }
 
@@ -348,20 +352,6 @@ class Task<void> {
   };
 
   struct promise_type : public PromiseBase {
-    struct FinalAwaiter {
-      [[nodiscard]] auto await_ready() const noexcept -> bool {
-        return false;
-      }
-
-      auto await_suspend(std::coroutine_handle<promise_type> handle) const noexcept
-          -> std::coroutine_handle<> {
-        const std::coroutine_handle<> continuation = handle.promise().Continuation();
-        return continuation != nullptr ? continuation : std::noop_coroutine();
-      }
-
-      void await_resume() const noexcept {}
-    };
-
     [[nodiscard]] auto get_return_object() noexcept -> Task {
       return Task{Handle::from_promise(*this)};
     }
@@ -370,7 +360,7 @@ class Task<void> {
       return {};
     }
 
-    [[nodiscard]] auto final_suspend() const noexcept -> FinalAwaiter {
+    [[nodiscard]] auto final_suspend() const noexcept -> PromiseBase::FinalAwaiter {
       return {};
     }
 

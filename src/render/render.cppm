@@ -57,40 +57,38 @@ class PaintContext {
   }
 
   void DrawRect(const Rect& rect, const Color& color) {
-    assert(frame_->commands.size() < frame_->commands.capacity());
+    // Rects dominate the command stream, so this append stays on the direct
+    // push_back path instead of going through the Push helper below.
+    assert(frame_->commands.size() < frame_->commands.capacity() &&
+           "frame command budget exhausted");
     frame_->commands.push_back(RenderCommand{RenderCommandType::kRect, rect, color});
   }
 
   void Save() {
-    assert(frame_->commands.size() < frame_->commands.capacity());
-    frame_->commands.push_back(RenderCommand{RenderCommandType::kSave});
+    Push(RenderCommand{RenderCommandType::kSave});
   }
 
   void Restore() {
-    assert(frame_->commands.size() < frame_->commands.capacity());
-    frame_->commands.push_back(RenderCommand{RenderCommandType::kRestore});
+    Push(RenderCommand{RenderCommandType::kRestore});
   }
 
   void ClipRect(const Rect& rect) {
-    assert(frame_->commands.size() < frame_->commands.capacity());
     RenderCommand command;
     command.type = RenderCommandType::kClipRect;
     command.rect = rect;
-    frame_->commands.push_back(std::move(command));
+    Push(std::move(command));
   }
 
   void DrawRRect(const Rect& rect, const Color& color, float radius) {
-    assert(frame_->commands.size() < frame_->commands.capacity());
     RenderCommand command;
     command.type = RenderCommandType::kRRect;
     command.rect = rect;
     command.color = color;
     command.radius = radius;
-    frame_->commands.emplace_back(std::move(command));
+    Push(std::move(command));
   }
 
   void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
-    assert(frame_->commands.size() < frame_->commands.capacity());
     if (frame_->text_used + text.size() > Frame::kTextArenaSize) {
       return;
     }
@@ -104,10 +102,18 @@ class PaintContext {
     command.font_size = font_size;
     command.color = color;
     frame_->text_used += text.size();
-    frame_->commands.emplace_back(std::move(command));
+    Push(std::move(command));
   }
 
  private:
+  // Appends one fully initialized command. The command vector must keep its
+  // reserved capacity for the whole frame, which the caller guarantees.
+  void Push(RenderCommand&& command) {
+    assert(frame_->commands.size() < frame_->commands.capacity() &&
+           "frame command budget exhausted");
+    frame_->commands.push_back(std::move(command));
+  }
+
   Frame* frame_;
 };
 

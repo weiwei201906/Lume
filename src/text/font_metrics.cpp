@@ -18,6 +18,8 @@ import lume.config;
 namespace lume {
 namespace {
 
+constexpr std::size_t kMaxCacheEntries = 4096;
+
 auto FallbackMetrics(std::string_view text, float font_size) -> TextMetrics {
   constexpr float kAsciiGlyphWidth = 0.56F;
   constexpr float kWideGlyphWidth = 1.0F;
@@ -45,9 +47,7 @@ auto DecodeUtf8(std::string_view text, std::size_t* index) -> std::uint32_t {
   if (*index >= text.size()) {
     return 0xFFFD;
   }
-  char lead_char{};
-  text.copy(&lead_char, 1, *index);
-  const auto lead = static_cast<std::uint8_t>(lead_char);
+  const auto lead = static_cast<std::uint8_t>(text[*index]);
   ++(*index);
   if (lead < 0x80) {
     return lead;
@@ -70,9 +70,7 @@ auto DecodeUtf8(std::string_view text, std::size_t* index) -> std::uint32_t {
     if (*index >= text.size()) {
       return 0xFFFD;
     }
-    char byte_char{};
-    text.copy(&byte_char, 1, *index);
-    const auto byte = static_cast<std::uint8_t>(byte_char);
+    const auto byte = static_cast<std::uint8_t>(text[*index]);
     if ((byte & 0xC0) != 0x80) {
       return 0xFFFD;
     }
@@ -82,12 +80,66 @@ auto DecodeUtf8(std::string_view text, std::size_t* index) -> std::uint32_t {
   return code_point;
 }
 
+// FreeType rounds the requested font size down to whole pixels, so the
+// measurement is a function of the pixel size alone. Keying the cache on that
+// value lets a lookup share one entry for all fractional sizes that round to
+// it, and avoids building a key string on every call.
+struct MeasureKey {
+  std::string text;
+  std::uint32_t pixel_size = 0;
+};
+
+struct MeasureKeyView {
+  std::string_view text;
+  std::uint32_t pixel_size = 0;
+};
+
+auto HashMeasureKey(std::string_view text, std::uint32_t pixel_size) noexcept -> std::size_t {
+  const std::size_t text_hash = std::hash<std::string_view>{}(text);
+  const std::size_t size_hash = std::hash<std::uint32_t>{}(pixel_size);
+  return text_hash ^ (size_hash + 0x9E3779B9U + (text_hash << 6U) + (text_hash >> 2U));
+}
+
+struct MeasureKeyHash {
+  // Required spelling for standard-library heterogeneous lookup.
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  using is_transparent = void;
+
+  auto operator()(const MeasureKey& key) const noexcept -> std::size_t {
+    return HashMeasureKey(key.text, key.pixel_size);
+  }
+
+  auto operator()(MeasureKeyView key) const noexcept -> std::size_t {
+    return HashMeasureKey(key.text, key.pixel_size);
+  }
+};
+
+struct MeasureKeyEqual {
+  // Required spelling for standard-library heterogeneous lookup.
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  using is_transparent = void;
+
+  auto operator()(const MeasureKey& left, const MeasureKey& right) const noexcept -> bool {
+    return left.pixel_size == right.pixel_size && left.text == right.text;
+  }
+
+  auto operator()(const MeasureKey& left, MeasureKeyView right) const noexcept -> bool {
+    return left.pixel_size == right.pixel_size && left.text == right.text;
+  }
+
+  auto operator()(MeasureKeyView left, const MeasureKey& right) const noexcept -> bool {
+    return left.pixel_size == right.pixel_size && left.text == right.text;
+  }
+};
+
+using MeasureCache = std::unordered_map<MeasureKey, TextMetrics, MeasureKeyHash, MeasureKeyEqual>;
+
 }  // namespace
 
 struct FontMetrics::Impl {
   FT_Library library = nullptr;
   FT_Face face = nullptr;
-  std::unordered_map<std::string, TextMetrics> cache;
+  MeasureCache cache;
 
   ~Impl() {
     if (face != nullptr) {
@@ -144,17 +196,13 @@ auto FontMetrics::Measure(std::string_view text, float font_size) -> TextMetrics
     return FallbackMetrics(text, font_size);
   }
 
-  std::string key;
-  key.reserve(text.size() + 16);
-  key.append(text);
-  key.push_back('@');
-  key.append(std::to_string(font_size));
-  if (const auto cached = impl_->cache.find(key); cached != impl_->cache.end()) {
+  const auto pixel_size = static_cast<std::uint32_t>(std::max(1.0F, font_size));
+  if (const auto cached = impl_->cache.find(MeasureKeyView{text, pixel_size});
+      cached != impl_->cache.end()) {
     return cached->second;
   }
 
-  const auto pixel_size = static_cast<FT_UInt>(std::max(1.0F, font_size));
-  if (FT_Set_Pixel_Sizes(impl_->face, 0, pixel_size) != 0) {
+  if (FT_Set_Pixel_Sizes(impl_->face, 0, static_cast<FT_UInt>(pixel_size)) != 0) {
     return FallbackMetrics(text, font_size);
   }
 
@@ -179,10 +227,10 @@ auto FontMetrics::Measure(std::string_view text, float font_size) -> TextMetrics
   const float height = static_cast<float>(impl_->face->size->metrics.height) / 64.0F;
   const float ascent = static_cast<float>(impl_->face->size->metrics.ascender) / 64.0F;
   const TextMetrics metrics{width, height, ascent};
-  if (impl_->cache.size() >= 4096) {
+  if (impl_->cache.size() >= kMaxCacheEntries) {
     impl_->cache.clear();
   }
-  impl_->cache.emplace(std::move(key), metrics);
+  impl_->cache.emplace(MeasureKey{std::string{text}, pixel_size}, metrics);
   return metrics;
 }
 

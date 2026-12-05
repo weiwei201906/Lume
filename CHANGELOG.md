@@ -18,6 +18,8 @@ All notable changes to Lume are documented here. The format follows
 - Nearest-handler click routing and weak-only parent links after adoption.
 - Engine error text and dropped-event reporting.
 - Coroutine frame size-class deallocation checks.
+- Performance pass: cached-adoption idle layout, allocation-free text cache
+  hits, reusable poll and animation buffers, and transparent-paint skipping.
 
 ### Changed
 

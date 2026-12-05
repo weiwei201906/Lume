@@ -6,7 +6,6 @@ module;
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -32,28 +31,6 @@ import lume.core;
 
 namespace lume {
 namespace {
-
-struct StringHash {
-  using is_transparent = void;  // NOLINT(readability-identifier-naming)
-
-  auto operator()(std::string_view value) const noexcept -> std::size_t {
-    return std::hash<std::string_view>{}(value);
-  }
-
-  auto operator()(const std::string& value) const noexcept -> std::size_t {
-    return (*this)(std::string_view{value});
-  }
-};
-
-struct StringEqual {
-  using is_transparent = void;  // NOLINT(readability-identifier-naming)
-
-  auto operator()(std::string_view left, std::string_view right) const noexcept -> bool {
-    return left == right;
-  }
-};
-
-using TextCache = std::unordered_map<std::string, std::string, StringHash, StringEqual>;
 
 auto ToByte(float value) -> std::uint8_t {
   const float clamped = std::clamp(value, 0.0F, 1.0F);
@@ -93,7 +70,11 @@ struct NativeWindow::Impl {
   std::shared_ptr<tgfx::Surface> surface;
   tgfx::Canvas* canvas = nullptr;
   std::shared_ptr<tgfx::Typeface> typeface;
-  TextCache text_cache;
+  // Input buffers are reused across polls so a frame with no events does not
+  // allocate. text_scratch backs the std::string that Tgfx text drawing needs.
+  std::vector<detail::RawPointerEvent> raw_pointer_events;
+  std::vector<detail::RawKeyEvent> raw_key_events;
+  std::string text_scratch;
   tgfx::Paint paint;
   int surface_width = 0;
   int surface_height = 0;
@@ -128,6 +109,8 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
     LOG(ERROR) << "tgfx device could not lock a rendering context";
     return false;
   }
+  impl_->raw_pointer_events.reserve(32);
+  impl_->raw_key_events.reserve(16);
   impl_->typeface = LoadTypeface(std::string{font_path});
   return true;
 }
@@ -137,14 +120,12 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<Key
   if (impl_ == nullptr || impl_->platform == nullptr) {
     return false;
   }
-  std::vector<detail::RawPointerEvent> raw_events;
-  std::vector<detail::RawKeyEvent> raw_keys;
-  raw_events.reserve(32);
-  raw_keys.reserve(16);
-  const bool alive = impl_->platform->PollEvents(raw_events, raw_keys);
+  impl_->raw_pointer_events.clear();
+  impl_->raw_key_events.clear();
+  const bool alive = impl_->platform->PollEvents(impl_->raw_pointer_events, impl_->raw_key_events);
   events.clear();
   keys.clear();
-  for (const detail::RawPointerEvent& raw : raw_events) {
+  for (const detail::RawPointerEvent& raw : impl_->raw_pointer_events) {
     PointerEvent event;
     event.action = static_cast<PointerAction>(raw.action);
     event.button = static_cast<PointerButton>(raw.button);
@@ -152,7 +133,7 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<Key
     event.y = raw.y;
     events.push_back(event);
   }
-  for (const detail::RawKeyEvent& raw : raw_keys) {
+  for (const detail::RawKeyEvent& raw : impl_->raw_key_events) {
     KeyEvent event;
     event.action = static_cast<KeyAction>(raw.action);
     event.code = static_cast<KeyCode>(raw.code);
@@ -231,16 +212,10 @@ void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float
   }
   impl_->paint.setColor(ToTgfxColor(color));
   const tgfx::Font font(impl_->typeface, font_size);
-  auto cached = impl_->text_cache.find(text);
-  if (cached == impl_->text_cache.end()) {
-    if (impl_->text_cache.size() >= 1024) {
-      impl_->text_cache.clear();
-    }
-    std::string key{text};
-    std::string value{text};
-    cached = impl_->text_cache.emplace(std::move(key), std::move(value)).first;
-  }
-  impl_->canvas->drawSimpleText(cached->second, origin.x, origin.y, font, impl_->paint);
+  // Tgfx text APIs take std::string; reuse one buffer instead of allocating a
+  // copy (or retaining a cache entry) for every distinct string.
+  impl_->text_scratch.assign(text);
+  impl_->canvas->drawSimpleText(impl_->text_scratch, origin.x, origin.y, font, impl_->paint);
 }
 
 void NativeWindow::Save() {

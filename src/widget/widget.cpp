@@ -32,8 +32,21 @@ auto ClickTargetSlot() -> Widget*& {
 Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
 
 Widget::~Widget() {
+  // Drop raw focus/click registrations before the object goes away; a stale
+  // pointer would make later identity comparisons ambiguous.
+  if (FocusRawSlot() == this) {
+    ClearFocus();
+  }
+  if (ClickTargetSlot() == this) {
+    ClickTargetSlot() = nullptr;
+  }
   // Destroy child layout nodes before this widget's node. Taitank keeps raw
   // child pointers, but it does not touch them during node destruction.
+  // Children kept alive elsewhere must not retain a dangling parent_raw_.
+  for (const auto& child : children_) {
+    child->parent_.reset();
+    child->parent_raw_ = nullptr;
+  }
   children_.clear();
 }
 
@@ -41,10 +54,11 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   if (child == nullptr || child.get() == this) {
     return *this;
   }
-  if (auto parent = child->parent_.lock()) {
+  if (Widget* parent = child->parent_raw_) {
     parent->RemoveChild(child);
   }
   child->parent_ = weak_from_this();
+  child->parent_raw_ = this;
   layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
   children_.emplace_back(std::move(child));
   children_.back()->AdoptChildren();
@@ -62,6 +76,7 @@ auto Widget::RemoveChild(const std::shared_ptr<Widget>& child) -> Widget& {
   }
   layout_->RemoveChild(child->layout_);
   child->parent_.reset();
+  child->parent_raw_ = nullptr;
   children_.erase(iterator);
   MarkNeedsLayout();
   return *this;
@@ -187,7 +202,7 @@ auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
 
 auto Widget::SetFocusable(bool focusable) -> Widget& {
   focusable_ = focusable;
-  if (!focusable_ && Focused().get() == this) {
+  if (!focusable_ && FocusRawSlot() == this) {
     ClearFocus();
   }
   return *this;
@@ -277,8 +292,8 @@ void Widget::MarkNeedsLayout() {
     return;
   }
   layout_dirty_ = true;
-  if (auto parent = parent_.lock()) {
-    parent->MarkNeedsLayout();
+  if (parent_raw_ != nullptr) {
+    parent_raw_->MarkNeedsLayout();
   }
 }
 
@@ -286,6 +301,9 @@ void Widget::Layout(float width, float height) {
   if (layout_ == nullptr) {
     return;
   }
+  // Repair parent back-pointers for subtrees assembled inside a constructor,
+  // where weak_from_this() is still empty. Adoption is cached, so repeated
+  // layout calls below are O(1) when nothing is dirty.
   AdoptChildren();
   if (!layout_dirty_ && width == layout_width_ && height == layout_height_) {
     return;
@@ -308,12 +326,17 @@ void Widget::UpdateBounds(float parent_left, float parent_top) {
 }
 
 void Widget::AdoptChildren() {
+  if (children_adopted_) {
+    return;
+  }
   const auto self = weak_from_this();
   if (self.expired()) {
     return;
   }
+  children_adopted_ = true;
   for (const auto& child : children_) {
     child->parent_ = self;
+    child->parent_raw_ = this;
     child->AdoptChildren();
   }
 }
@@ -329,6 +352,11 @@ void Widget::PaintTree(PaintContext& context) const {
 }
 
 void Widget::Paint(PaintContext& context) const {
+  // A fully transparent background contributes no pixels; skip the command so
+  // container widgets do not grow the frame command stream.
+  if (background_.alpha <= 0.0F) {
+    return;
+  }
   if (opacity_ >= 1.0F) {
     context.DrawRect(bounds_, background_);
     return;

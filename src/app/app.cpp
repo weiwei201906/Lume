@@ -87,7 +87,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
 
   std::shared_ptr<Widget> pointer_target;
   auto cancel_pointer = [](const std::shared_ptr<Widget>& target) {
-    for (auto widget = target; widget != nullptr; widget = widget->Parent()) {
+    // The parent chain is owned by the root widget, which outlives the loop.
+    for (Widget* widget = target.get(); widget != nullptr; widget = widget->ParentRaw()) {
       widget->OnPointerCancel();
     }
   };
@@ -96,9 +97,9 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       cancel_pointer(pointer_target);
       pointer_target = root->HitTest({pointer.x, pointer.y});
       Widget* click_target = nullptr;
-      for (auto widget = pointer_target; widget != nullptr; widget = widget->Parent()) {
+      for (Widget* widget = pointer_target.get(); widget != nullptr; widget = widget->ParentRaw()) {
         if (widget->HasOnClick()) {
-          click_target = widget.get();
+          click_target = widget;
           break;
         }
       }
@@ -107,7 +108,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     if (pointer_target == nullptr) {
       return;
     }
-    for (auto target = pointer_target; target != nullptr; target = target->Parent()) {
+    for (Widget* target = pointer_target.get(); target != nullptr; target = target->ParentRaw()) {
       if (target->OnPointerEvent(pointer)) {
         break;
       }

@@ -27,7 +27,7 @@ class FontMetrics {
   [[nodiscard]] auto IsLoaded() const noexcept -> bool;
 
   // Measures one line. The result is in logical pixels.
-  auto Measure(std::string_view text, float font_size) -> TextMetrics;
+  [[nodiscard]] auto Measure(std::string_view text, float font_size) -> TextMetrics;
 
  private:
   FontMetrics();

@@ -115,6 +115,8 @@ class AnimationScheduler {
 
  private:
   std::vector<std::shared_ptr<AnimationController>> controllers_;
+  // Reused by Tick so ticking does not allocate a snapshot vector each frame.
+  std::vector<std::shared_ptr<AnimationController>> tick_snapshot_;
 };
 
 }  // namespace lume
