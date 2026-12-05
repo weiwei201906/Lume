@@ -5,6 +5,7 @@ module;
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,28 @@ import lume.core;
 
 namespace lume {
 namespace {
+
+struct StringHash {
+  using is_transparent = void;
+
+  auto operator()(std::string_view value) const noexcept -> std::size_t {
+    return std::hash<std::string_view>{}(value);
+  }
+
+  auto operator()(const std::string& value) const noexcept -> std::size_t {
+    return (*this)(std::string_view{value});
+  }
+};
+
+struct StringEqual {
+  using is_transparent = void;
+
+  auto operator()(std::string_view left, std::string_view right) const noexcept -> bool {
+    return left == right;
+  }
+};
+
+using TextCache = std::unordered_map<std::string, std::string, StringHash, StringEqual>;
 
 auto ToByte(float value) -> std::uint8_t {
   const float clamped = std::clamp(value, 0.0F, 1.0F);
@@ -69,6 +92,9 @@ struct NativeWindow::Impl {
   std::shared_ptr<tgfx::Surface> surface;
   tgfx::Canvas* canvas = nullptr;
   std::shared_ptr<tgfx::Typeface> typeface;
+  TextCache text_cache;
+  int surface_width = 0;
+  int surface_height = 0;
 };
 
 NativeWindow::NativeWindow() : impl_(std::make_unique<Impl>()) {}
@@ -156,7 +182,14 @@ auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
   if (impl_ == nullptr || impl_->context == nullptr || impl_->tgfx_window == nullptr) {
     return false;
   }
-  impl_->surface = tgfx::Surface::MakeFrom(impl_->context, impl_->tgfx_window);
+  const int width = Width();
+  const int height = Height();
+  if (impl_->surface == nullptr || width != impl_->surface_width ||
+      height != impl_->surface_height) {
+    impl_->surface = tgfx::Surface::MakeFrom(impl_->context, impl_->tgfx_window);
+    impl_->surface_width = width;
+    impl_->surface_height = height;
+  }
   if (impl_->surface == nullptr) {
     return false;
   }
@@ -192,7 +225,16 @@ void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float
   tgfx::Paint paint;
   paint.setColor(ToTgfxColor(color));
   const tgfx::Font font(impl_->typeface, font_size);
-  impl_->canvas->drawSimpleText(std::string{text}, origin.x, origin.y, font, paint);
+  auto cached = impl_->text_cache.find(text);
+  if (cached == impl_->text_cache.end()) {
+    if (impl_->text_cache.size() >= 1024) {
+      impl_->text_cache.clear();
+    }
+    std::string key{text};
+    std::string value{text};
+    cached = impl_->text_cache.emplace(std::move(key), std::move(value)).first;
+  }
+  impl_->canvas->drawSimpleText(cached->second, origin.x, origin.y, font, paint);
 }
 
 void NativeWindow::EndFrame() {
@@ -203,8 +245,8 @@ void NativeWindow::EndFrame() {
   if (recording != nullptr) {
     impl_->context->submit(std::move(recording));
   }
-  impl_->canvas = nullptr;
-  impl_->surface.reset();
+  // Keep the surface and canvas; BeginFrame reuses them until the window size
+  // changes. The canvas is cleared at the start of every frame.
 }
 
 auto NativeWindow::Width() const noexcept -> int {
