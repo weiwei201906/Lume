@@ -9,6 +9,8 @@ import std;
 
 export namespace lume {
 
+inline constexpr std::string_view kLumeVersion = "0.1.1";
+
 struct Config {
   std::string window_title{"Lume"};
   std::uint32_t window_width{1280};
