@@ -285,6 +285,12 @@ if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     -Wno-sign-conversion
     -Wno-pointer-sign
     -Wno-incompatible-pointer-types)
+  # Source options are emitted after target options, so this reliably
+  # overrides Tgfx's -Werror for its FreeType path unit.
+  set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/tgfx/src/core/vectors/freetype/FTPath.cpp"
+    PROPERTIES COMPILE_OPTIONS
+    "-Wno-error;-Wno-pointer-sign;-Wno-incompatible-pointer-types")
 endif()
 
 # MinGW's dwrite_3.h does not declare the DirectWrite overload SystemFont.cpp
