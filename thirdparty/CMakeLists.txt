@@ -276,6 +276,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(tgfx PRIVATE -fpermissive)
 endif()
 
+# Tgfx enables -Werror for Clang. Apple's FreeType headers use unsigned
+# pointer types where Tgfx's FreeType path code uses signed ones; these are
+# upstream warnings, not Lume errors, so keep them non-fatal on Apple.
+if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  target_compile_options(tgfx PRIVATE
+    -Wno-error=pointer-sign
+    -Wno-error=sign-conversion)
+endif()
+
 # MinGW's dwrite_3.h does not declare the DirectWrite overload SystemFont.cpp
 # uses. Use the stub; Lume uses its own font loading path.
 if(MINGW)
