@@ -21,8 +21,14 @@ namespace {
 
 class RunningGuard {
  public:
-  explicit RunningGuard(bool& flag) : flag_(flag) { flag_ = true; }
-  ~RunningGuard() { flag_ = false; }
+  explicit RunningGuard(bool& flag) : flag_(flag) {
+    flag_ = true;
+  }
+
+  ~RunningGuard() {
+    flag_ = false;
+  }
+
   RunningGuard(const RunningGuard&) = delete;
   RunningGuard& operator=(const RunningGuard&) = delete;
 
