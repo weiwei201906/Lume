@@ -243,6 +243,24 @@ void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float
   impl_->canvas->drawSimpleText(cached->second, origin.x, origin.y, font, impl_->paint);
 }
 
+void NativeWindow::Save() {
+  if (impl_ != nullptr && impl_->canvas != nullptr) {
+    (void)impl_->canvas->save();
+  }
+}
+
+void NativeWindow::Restore() {
+  if (impl_ != nullptr && impl_->canvas != nullptr) {
+    impl_->canvas->restore();
+  }
+}
+
+void NativeWindow::ClipRect(const Rect& rect) {
+  if (impl_ != nullptr && impl_->canvas != nullptr) {
+    impl_->canvas->clipRect(ToTgfxRect(rect));
+  }
+}
+
 void NativeWindow::EndFrame() {
   if (impl_ == nullptr || impl_->context == nullptr) {
     return;

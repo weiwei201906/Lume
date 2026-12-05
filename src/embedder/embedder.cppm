@@ -25,6 +25,9 @@ class NativeWindow {
   void DrawRect(const Rect& rect, const Color& color);
   void DrawRRect(const Rect& rect, const Color& color, float radius);
   void DrawTextRun(std::string_view text, const Point& origin, float font_size, const Color& color);
+  void Save();
+  void Restore();
+  void ClipRect(const Rect& rect);
   void EndFrame();
 
   [[nodiscard]] auto Width() const noexcept -> int;

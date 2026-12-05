@@ -71,6 +71,7 @@ auto ToTaitankWrap(FlexWrap wrap) -> taitank::FlexWrapMode {
 
 struct LayoutNode::Impl {
   taitank::TaitankNodeRef node = nullptr;
+  Impl* parent = nullptr;
   MeasureFunction measure;
 
   static auto MeasureTrampoline(taitank::TaitankNodeRef node, float width,
@@ -182,15 +183,22 @@ void LayoutNode::SetMeasureFunction(MeasureFunction measure) {
 }
 
 void LayoutNode::InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index) {
-  if (child == nullptr) {
+  if (child == nullptr || child.get() == this) {
     return;
   }
+  if (child->impl_->parent != nullptr) {
+    (void)taitank::RemoveChild(child->impl_->parent->node, child->impl_->node);
+  }
+  child->impl_->parent = impl_.get();
   taitank::InsertChild(impl_->node, child->impl_->node, index);
 }
 
 void LayoutNode::RemoveChild(const std::shared_ptr<LayoutNode>& child) {
   if (child != nullptr) {
     (void)taitank::RemoveChild(impl_->node, child->impl_->node);
+    if (child->impl_->parent == impl_.get()) {
+      child->impl_->parent = nullptr;
+    }
   }
 }
 
