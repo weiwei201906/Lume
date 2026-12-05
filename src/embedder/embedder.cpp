@@ -7,6 +7,8 @@ module;
 #include <string_view>
 #include <utility>
 
+#include <glog/logging.h>
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -60,8 +62,6 @@ struct WindowState {
   std::shared_ptr<tgfx::Surface> surface;
   tgfx::Canvas* canvas = nullptr;
   std::shared_ptr<tgfx::Typeface> typeface;
-  int width = 0;
-  int height = 0;
   bool closed = false;
 
   static auto LoadTypeface(const std::string& requested_path) -> std::shared_ptr<tgfx::Typeface> {
@@ -105,12 +105,6 @@ auto CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
       return 0;
     case WM_DESTROY:
       PostQuitMessage(0);
-      return 0;
-    case WM_SIZE:
-      if (state != nullptr) {
-        state->width = LOWORD(lparam);
-        state->height = HIWORD(lparam);
-      }
       return 0;
     case WM_ERASEBKGND:
       return 1;
@@ -177,16 +171,16 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
 #ifdef _WIN32
   SetProcessDPIAware();
   if (!RegisterWindowClass()) {
+    LOG(ERROR) << "could not register the Lume window class";
     return false;
   }
 
-  impl_->state.width = width;
-  impl_->state.height = height;
   const std::wstring wide_title(title.begin(), title.end());
   impl_->state.hwnd = CreateWindowExW(0, L"LumeWindow", wide_title.c_str(), WS_OVERLAPPEDWINDOW,
                                       CW_USEDEFAULT, CW_USEDEFAULT, width, height, nullptr, nullptr,
                                       GetModuleHandleW(nullptr), &impl_->state);
   if (impl_->state.hwnd == nullptr) {
+    LOG(ERROR) << "CreateWindowExW failed";
     return false;
   }
 
@@ -195,14 +189,17 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
 
   impl_->state.tgfx_window = tgfx::WGLWindow::MakeFrom(impl_->state.hwnd);
   if (impl_->state.tgfx_window == nullptr) {
+    LOG(ERROR) << "tgfx WGLWindow::MakeFrom(HWND) failed";
     return false;
   }
   impl_->state.device = impl_->state.tgfx_window->getDevice();
   if (impl_->state.device == nullptr) {
+    LOG(ERROR) << "tgfx WGL window returned no device";
     return false;
   }
   impl_->state.context = impl_->state.device->lockContext();
   if (impl_->state.context == nullptr) {
+    LOG(ERROR) << "tgfx device could not lock a rendering context";
     return false;
   }
   impl_->state.typeface = WindowState::LoadTypeface(std::string{font_path});
@@ -314,22 +311,6 @@ void NativeWindow::EndFrame() {
   }
   impl_->state.canvas = nullptr;
   impl_->state.surface.reset();
-#endif
-}
-
-auto NativeWindow::Width() const noexcept -> int {
-#ifdef _WIN32
-  return impl_ == nullptr ? 0 : impl_->state.width;
-#else
-  return 0;
-#endif
-}
-
-auto NativeWindow::Height() const noexcept -> int {
-#ifdef _WIN32
-  return impl_ == nullptr ? 0 : impl_->state.height;
-#else
-  return 0;
 #endif
 }
 

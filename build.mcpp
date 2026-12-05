@@ -59,6 +59,7 @@ auto main() -> int {
   Emit("mcpp:include-dir=" + (thirdparty / "taitank" / "src").string());
   Emit("mcpp:link-search=" + (install / "lib").string());
   Emit("mcpp:cfg=TGFX_USE_OPENGL");
+  Emit("mcpp:cfg=GLOG_USE_GLOG_EXPORT");
 
   // Taitank is small and has no generated configuration; compile it directly
   // as part of the Lume library instead of keeping a second build target.
@@ -86,6 +87,7 @@ auto main() -> int {
   link_archive("liblume_hwy.a");
   link_archive("libfreetype.a");
   link_archive("libgflags_static.a");
+  link_archive("libglog.a");
 
 #ifdef _WIN32
   // GCC 16 emits the libstdc++ make_shared tag as a strong local symbol in

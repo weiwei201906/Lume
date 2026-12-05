@@ -105,10 +105,6 @@ void Widget::Paint(PaintContext& context) const {
   }
 }
 
-auto Widget::Measure(float /*max_width*/, float /*max_height*/) const -> Size {
-  return Size{};
-}
-
 Text::Text(std::string text, float font_size, Color color)
     : text_(std::move(text)), font_size_(font_size), color_(color) {
   LayoutNodeRef()->SetTextNode();

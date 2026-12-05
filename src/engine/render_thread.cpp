@@ -1,6 +1,6 @@
 module;
 
-#include <cstdio>
+#include <glog/logging.h>
 
 module lume.engine.render;
 
@@ -43,18 +43,20 @@ auto RenderFrameTask(NativeWindow& window, std::shared_ptr<Frame> frame) -> Task
 }  // namespace
 
 struct RenderThread::Impl {
-  explicit Impl(std::shared_ptr<const Config> config) : config(std::move(config)) {}
+  explicit Impl(std::shared_ptr<const Config> config)
+      : config(config == nullptr ? std::make_shared<const Config>() : std::move(config)),
+        frames(this->config->command_capacity),
+        events(this->config->event_capacity) {}
 
   void Run(std::promise<bool> ready);
   void Publish(EngineEventType type, std::uint64_t frame_number);
 
   std::shared_ptr<const Config> config;
   NativeWindow window;
-  SpscRingQueue<std::shared_ptr<Frame>, 8> frames;
-  SpscRingQueue<EngineEvent, 256> events;
+  SpscRingQueue<std::shared_ptr<Frame>> frames;
+  SpscRingQueue<EngineEvent> events;
   Semaphore frame_submitted;
   Semaphore frame_presented;
-  Semaphore event_ready;
   CoroutineScheduler render_scheduler;
   EngineStateMachine state_machine;
   std::thread thread;
@@ -67,11 +69,8 @@ struct RenderThread::Impl {
 void RenderThread::Impl::Publish(EngineEventType type, std::uint64_t frame_number) {
   EngineEvent event;
   event.type = type;
-  event.state = state_machine.State();
   event.frame_number = frame_number;
-  if (events.TryPush(event)) {
-    event_ready.Release();
-  }
+  (void)events.TryPush(event);
 }
 
 void RenderThread::Impl::Run(std::promise<bool> ready) {
@@ -80,6 +79,7 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
 
   if (!started.accepted || !window.Create(config->window_width, config->window_height,
                                           config->window_title, config->font_path)) {
+    LOG(ERROR) << "native window creation failed";
     (void)state_machine.Handle(EngineCommand::kFault);
     state.store(state_machine.State());
     Publish(EngineEventType::kError, 0);
@@ -91,7 +91,8 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
   state.store(state_machine.State());
   running.store(true);
   ready.set_value(true);
-  Publish(EngineEventType::kReady, 0);
+  LOG(INFO) << "render thread running at " << config->window_width << "x" << config->window_height
+            << " (" << EngineStateName(state.load()) << ")";
 
   while (!stop.load()) {
     if (!window.PollEvents()) {
@@ -183,14 +184,6 @@ auto RenderThread::TryPopEvent(EngineEvent& event) -> bool {
 
 auto RenderThread::Running() const noexcept -> bool {
   return impl_->running.load();
-}
-
-auto RenderThread::State() const noexcept -> EngineState {
-  return impl_->state.load();
-}
-
-auto RenderThread::FramesPresented() const noexcept -> std::uint64_t {
-  return impl_->frames_presented.load();
 }
 
 }  // namespace lume

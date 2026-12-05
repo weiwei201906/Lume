@@ -18,10 +18,6 @@ struct Size {
   float width = 0.0F;
   float height = 0.0F;
 
-  [[nodiscard]] constexpr auto IsEmpty() const noexcept -> bool {
-    return width <= 0.0F || height <= 0.0F;
-  }
-
   friend constexpr auto operator==(const Size&, const Size&) -> bool = default;
 };
 
@@ -46,10 +42,6 @@ struct Rect {
 
   [[nodiscard]] constexpr auto Height() const noexcept -> float {
     return bottom - top;
-  }
-
-  [[nodiscard]] constexpr auto IsEmpty() const noexcept -> bool {
-    return right <= left || bottom <= top;
   }
 
   friend constexpr auto operator==(const Rect&, const Rect&) -> bool = default;

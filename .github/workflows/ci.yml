@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-tidy cmake g++ make
-      - name: Generate gflags headers
+      - name: Generate gflags and glog headers
         run: |
           cmake -S thirdparty/gflags -B thirdparty/_build/gflags \
             -DCMAKE_BUILD_TYPE=Release \
@@ -35,6 +35,12 @@ jobs:
             -DINSTALL_HEADERS=ON \
             -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_STATIC_LIBS=ON
+          cmake -S thirdparty/glog -B thirdparty/_build/glog \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DBUILD_TESTING=OFF \
+            -DWITH_GFLAGS=OFF \
+            -DWITH_UNWIND=OFF
       - name: Run clang-tidy
         env:
           CLANG_TIDY: clang-tidy

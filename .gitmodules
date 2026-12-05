@@ -22,3 +22,6 @@
 [submodule "thirdparty/gflags"]
 	path = thirdparty/gflags
 	url = https://gitee.com/mirrors/gflags.git
+[submodule "thirdparty/glog"]
+	path = thirdparty/glog
+	url = https://gitee.com/mirrors/glog.git

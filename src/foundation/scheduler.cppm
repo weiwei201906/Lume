@@ -114,10 +114,6 @@ class CoroutineScheduler {
     return resumed;
   }
 
-  [[nodiscard]] auto ReadyCount() const noexcept -> std::size_t {
-    return ready_count_;
-  }
-
   template <typename Promise>
   void AddFrameWaiter(std::coroutine_handle<Promise> handle) {
     static_assert(std::is_base_of_v<PromiseBase, Promise>);
@@ -144,10 +140,6 @@ class CoroutineScheduler {
     std::push_heap(timers_.begin(), timers_.end(), TimerLater{});
   }
 
-  [[nodiscard]] auto PendingTimers() const noexcept -> std::size_t {
-    return timers_.size();
-  }
-
  private:
   struct TimerLater {
     auto operator()(const PromiseBase::SchedulerNode* lhs,
@@ -169,7 +161,6 @@ class CoroutineScheduler {
       ready_head_ = &node;
     }
     ready_tail_ = &node;
-    ++ready_count_;
   }
 
   [[nodiscard]] auto PopReady() noexcept -> PromiseBase::SchedulerNode* {
@@ -180,7 +171,6 @@ class CoroutineScheduler {
     }
     node->next = nullptr;
     node->state = PromiseBase::WaitState::kNone;
-    --ready_count_;
     return node;
   }
 
@@ -197,7 +187,6 @@ class CoroutineScheduler {
     }
     ready_head_ = nullptr;
     ready_tail_ = nullptr;
-    ready_count_ = 0;
 
     node = frame_waiters_head_;
     while (node != nullptr) {
@@ -223,7 +212,6 @@ class CoroutineScheduler {
   bool has_frame_ = false;
   PromiseBase::SchedulerNode* ready_head_ = nullptr;
   PromiseBase::SchedulerNode* ready_tail_ = nullptr;
-  std::size_t ready_count_ = 0;
   PromiseBase::SchedulerNode* frame_waiters_head_ = nullptr;
   std::vector<PromiseBase::SchedulerNode*> timers_;
   std::uint64_t next_sequence_ = 0;

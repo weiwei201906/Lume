@@ -1,6 +1,6 @@
 module;
 
-#include <cstdio>
+#include <glog/logging.h>
 
 module lume.app;
 
@@ -14,7 +14,7 @@ import lume.widget;
 namespace lume {
 
 Application::Application(std::shared_ptr<const Config> config)
-    : config_(config == nullptr ? GetConfig() : std::move(config)) {}
+    : config_(config == nullptr ? std::make_shared<const Config>() : std::move(config)) {}
 
 Application::~Application() {
   Stop();
@@ -27,7 +27,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
 
   RenderThread render_thread(config_);
   if (!render_thread.Start()) {
-    std::fprintf(stderr, "lume: could not create the native window\n");
+    LOG(ERROR) << "could not create the native window";
     return 1;
   }
 

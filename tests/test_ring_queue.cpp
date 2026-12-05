@@ -6,7 +6,7 @@ namespace {
 constexpr std::size_t kTestCapacity = 8;
 
 auto TestFifo() -> bool {
-  lume::SpscRingQueue<int, kTestCapacity> queue;
+  lume::SpscRingQueue<int> queue(kTestCapacity);
   for (int i = 0; i < 8; ++i) {
     if (!queue.TryPush(i)) {
       return false;
@@ -29,7 +29,7 @@ auto TestFifo() -> bool {
 }
 
 auto TestWraparound() -> bool {
-  lume::SpscRingQueue<int, kTestCapacity> queue;
+  lume::SpscRingQueue<int> queue(kTestCapacity);
   int next_push = 0;
   int next_pop = 0;
   for (int round = 0; round < 1000; ++round) {

@@ -58,7 +58,24 @@ On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 Run the demo for 120 frames:
 
 ```bash
-mcpp run lume_demo -- --lume_max_frames=120
+mcpp run lume_demo -- --max_frames=120
+```
+
+Runtime gflags are `target_fps`, `max_frames`, `render_queue_capacity`,
+`event_queue_capacity`, and `font_path`. Window title and size are set by
+application code on the `Config` returned by `CreateConfig`.
+
+## Configuration
+
+```cpp
+auto config = lume::CreateConfig(&argc, &argv);
+config->window_title = "My App";
+config->window_width = 960;
+config->window_height = 600;
+config->target_fps = 120;
+
+lume::Application app(config);
+return app.Run(root);
 ```
 
 ## Layout

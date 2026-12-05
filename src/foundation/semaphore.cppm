@@ -20,22 +20,9 @@ class Semaphore {
     semaphore_.release(count);
   }
 
-  void Acquire() noexcept {
-    semaphore_.acquire();
-  }
-
-  [[nodiscard]] auto TryAcquire() noexcept -> bool {
-    return semaphore_.try_acquire();
-  }
-
   template <typename Rep, typename Period>
   [[nodiscard]] auto TryAcquireFor(std::chrono::duration<Rep, Period> timeout) -> bool {
     return semaphore_.try_acquire_for(timeout);
-  }
-
-  template <typename Clock, typename Duration>
-  [[nodiscard]] auto TryAcquireUntil(std::chrono::time_point<Clock, Duration> deadline) -> bool {
-    return semaphore_.try_acquire_until(deadline);
   }
 
  private:

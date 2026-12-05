@@ -441,31 +441,40 @@ fallback chain can be added without changing the widget API.
 ```cpp
 namespace lume {
 
-struct AppConfig {
-  std::string title = "Lume";
-  Size size = {1280.0F, 720.0F};
-  bool headless = false;
+struct Config {
+  std::string window_title{"Lume"};
+  int window_width{1280};
+  int window_height{720};
+  int target_fps{60};
+  int max_frames{0};
+  std::size_t command_capacity{64};
+  std::size_t event_capacity{256};
+  std::string font_path;
 };
+
+auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config>;
 
 class Application {
  public:
-  explicit Application(AppConfig config);
+  explicit Application(std::shared_ptr<const Config> config = nullptr);
   ~Application();
 
   Application(const Application&) = delete;
   Application& operator=(const Application&) = delete;
 
   // Blocks the calling thread. The calling thread becomes the UI thread.
-  auto Run(std::shared_ptr<Widget> root) -> Result<int>;
+  auto Run(std::shared_ptr<Widget> root) -> int;
   void Stop();
 };
 
 }  // namespace lume
 ```
 
-Widgets are immutable descriptions. State lives in `State<T>` objects owned by
-elements. The exact widget API is defined in `docs/widgets.md` once the engine
-skeleton is stable.
+Window identity and size are set by application code on the mutable `Config`
+returned by `CreateConfig`. gflags only carries runtime knobs (`target_fps`,
+`max_frames`, queue capacities, font path). Widgets are mutable nodes with a
+strong child / weak parent tree; a stateless immutable-widget layer can be added
+above it without changing the engine.
 
 ## 16. Build, packaging, and thirdparty
 

@@ -3,9 +3,13 @@ import std;
 import lume;
 
 auto main(int argc, char** argv) -> int {
-  if (!lume::InitializeConfig(&argc, &argv)) {
+  auto config = lume::CreateConfig(&argc, &argv);
+  if (config == nullptr) {
     return 1;
   }
+  config->window_title = "Lume";
+  config->window_width = 1280;
+  config->window_height = 720;
 
   lume::RegisterDefaultWidgets();
   auto& registry = lume::WidgetRegistry::Instance();
@@ -71,6 +75,6 @@ auto main(int argc, char** argv) -> int {
                           lume::Color::FromRgba8(230, 160, 90)));
   root->AddChild(row);
 
-  lume::Application app;
+  lume::Application app(config);
   return app.Run(std::move(root));
 }

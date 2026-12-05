@@ -239,28 +239,16 @@ Tickers mark elements dirty only when a value actually changes.
 
 ## 7. Cancellation
 
-`CancelToken` is a shared, atomic cancellation flag.
+v0.1 has no cancellation token. A task is cancelled by destroying it: the
+frame destructor runs and releases captured objects. The scheduler does not
+resume a destroyed frame, so a caller that destroys a scheduled task must first
+remove it from the scheduler (this is not exposed yet).
 
-```cpp
-class CancelToken {
- public:
-  void Cancel() noexcept;
-  [[nodiscard]] auto IsCancelled() const noexcept -> bool;
-};
-```
-
-Rules:
-
-- Every long-running awaitable checks the token in `await_resume` and returns a
-  cancelled result.
-- The scheduler removes cancelled waiters lazily, on the next wake. Forced
-  removal is possible but requires an intrusive handle per waiter; v0.1 uses
-  lazy removal to keep the hot path small.
-- Destroying a task destroys its frame, which destroys captured objects. This
-  is the only guaranteed cleanup. User cleanup that must run on cancellation
-  uses a scope guard captured by the coroutine.
-- A cancelled coroutine must not touch the element tree after cancellation.
-  Awaiters return before the body continues.
+This is deliberately deferred. A cancellation API needs an intrusive waiter
+handle and a defined cleanup point; adding it before animations exist would
+only add unused state. When it lands, every long-running awaitable will check
+the token in `await_resume`, and the scheduler will remove cancelled waiters
+lazily.
 
 ## 8. Allocation
 
@@ -270,28 +258,17 @@ frame allocator is still pooled to avoid a general-purpose allocator call on
 every animation start.
 
 - `promise_type::operator new(size)` uses a thread-local size-class pool
-  (64, 128, 256, 512, 1024 bytes; larger frames go to the global allocator).
+  (64, 128, 256, 512 bytes; larger frames go to the global allocator).
 - `promise_type::operator delete(ptr, size)` returns the block to the pool.
 - The pool is destroyed at thread exit. Frames must not outlive the UI thread.
 - No other coroutine machinery allocates: ready links live in the promise,
   frame waiters are intrusive, and signal waiters are intrusive.
 
-The scheduler exposes counters for tests: `frames_allocated`,
-`frames_pooled`, `resumes`, `budget_exhausted`.
-
 ## 9. Composition
 
-v0.1 provides:
-
-- `WhenAll(Tasks...)`: awaits all, returns a tuple of results. The
-  implementation is a small state machine with a countdown; it does not
-  allocate an array for a fixed arity.
-- `WhenAny(Tasks...)`: awaits the first completion, cancels the rest. The
-  cancellation is cooperative.
-- `Sequence`: just `co_await a; co_await b;` in a task. No helper needed.
-
-Dynamic collections of tasks are out of scope for v0.1; they need an allocator
-and a stable task handle. The API is left open.
+v0.1 provides sequential composition directly with `co_await`. `WhenAll` and
+`WhenAny` are planned; they need a fixed-arity state machine and a completion
+countdown, and they are not part of the current runtime.
 
 ## 10. Frame ordering guarantees
 

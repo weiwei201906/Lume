@@ -100,10 +100,6 @@ void LayoutNode::SetFlexGrow(float grow) {
   taitank::SetFlexGrow(impl_->node, grow);
 }
 
-void LayoutNode::SetFlexShrink(float shrink) {
-  taitank::SetFlexShrink(impl_->node, shrink);
-}
-
 void LayoutNode::SetFlexDirection(FlexDirection direction) {
   taitank::SetFlexDirection(impl_->node, ToTaitankDirection(direction));
 }
@@ -138,12 +134,6 @@ void LayoutNode::InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint
     return;
   }
   taitank::InsertChild(impl_->node, child->impl_->node, index);
-}
-
-void LayoutNode::RemoveChild(const std::shared_ptr<LayoutNode>& child) {
-  if (child != nullptr) {
-    taitank::RemoveChild(impl_->node, child->impl_->node);
-  }
 }
 
 void LayoutNode::Layout(float width, float height) {

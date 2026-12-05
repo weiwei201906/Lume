@@ -26,6 +26,7 @@ Thumbs.db
 
 # Logs and reports
 *.log
+*.log.*
 logs/
 build-report/
 

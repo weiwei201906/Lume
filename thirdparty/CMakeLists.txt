@@ -47,6 +47,15 @@ set(BUILD_gflags_nothreads_LIB OFF CACHE BOOL "" FORCE)
 add_subdirectory(gflags)
 
 # ---------------------------------------------------------------------------
+# glog (structured logging for the application and engine).
+# ---------------------------------------------------------------------------
+set(WITH_GFLAGS OFF CACHE BOOL "" FORCE)
+set(WITH_UNWIND OFF CACHE BOOL "" FORCE)
+set(WITH_CUSTOM_PREFIX OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+add_subdirectory(glog)
+
+# ---------------------------------------------------------------------------
 # PathKit (path triangulation, a small Skia pathops slice).
 # ---------------------------------------------------------------------------
 file(GLOB_RECURSE LUME_PATHKIT_SOURCES "${LUME_VENDOR_DIR}/pathkit/src/*.cpp")
@@ -181,10 +190,11 @@ if(LUME_TGFX_SOURCES)
   set_target_properties(tgfx PROPERTIES SOURCES "${LUME_TGFX_SOURCES}")
 endif()
 
-install(TARGETS tgfx lume_pathkit lume_skcms lume_hwy gflags_static
+install(TARGETS tgfx lume_pathkit lume_skcms lume_hwy gflags_static glog
   ARCHIVE DESTINATION lib
   RUNTIME DESTINATION bin
 )
 install(DIRECTORY "${LUME_VENDOR_DIR}/tgfx/include/" DESTINATION include)
 install(DIRECTORY "${LUME_VENDOR_DIR}/freetype/include/" DESTINATION include)
 install(DIRECTORY "${CMAKE_BINARY_DIR}/gflags/include/" DESTINATION include)
+install(DIRECTORY "${LUME_VENDOR_DIR}/glog/src/glog/" DESTINATION include/glog)

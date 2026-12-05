@@ -54,7 +54,6 @@ class Widget : public std::enable_shared_from_this<Widget> {
   }
 
   virtual void Paint(PaintContext& context) const;
-  virtual auto Measure(float max_width, float max_height) const -> Size;
 
  private:
   void UpdateBounds(float parent_left, float parent_top);
@@ -90,7 +89,7 @@ class Text : public Widget {
 
  protected:
   void Paint(PaintContext& context) const override;
-  auto Measure(float max_width, float max_height) const -> Size override;
+  auto Measure(float max_width, float max_height) const -> Size;
 
  private:
   std::string text_;

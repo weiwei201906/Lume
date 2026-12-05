@@ -8,7 +8,7 @@ constexpr std::uint64_t kItemCount = 1'000'000;
 }  // namespace
 
 auto main() -> int {
-  lume::SpscRingQueue<std::uint64_t, 1024> queue;
+  lume::SpscRingQueue<std::uint64_t> queue(1024);
   std::atomic<bool> producer_done{false};
   std::uint64_t consumed = 0;
 

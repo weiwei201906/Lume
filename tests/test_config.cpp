@@ -3,28 +3,21 @@ import lume;
 
 auto main() -> int {
   char arg0[] = "test_config";
-  char arg1[] = "--lume_width=640";
-  char arg2[] = "--lume_height=480";
-  char arg3[] = "--lume_headless";
+  char arg1[] = "--target_fps=30";
+  char arg2[] = "--render_queue_capacity=32";
+  char arg3[] = "--max_frames=7";
   char* argv[] = {arg0, arg1, arg2, arg3};  // NOLINT(misc-const-correctness)
   int argc = 4;
   char** argv_pointer = argv;
 
-  if (!lume::InitializeConfig(&argc, &argv_pointer)) {
-    return 1;
-  }
-
-  const std::shared_ptr<const lume::Config> config = lume::GetConfig();
+  const std::shared_ptr<lume::Config> config = lume::CreateConfig(&argc, &argv_pointer);
   if (config == nullptr) {
     return 1;
   }
-  if (config->window_width != 640 || config->window_height != 480) {
+  if (config->target_fps != 30 || config->command_capacity != 32 || config->max_frames != 7) {
     return 1;
   }
-  if (!config->headless) {
-    return 1;
-  }
-  if (config->target_fps != 60) {
+  if (config->window_width != 1280 || config->window_height != 720) {
     return 1;
   }
 

@@ -10,30 +10,6 @@ import std;
 
 export namespace lume {
 
-// Shared cancellation state. Tokens are copied cheaply; the last copy releases
-// the state.
-class CancelToken {
- public:
-  CancelToken() = default;
-
-  [[nodiscard]] auto IsCancelled() const noexcept -> bool {
-    return state_ != nullptr && state_->cancelled.load(std::memory_order_acquire);
-  }
-
-  void Cancel() noexcept {
-    if (state_ != nullptr) {
-      state_->cancelled.store(true, std::memory_order_release);
-    }
-  }
-
- private:
-  struct State {
-    std::atomic<bool> cancelled{false};
-  };
-
-  std::shared_ptr<State> state_;
-};
-
 // A small thread-local pool for coroutine frames. Frames are UI-thread
 // objects, so a thread-local free list needs no synchronization.
 class CoroutineFrameAllocator {
@@ -48,14 +24,12 @@ class CoroutineFrameAllocator {
 
   [[nodiscard]] auto Allocate(std::size_t size) -> void* {
     const std::size_t index = ClassIndex(size);
-    ++allocations_;
     if (index == kLargeIndex) {
       return ::operator new(size);
     }
     FreeBlock* block = free_[index];
     if (block != nullptr) {
       free_[index] = block->next;
-      ++pool_hits_;
       return block;
     }
     return ::operator new(kClassSizes[index]);
@@ -73,19 +47,6 @@ class CoroutineFrameAllocator {
     auto* block = static_cast<FreeBlock*>(pointer);
     block->next = free_[index];
     free_[index] = block;
-    ++pool_returns_;
-  }
-
-  [[nodiscard]] auto Allocations() const noexcept -> std::uint64_t {
-    return allocations_;
-  }
-
-  [[nodiscard]] auto PoolHits() const noexcept -> std::uint64_t {
-    return pool_hits_;
-  }
-
-  [[nodiscard]] auto PoolReturns() const noexcept -> std::uint64_t {
-    return pool_returns_;
   }
 
  private:
@@ -120,9 +81,6 @@ class CoroutineFrameAllocator {
   }
 
   std::array<FreeBlock*, kClassCount> free_{};
-  std::uint64_t allocations_ = 0;
-  std::uint64_t pool_hits_ = 0;
-  std::uint64_t pool_returns_ = 0;
 };
 
 // The common promise state. Every Lume task promise derives from this type.
@@ -303,10 +261,6 @@ class Task {
     return handle_ == nullptr || handle_.done();
   }
 
-  [[nodiscard]] auto GetHandle() const noexcept -> Handle {
-    return handle_;
-  }
-
   // Transfers frame ownership to the caller (the scheduler).
   [[nodiscard]] auto ReleaseHandle() noexcept -> Handle {
     return std::exchange(handle_, nullptr);
@@ -436,10 +390,6 @@ class Task<void> {
 
   [[nodiscard]] auto Done() const noexcept -> bool {
     return handle_ == nullptr || handle_.done();
-  }
-
-  [[nodiscard]] auto GetHandle() const noexcept -> Handle {
-    return handle_;
   }
 
   [[nodiscard]] auto ReleaseHandle() noexcept -> Handle {

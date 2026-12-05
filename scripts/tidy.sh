@@ -132,7 +132,10 @@ COMMON_ARGS=(
   -I"${ROOT}/thirdparty/_install/include"
   -I"${ROOT}/thirdparty/_build/gflags/include"
   -I"${ROOT}/thirdparty/gflags/src"
+  -I"${ROOT}/thirdparty/glog/src"
+  -I"${ROOT}/thirdparty/_build/glog"
   -I"${ROOT}/thirdparty/taitank/src"
+  -DGLOG_USE_GLOG_EXPORT
   "${INCLUDES[@]}"
 )
 

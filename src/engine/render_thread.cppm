@@ -12,15 +12,13 @@ import lume.render;
 export namespace lume {
 
 enum class EngineEventType : std::uint8_t {
-  kReady,
   kFramePresented,
   kStopped,
   kError,
 };
 
 struct EngineEvent {
-  EngineEventType type = EngineEventType::kReady;
-  EngineState state = EngineState::kCreated;
+  EngineEventType type = EngineEventType::kFramePresented;
   std::uint64_t frame_number = 0;
 };
 
@@ -41,8 +39,6 @@ class RenderThread {
 
   [[nodiscard]] auto TryPopEvent(EngineEvent& event) -> bool;
   [[nodiscard]] auto Running() const noexcept -> bool;
-  [[nodiscard]] auto State() const noexcept -> EngineState;
-  [[nodiscard]] auto FramesPresented() const noexcept -> std::uint64_t;
 
  private:
   struct Impl;

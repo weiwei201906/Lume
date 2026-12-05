@@ -45,7 +45,6 @@ class LayoutNode {
   void SetWidth(float width);
   void SetHeight(float height);
   void SetFlexGrow(float grow);
-  void SetFlexShrink(float shrink);
   void SetFlexDirection(FlexDirection direction);
   void SetJustifyContent(JustifyContent justify);
   void SetAlignItems(AlignItems align);
@@ -57,7 +56,6 @@ class LayoutNode {
   void SetMeasureFunction(MeasureFunction measure);
 
   void InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index);
-  void RemoveChild(const std::shared_ptr<LayoutNode>& child);
 
   void Layout(float width, float height);
 
