@@ -32,10 +32,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   }
 
   [[nodiscard]] auto Parent() const noexcept -> std::shared_ptr<Widget> {
-    if (auto parent = parent_.lock()) {
-      return parent;
-    }
-    return parent_raw_ == nullptr ? nullptr : parent_raw_->weak_from_this().lock();
+    return parent_.lock();
   }
 
   auto SetBackground(const Color& color) -> Widget&;
@@ -108,7 +105,6 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // Destruction order: parent_, children_, layout_. Children are destroyed
   // before this widget's Taitank node.
   std::weak_ptr<Widget> parent_;
-  Widget* parent_raw_ = nullptr;
   std::vector<std::shared_ptr<Widget>> children_;
   std::shared_ptr<LayoutNode> layout_;
   Color background_ = Color::Transparent();

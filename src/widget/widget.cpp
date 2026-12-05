@@ -41,16 +41,10 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   if (child == nullptr || child.get() == this) {
     return *this;
   }
-  if (child->parent_raw_ != nullptr) {
-    child->parent_raw_->RemoveChild(child);
-  } else if (auto parent = child->parent_.lock()) {
+  if (auto parent = child->parent_.lock()) {
     parent->RemoveChild(child);
   }
-  child->parent_raw_ = this;
   child->parent_ = weak_from_this();
-  if (!child->parent_.expired()) {
-    child->parent_raw_ = nullptr;
-  }
   layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
   children_.emplace_back(std::move(child));
   children_.back()->AdoptChildren();
@@ -68,7 +62,6 @@ auto Widget::RemoveChild(const std::shared_ptr<Widget>& child) -> Widget& {
   }
   layout_->RemoveChild(child->layout_);
   child->parent_.reset();
-  child->parent_raw_ = nullptr;
   children_.erase(iterator);
   MarkNeedsLayout();
   return *this;
@@ -284,9 +277,7 @@ void Widget::MarkNeedsLayout() {
     return;
   }
   layout_dirty_ = true;
-  if (parent_raw_ != nullptr) {
-    parent_raw_->MarkNeedsLayout();
-  } else if (auto parent = parent_.lock()) {
+  if (auto parent = parent_.lock()) {
     parent->MarkNeedsLayout();
   }
 }
@@ -323,7 +314,6 @@ void Widget::AdoptChildren() {
   }
   for (const auto& child : children_) {
     child->parent_ = self;
-    child->parent_raw_ = nullptr;
     child->AdoptChildren();
   }
 }
