@@ -130,10 +130,9 @@ auto FontMetrics::Load(std::string_view path) -> bool {
   if (!path.empty()) {
     return impl_->LoadPath(std::string{path});
   }
-  return std::ranges::any_of(kDefaultFontCandidates,
-                             [this](std::string_view candidate) {
-                               return impl_->LoadPath(std::string{candidate});
-                             });
+  return std::ranges::any_of(kDefaultFontCandidates, [this](std::string_view candidate) {
+    return impl_->LoadPath(std::string{candidate});
+  });
 }
 
 auto FontMetrics::IsLoaded() const noexcept -> bool {
