@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Build and packaging guide
+    url: https://github.com/weiwei201906/Lume/blob/main/docs/packaging.md
+    about: Package usage, mcpp commands, and backend build instructions.
+  - name: Backend matrix
+    url: https://github.com/weiwei201906/Lume/blob/main/docs/backends.md
+    about: OpenGL, Vulkan, D3D12, and macOS backend status.
+  - name: Questions and ideas
+    url: https://github.com/weiwei201906/Lume/discussions
+    about: Ask usage questions or discuss a design before opening an issue.

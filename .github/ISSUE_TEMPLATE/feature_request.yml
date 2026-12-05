@@ -1,0 +1,81 @@
+name: Feature request
+description: Propose a widget, API, backend, or developer-experience improvement.
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Lume is intentionally small: a Flutter-like framework/engine/embedder
+        split, Taitank layout, and Tgfx as the only renderer. Please explain
+        which layer the change belongs to.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-flight checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I read the architecture and packaging docs.
+          required: true
+        - label: This proposal does not add a second renderer or a second layout engine.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard or impossible today? Include the concrete use case.
+      placeholder: I want to build a list with variable-height rows...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or behavior
+      description: Sketch the smallest change that solves the problem.
+      placeholder: Add a `ListView` widget whose measure function...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Primary layer
+      options:
+        - Widgets and gestures
+        - Layout
+        - Render commands
+        - Engine and render thread
+        - Embedder or platform window
+        - Text and fonts
+        - Packaging, build, or CI
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing workarounds, other APIs, or why a smaller change is not enough.
+    validations:
+      required: false
+
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility impact
+      description: Public module changes, ABI concerns, or backend-specific behavior.
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Links, mockups, or references to Flutter/other frameworks.
+    validations:
+      required: false

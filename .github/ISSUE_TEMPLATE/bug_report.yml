@@ -1,0 +1,128 @@
+name: Bug report
+description: Report a build failure, rendering problem, crash, or other defect.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. Please include enough
+        detail to reproduce it, and avoid guessing at a fix in the report.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-flight checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I can reproduce this on the current `main` branch or a release tag.
+          required: true
+        - label: I removed secrets and private paths from the pasted logs.
+          required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences describing the bug.
+      placeholder: The calendar window crashes on the first frame when...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands, inputs, and branch or tag.
+      placeholder: |
+        1. git clone ...
+        2. LUME_BACKEND=... ./scripts/build-thirdparty.sh
+        3. ./scripts/build.sh
+        4. mcpp run lume_calendar -- --max_frames=3
+      render: bash
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      placeholder: The calendar renders and the process exits with code 0.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exit code and the relevant log lines.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Lume version or commit
+      description: Release tag, or the output of `git rev-parse HEAD`.
+      placeholder: v0.1.1 / dfb5162
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Renderer backend
+      multiple: true
+      options:
+        - OpenGL
+        - Vulkan
+        - D3D12
+        - Metal
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Toolchain and environment
+      description: mcpp version, compiler and version, CMake, GPU/driver, and shell.
+      placeholder: |
+        mcpp 2026.10.24.1
+        GCC 16.1.0 (MinGW)
+        CMake 4.1
+        NVIDIA driver 5xx / Mesa xx
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, crash output, or screenshots
+      description: Paste logs between code fences. A screenshot is useful for rendering bugs.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: attempted
+    attributes:
+      label: What did you try?
+      description: Workarounds, other backends, or commits you tested.
+    validations:
+      required: false
