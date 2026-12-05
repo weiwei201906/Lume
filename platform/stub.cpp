@@ -16,9 +16,16 @@ class UnsupportedWindow final : public PlatformWindow {
   auto Create(int /*width*/, int /*height*/, std::string_view /*title*/) -> bool override {
     return false;
   }
-  auto PollEvents(std::vector<RawPointerEvent>& /*events*/) -> bool override { return false; }
+
+  auto PollEvents(std::vector<RawPointerEvent>& /*events*/) -> bool override {
+    return false;
+  }
+
   void Close() override {}
-  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override { return nullptr; }
+
+  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
+    return nullptr;
+  }
 };
 
 }  // namespace

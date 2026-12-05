@@ -22,7 +22,10 @@ namespace {
 class LinuxWindow final : public PlatformWindow {
  public:
   LinuxWindow() = default;
-  ~LinuxWindow() override { Close(); }
+
+  ~LinuxWindow() override {
+    Close();
+  }
 
   auto Create(int width, int height, std::string_view title) -> bool override {
     display_ = XOpenDisplay(nullptr);
@@ -30,10 +33,10 @@ class LinuxWindow final : public PlatformWindow {
       return false;
     }
     const int screen = DefaultScreen(display_);
-    window_ = XCreateSimpleWindow(display_, RootWindow(display_, screen), 0, 0,
-                                  static_cast<unsigned int>(width),
-                                  static_cast<unsigned int>(height), 0,
-                                  BlackPixel(display_, screen), WhitePixel(display_, screen));
+    window_ =
+        XCreateSimpleWindow(display_, RootWindow(display_, screen), 0, 0,
+                            static_cast<unsigned int>(width), static_cast<unsigned int>(height), 0,
+                            BlackPixel(display_, screen), WhitePixel(display_, screen));
     if (window_ == 0) {
       return false;
     }

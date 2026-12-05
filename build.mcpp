@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -58,8 +59,31 @@ auto main() -> int {
   Emit("mcpp:include-dir=" + (install / "include").string());
   Emit("mcpp:include-dir=" + (thirdparty / "taitank" / "src").string());
   Emit("mcpp:include-dir=" + (project_root / "platform").string());
+
+  std::string backend = "opengl";
+  {
+    std::ifstream backend_file(install / "lume_backend.txt");
+    if (backend_file) {
+      std::getline(backend_file, backend);
+    }
+  }
+  if (backend.empty()) {
+    backend = "opengl";
+  }
+  if (backend == "vulkan") {
+    Emit("mcpp:cfg=LUME_BACKEND_VULKAN");
+    Emit("mcpp:cfg=TGFX_USE_VULKAN");
+  } else if (backend == "d3d12") {
+    Emit("mcpp:cfg=LUME_BACKEND_D3D12");
+    Emit("mcpp:cfg=TGFX_USE_D3D12");
+  } else if (backend == "metal") {
+    Emit("mcpp:cfg=LUME_BACKEND_METAL");
+    Emit("mcpp:cfg=TGFX_USE_METAL");
+  } else {
+    Emit("mcpp:cfg=LUME_BACKEND_OPENGL");
+    Emit("mcpp:cfg=TGFX_USE_OPENGL");
+  }
   Emit("mcpp:link-search=" + (install / "lib").string());
-  Emit("mcpp:cfg=TGFX_USE_OPENGL");
   Emit("mcpp:cfg=GLOG_USE_GLOG_EXPORT");
 
   // Taitank is small and has no generated configuration; compile it directly
@@ -114,6 +138,11 @@ auto main() -> int {
   Emit("mcpp:link-lib=windowscodecs");
   Emit("mcpp:link-lib=d3d11");
   Emit("mcpp:link-lib=dxgi");
+  if (backend == "d3d12") {
+    Emit("mcpp:link-lib=d3d12");
+  } else if (backend == "vulkan") {
+    Emit("mcpp:link-lib=vulkan-1");
+  }
 #endif
 #ifdef __linux__
   Emit("mcpp:link-lib=X11");

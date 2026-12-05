@@ -106,6 +106,20 @@ thirdparty/   git submodules and native build output
 scripts/      bash tooling
 ```
 
+## Graphics backend
+
+The backend is selected when the native thirdparty is configured:
+
+```bash
+LUME_BACKEND=opengl ./scripts/build-thirdparty.sh
+```
+
+`opengl` is the verified default on Windows (WGL) and Linux (EGL/X11). The
+Win32 adapter also contains the Vulkan and D3D12 window paths. Those backends
+need tgfx's shaderc and SPIRV-Cross payloads, which are not vendored here yet;
+CMake refuses the selection with a clear message instead of failing halfway
+through a build. D3D12 additionally needs the `dcomp` import library.
+
 ## Conventions
 
 - Google C++ style, 100 columns, clang-tidy clean.

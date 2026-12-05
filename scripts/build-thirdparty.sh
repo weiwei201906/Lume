@@ -23,6 +23,7 @@ CMAKE_ARGS=(
   -B "${BUILD_DIR}"
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_INSTALL_PREFIX="${INSTALL_DIR}"
+  -DLUME_BACKEND="${LUME_BACKEND:-auto}"
 )
 
 if [[ -n "${CMAKE_GENERATOR:-}" ]]; then

@@ -8,7 +8,7 @@ auto main() -> int {
   char arg3[] = "--max_frames=7";
   char* argv[] = {arg0, arg1, arg2, arg3};  // NOLINT(misc-const-correctness)
   int argc = 4;
-  char** argv_pointer = argv;
+  char** argv_pointer = argv;  // NOLINT(misc-const-correctness)
 
   const std::shared_ptr<lume::Config> config = lume::CreateConfig(&argc, &argv_pointer);
   if (config == nullptr) {

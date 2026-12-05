@@ -15,6 +15,13 @@ module;
 #endif
 
 #include "tgfx/gpu/opengl/wgl/WGLWindow.h"
+#if defined(LUME_BACKEND_VULKAN)
+#include "tgfx/gpu/vulkan/VulkanDevice.h"
+#include "tgfx/gpu/vulkan/VulkanWindow.h"
+#elif defined(LUME_BACKEND_D3D12)
+#include "tgfx/gpu/d3d12/D3D12Device.h"
+#include "tgfx/gpu/d3d12/D3D12Window.h"
+#endif
 
 module lume.embedder;
 
@@ -26,7 +33,10 @@ namespace {
 class Win32Window final : public PlatformWindow {
  public:
   Win32Window() = default;
-  ~Win32Window() override { Close(); }
+
+  ~Win32Window() override {
+    Close();
+  }
 
   auto Create(int width, int height, std::string_view title) -> bool override {
     SetProcessDPIAware();
@@ -72,7 +82,21 @@ class Win32Window final : public PlatformWindow {
   }
 
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
+#if defined(LUME_BACKEND_VULKAN)
+    vulkan_device_ = tgfx::VulkanDevice::Make();
+    if (vulkan_device_ == nullptr) {
+      return nullptr;
+    }
+    return tgfx::VulkanWindow::MakeFrom(hwnd_, vulkan_device_);
+#elif defined(LUME_BACKEND_D3D12)
+    d3d12_device_ = tgfx::D3D12Device::Make();
+    if (d3d12_device_ == nullptr) {
+      return nullptr;
+    }
+    return tgfx::D3D12Window::MakeForHwnd(hwnd_, d3d12_device_);
+#else
     return tgfx::WGLWindow::MakeFrom(hwnd_);
+#endif
   }
 
  private:
@@ -152,6 +176,11 @@ class Win32Window final : public PlatformWindow {
   HWND hwnd_ = nullptr;
   bool closed_ = false;
   std::vector<RawPointerEvent>* events_ = nullptr;
+#if defined(LUME_BACKEND_VULKAN)
+  std::shared_ptr<tgfx::VulkanDevice> vulkan_device_;
+#elif defined(LUME_BACKEND_D3D12)
+  std::shared_ptr<tgfx::D3D12Device> d3d12_device_;
+#endif
 };
 
 }  // namespace

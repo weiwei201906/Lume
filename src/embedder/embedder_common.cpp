@@ -77,10 +77,12 @@ struct NativeWindow::Impl {
 
 NativeWindow::NativeWindow() : impl_(std::make_unique<Impl>()) {}
 
-NativeWindow::~NativeWindow() { Close(); }
+NativeWindow::~NativeWindow() {
+  Close();
+}
 
-auto NativeWindow::Create(int width, int height, std::string_view title,
-                          std::string_view font_path) -> bool {
+auto NativeWindow::Create(int width, int height, std::string_view title, std::string_view font_path)
+    -> bool {
   impl_->platform = detail::CreatePlatformWindow();
   if (impl_->platform == nullptr || !impl_->platform->Create(width, height, title)) {
     LOG(ERROR) << "platform window creation failed";
