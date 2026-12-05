@@ -4,6 +4,37 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-05
+
+### Added
+
+- Windows Vulkan and D3D12 Tgfx backends, pinned shader payload bootstrap,
+  MinGW prelude, and backend install trees.
+- macOS Objective-C++ window shell with CGL/OpenGL and Metal/CAMetalLayer
+  branches, module bridge, and main-thread pump.
+- Frame text arena, save/restore/clip render commands, and compact
+  `RenderCommand`.
+- Win32 IME result handling and Linux XIM input.
+- Nearest-handler click routing and weak-only parent links after adoption.
+- Engine error text and dropped-event reporting.
+- Coroutine frame size-class deallocation checks.
+
+### Changed
+
+- Calendar example renamed from `examples/demo.cpp` to
+  `examples/calendar.cpp`; binary target is `lume_calendar`.
+- Render replay runs as a plain function instead of a coroutine task.
+- Surface, text-run, and Paint objects are reused across frames.
+- Windows DPI and Win11 caption colors are applied.
+
+### Fixed
+
+- Animation completion callback use-after-free.
+- Frame-buffer reuse race after a presentation timeout.
+- UTF-8 text editing and frame text lifetime.
+- Scheduler re-entry and engine transition errors.
+- Button/ancestor click propagation.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
@@ -22,7 +53,7 @@ All notable changes to Lume are documented here. The format follows
   a render-thread state machine.
 - Win32 + WGL and Linux/X11 + EGL window adapters with resize events.
 - Frame command buffer reuse and non-owning text commands.
-- Calendar demo application.
+- calendar example application.
 - Stress benchmarks for frame encoding, coroutines, and layout.
 - Linux CI for build/tests, clang-format, ASCII, and clang-tidy.
 
@@ -39,3 +70,4 @@ All notable changes to Lume are documented here. The format follows
   backend.
 - macOS window adapter is a stub.
 - Gesture arena and multi-pointer gestures are not implemented.
+

@@ -23,7 +23,7 @@ therefore stays on EGL/OpenGL.
 
 The Windows Vulkan and D3D12 paths were built with the pinned payloads and the
 MinGW GCC 16.1.0 toolchain. Both `LUME_BACKEND=vulkan` and
-`LUME_BACKEND=d3d12` produced a `lume_demo` that started the render thread and
+`LUME_BACKEND=d3d12` produced a `lume_calendar` that started the render thread and
 exited cleanly after `--max_frames=3`.
 
 The MinGW prelude at `thirdparty/shims/mingw_prelude.h` is required for both
@@ -80,7 +80,7 @@ Then build Lume against the same install tree:
 
 ```bash
 LUME_BACKEND=vulkan ./scripts/build.sh
-mcpp run lume_demo -- --max_frames=120
+mcpp run lume_calendar -- --max_frames=120
 ```
 
 ## Current limitations
@@ -93,3 +93,4 @@ mcpp run lume_demo -- --max_frames=120
   thread starts and while waiting for frame presentation. CGL render-target
   creation still runs in the render loop and is the remaining macOS risk.
 - OpenGL remains the release-verified backend.
+

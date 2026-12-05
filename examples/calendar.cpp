@@ -1,5 +1,5 @@
-// Lume calendar demo: a widget subclass, Taitank flex grid, text measurement,
-// a text field, buttons, pointer gestures, and window resize.
+// Lume calendar example: a widget subclass, Taitank flex grid, text
+// measurement, a text field, buttons, pointer gestures, and window resize.
 import std;
 import lume;
 

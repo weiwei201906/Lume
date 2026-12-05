@@ -93,7 +93,7 @@ before painting. `Widget::Layout` skips a Taitank pass when no style changed and
 the viewport size is unchanged; a dirty child propagates through weak parent
 links to the root.
 
-The calendar demo uses a 6 by 7 grid. Each row and cell sets
+The calendar example uses a 6 by 7 grid. Each row and cell sets
 `SetFlexBasis(0.0F)` so Taitank distributes equal widths independently of the
 day text, which keeps the columns aligned.
 
@@ -114,12 +114,13 @@ pointer leaves its bounds.
 Keyboard events are delivered only to the focused widget. A widget becomes
 focusable with `SetFocusable(true)` and requests focus with `RequestFocus()`.
 
-## Demo
+## Example
 
-`examples/demo.cpp` is a calendar application with:
+`examples/calendar.cpp` is a calendar application with:
 
 - previous/next month buttons;
 - a Taitank 6 by 7 month grid;
 - today and selected-day highlighting;
 - a year text field with submit handling;
 - resize-aware layout and a dark title bar.
+

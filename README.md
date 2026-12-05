@@ -17,7 +17,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.1.0](docs/release-notes/v0.1.0.md); the review backlog is tracked in
+[v0.1.1](docs/release-notes/v0.1.1.md); the review backlog is tracked in
 [docs/audit-2026-12-05.md](docs/audit-2026-12-05.md), and backend build
 instructions are in [docs/backends.md](docs/backends.md).
 
@@ -42,7 +42,7 @@ The vertical slice is functional:
 - [x] UI coroutine scheduler with awaitable animation completion
 - [x] Tap/drag gesture detector with pointer capture
 - [x] Single-line text field with focus and keyboard editing
-- [x] Calendar demo with Taitank month grid
+- [x] Calendar example with a Taitank month grid
 - [x] Stress benchmarks for queues, frame encoding, coroutines, layout
 - [ ] Gesture arena and multi-pointer gestures
 - [ ] Offscreen render tests and frame-slot allocation
@@ -70,13 +70,13 @@ On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 ./scripts/check-ascii.sh        # ASCII-only gate
 ```
 
-Run the demo for 120 frames:
+Run the example for 120 frames:
 
 ```bash
-mcpp run lume_demo -- --max_frames=120
+mcpp run lume_calendar -- --max_frames=120
 ```
 
-The demo is a calendar: previous/next month, a Taitank month grid, today
+The example is a calendar: previous/next month, a Taitank month grid, today
 highlighting, and a year text field. See [docs/widgets.md](docs/widgets.md) for
 the widget API and [CHANGELOG.md](CHANGELOG.md) for the release history.
 
@@ -114,7 +114,7 @@ src/
   embedder/   native window and Tgfx integration
   app/        Application and run()
   lume.cppm   public root
-examples/     runnable demo
+examples/     runnable calendar example
 tests/        smoke, correctness, stress, benchmark binaries
 docs/         architecture and design notes
 thirdparty/   git submodules and native build output
@@ -138,7 +138,7 @@ LUME_BACKEND=vulkan ./scripts/build-thirdparty.sh
 LUME_BACKEND=vulkan ./scripts/build.sh
 ```
 
-Both backends built and ran the calendar demo locally on Windows with the
+Both backends built and ran the calendar example locally on Windows with the
 MinGW toolchain. D3D12 needs the `dcomp` and `d3dcompiler` import libraries.
 The macOS Objective-C++ shell is in `platform/macos.mm` and remains
 experimental; see [docs/backends.md](docs/backends.md).
@@ -154,3 +154,4 @@ experimental; see [docs/backends.md](docs/backends.md).
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+

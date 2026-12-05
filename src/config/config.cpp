@@ -68,7 +68,7 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   FLAGS_logtostderr = true;
 
   gflags::SetUsageMessage("Lume UI framework");
-  gflags::SetVersionString("0.1.0");
+  gflags::SetVersionString("0.1.1");
   gflags::ParseCommandLineFlags(argc, argv, true);
 
   auto config = std::make_shared<Config>();

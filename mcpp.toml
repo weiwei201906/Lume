@@ -1,8 +1,9 @@
 [package]
 name        = "lume"
-version     = "0.1.0"
+version     = "0.1.1"
 description = "A modular C++23 UI framework with a Flutter-like layered architecture"
 license     = "GPL-3.0-or-later"
+repo        = "https://github.com/weiwei201906/Lume"
 authors     = ["Lume Authors"]
 standard    = "c++23"
 
@@ -12,9 +13,9 @@ path = "src/lume.cppm"
 [targets.lume]
 kind = "lib"
 
-[targets.lume_demo]
+[targets.lume_calendar]
 kind = "bin"
-main = "examples/demo.cpp"
+main = "examples/calendar.cpp"
 
 [build]
 include_dirs = ["src"]
