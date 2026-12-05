@@ -60,6 +60,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetFocusable(bool focusable) -> Widget&;
   auto SetOnClick(std::function<void()> callback) -> Widget&;
 
+  [[nodiscard]] auto HasOnClick() const noexcept -> bool {
+    return static_cast<bool>(on_click_);
+  }
+
   void Layout(float width, float height);
   void PaintTree(PaintContext& context) const;
 
@@ -72,6 +76,8 @@ class Widget : public std::enable_shared_from_this<Widget> {
   static void ClearFocus();
   [[nodiscard]] static auto Focused() -> std::shared_ptr<Widget>;
   [[nodiscard]] static auto IsFocused(const Widget* widget) noexcept -> bool;
+  static void SetClickTarget(Widget* widget) noexcept;
+  [[nodiscard]] static auto ClickTarget() noexcept -> Widget*;
 
   [[nodiscard]] auto Bounds() const noexcept -> const Rect& {
     return bounds_;

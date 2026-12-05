@@ -95,6 +95,14 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     if (pointer.action == PointerAction::kDown) {
       cancel_pointer(pointer_target);
       pointer_target = root->HitTest({pointer.x, pointer.y});
+      Widget* click_target = nullptr;
+      for (auto widget = pointer_target; widget != nullptr; widget = widget->Parent()) {
+        if (widget->HasOnClick()) {
+          click_target = widget.get();
+          break;
+        }
+      }
+      Widget::SetClickTarget(click_target);
     }
     if (pointer_target == nullptr) {
       return;
@@ -106,6 +114,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     }
     if (pointer.action == PointerAction::kUp) {
       cancel_pointer(pointer_target);
+      Widget::SetClickTarget(nullptr);
       pointer_target.reset();
     }
   };

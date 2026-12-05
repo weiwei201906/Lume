@@ -22,6 +22,11 @@ auto FocusRawSlot() -> Widget*& {
   return focused;
 }
 
+auto ClickTargetSlot() -> Widget*& {
+  static Widget* target = nullptr;
+  return target;
+}
+
 }  // namespace
 
 Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
@@ -212,6 +217,14 @@ auto Widget::IsFocused(const Widget* widget) noexcept -> bool {
   return widget != nullptr && FocusRawSlot() == widget;
 }
 
+void Widget::SetClickTarget(Widget* widget) noexcept {
+  ClickTargetSlot() = widget;
+}
+
+auto Widget::ClickTarget() noexcept -> Widget* {
+  return ClickTargetSlot();
+}
+
 auto Widget::OnKeyEvent(const KeyEvent& /*event*/) -> bool {
   return false;
 }
@@ -250,7 +263,7 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
   if (event.action == PointerAction::kUp) {
     const bool was_pressed = pressed_;
     pressed_ = false;
-    if (was_pressed && bounds_.Contains(point) && on_click_) {
+    if (was_pressed && bounds_.Contains(point) && on_click_ && ClickTargetSlot() == this) {
       on_click_();
       return true;
     }
@@ -309,6 +322,10 @@ void Widget::PaintTree(PaintContext& context) const {
 }
 
 void Widget::Paint(PaintContext& context) const {
+  if (opacity_ >= 1.0F) {
+    context.DrawRect(bounds_, background_);
+    return;
+  }
   Color color = background_;
   color.alpha *= opacity_;
   if (color.alpha > 0.0F) {

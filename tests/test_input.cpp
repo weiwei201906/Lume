@@ -48,6 +48,7 @@ auto main() -> int {
   down.button = lume::PointerButton::kLeft;
   down.x = 20.0F;
   down.y = 20.0F;
+  lume::Widget::SetClickTarget(card.get());
   if (Dispatch(*root, down)) {
     return 1;
   }
@@ -60,6 +61,7 @@ auto main() -> int {
   if (clicks != 1) {
     return 1;
   }
+  lume::Widget::SetClickTarget(nullptr);
 
   std::println("test_input: ok");
   return 0;

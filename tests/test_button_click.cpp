@@ -7,6 +7,14 @@ auto Dispatch(lume::Widget& root, std::shared_ptr<lume::Widget>& captured,
               const lume::PointerEvent& pointer) -> void {
   if (pointer.action == lume::PointerAction::kDown) {
     captured = root.HitTest({pointer.x, pointer.y});
+    lume::Widget* click_target = nullptr;
+    for (auto widget = captured; widget != nullptr; widget = widget->Parent()) {
+      if (widget->HasOnClick()) {
+        click_target = widget.get();
+        break;
+      }
+    }
+    lume::Widget::SetClickTarget(click_target);
   }
   if (captured == nullptr) {
     return;
@@ -17,6 +25,7 @@ auto Dispatch(lume::Widget& root, std::shared_ptr<lume::Widget>& captured,
     }
   }
   if (pointer.action == lume::PointerAction::kUp) {
+    lume::Widget::SetClickTarget(nullptr);
     captured.reset();
   }
 }
