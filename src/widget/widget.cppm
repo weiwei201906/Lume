@@ -144,6 +144,8 @@ class WidgetRegistry {
 
  private:
   struct TransparentHash {
+    // Required spelling for standard-library heterogeneous lookup.
+    // NOLINTNEXTLINE(readability-identifier-naming)
     using is_transparent = void;
 
     auto operator()(std::string_view value) const noexcept -> std::size_t {
@@ -156,6 +158,8 @@ class WidgetRegistry {
   };
 
   struct TransparentEqual {
+    // Required spelling for standard-library heterogeneous lookup.
+    // NOLINTNEXTLINE(readability-identifier-naming)
     using is_transparent = void;
 
     auto operator()(std::string_view left, std::string_view right) const noexcept -> bool {
