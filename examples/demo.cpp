@@ -14,8 +14,8 @@ class DemoCard : public lume::Widget {
     SetMargin(8.0F);
     AddChild(std::make_shared<lume::Text>("Subclassed widget", 24.0F,
                                           lume::Color::FromRgba8(240, 243, 248)));
-    AddChild(std::make_shared<lume::Text>("Registered by type, not by a lambda factory.",
-                                          16.0F, lume::Color::FromRgba8(150, 158, 172)));
+    AddChild(std::make_shared<lume::Text>("Registered by type, not by a lambda factory.", 16.0F,
+                                          lume::Color::FromRgba8(150, 158, 172)));
   }
 };
 

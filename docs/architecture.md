@@ -568,9 +568,10 @@ These are intentionally unresolved and will be settled with measurements:
    bootstrap script that mutates a parent repository's submodules needs a
    decision: is modifying the parent `.gitmodules` acceptable, or should the
    consumer add the shared thirdparty submodules itself?
-2. **Platform order.** Windows/MinGW with the Tgfx OpenGL backend is the first
-   target because that is the current toolchain. Linux/X11 is second. Metal and
-   D3D12 are later.
+2. **Platform order.** Windows/MinGW/WGL and Linux/X11/EGL are the supported
+   desktop adapters. macOS needs an Objective-C++ shell around CGL or a
+   CAMetalLayer before the Metal backend can be wired; Metal and D3D12 are
+   later targets.
 3. **Text scope.** Latin-only shaping is enough for the first widget set. Full
    Unicode needs HarfBuzz and a fallback chain; the API is designed for it but
    the implementation is deferred.

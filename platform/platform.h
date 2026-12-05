@@ -1,0 +1,34 @@
+// Private interface between the platform window adapters and the Tgfx
+// embedder. No tgfx header or platform header is included here.
+#pragma once
+
+#include <memory>
+#include <string_view>
+#include <vector>
+
+namespace lume::detail {
+
+struct RawPointerEvent {
+  int action = 0;
+  int button = 0;
+  float x = 0.0F;
+  float y = 0.0F;
+};
+
+class PlatformWindow {
+ public:
+  PlatformWindow() = default;
+  virtual ~PlatformWindow() = default;
+
+  PlatformWindow(const PlatformWindow&) = delete;
+  PlatformWindow& operator=(const PlatformWindow&) = delete;
+
+  virtual auto Create(int width, int height, std::string_view title) -> bool = 0;
+  virtual auto PollEvents(std::vector<RawPointerEvent>& events) -> bool = 0;
+  virtual void Close() = 0;
+  virtual auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> = 0;
+};
+
+auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow>;
+
+}  // namespace lume::detail

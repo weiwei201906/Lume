@@ -1,0 +1,201 @@
+module;
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <glog/logging.h>
+
+#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Color.h"
+#include "tgfx/core/Font.h"
+#include "tgfx/core/Paint.h"
+#include "tgfx/core/RRect.h"
+#include "tgfx/core/Rect.h"
+#include "tgfx/core/Surface.h"
+#include "tgfx/core/Typeface.h"
+#include "tgfx/gpu/Context.h"
+#include "tgfx/gpu/Window.h"
+
+module lume.embedder;
+
+import lume.core;
+
+#include "platform.h"
+
+namespace lume {
+namespace {
+
+auto ToByte(float value) -> std::uint8_t {
+  const float clamped = std::clamp(value, 0.0F, 1.0F);
+  return static_cast<std::uint8_t>(clamped * 255.0F + 0.5F);
+}
+
+auto ToTgfxColor(const Color& color) -> tgfx::Color {
+  return tgfx::Color::FromRGBA(ToByte(color.red), ToByte(color.green), ToByte(color.blue),
+                               ToByte(color.alpha));
+}
+
+auto ToTgfxRect(const Rect& rect) -> tgfx::Rect {
+  return tgfx::Rect::MakeXYWH(rect.left, rect.top, rect.Width(), rect.Height());
+}
+
+auto LoadTypeface(const std::string& requested_path) -> std::shared_ptr<tgfx::Typeface> {
+  if (!requested_path.empty()) {
+    if (auto typeface = tgfx::Typeface::MakeFromPath(requested_path)) {
+      return typeface;
+    }
+  }
+  const char* candidates[] = {
+      "C:/Windows/Fonts/segoeui.ttf",
+      "C:/Windows/Fonts/arial.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+  };
+  for (const char* candidate : candidates) {
+    if (auto typeface = tgfx::Typeface::MakeFromPath(candidate)) {
+      return typeface;
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+struct NativeWindow::Impl {
+  std::unique_ptr<detail::PlatformWindow> platform;
+  std::shared_ptr<tgfx::Window> tgfx_window;
+  std::shared_ptr<tgfx::Device> device;
+  tgfx::Context* context = nullptr;
+  std::shared_ptr<tgfx::Surface> surface;
+  tgfx::Canvas* canvas = nullptr;
+  std::shared_ptr<tgfx::Typeface> typeface;
+};
+
+NativeWindow::NativeWindow() : impl_(std::make_unique<Impl>()) {}
+
+NativeWindow::~NativeWindow() { Close(); }
+
+auto NativeWindow::Create(int width, int height, std::string_view title,
+                          std::string_view font_path) -> bool {
+  impl_->platform = detail::CreatePlatformWindow();
+  if (impl_->platform == nullptr || !impl_->platform->Create(width, height, title)) {
+    LOG(ERROR) << "platform window creation failed";
+    return false;
+  }
+
+  impl_->tgfx_window = impl_->platform->CreateTgfxWindow();
+  if (impl_->tgfx_window == nullptr) {
+    LOG(ERROR) << "tgfx could not create a window for the native handle";
+    return false;
+  }
+  impl_->device = impl_->tgfx_window->getDevice();
+  if (impl_->device == nullptr) {
+    LOG(ERROR) << "tgfx window returned no device";
+    return false;
+  }
+  impl_->context = impl_->device->lockContext();
+  if (impl_->context == nullptr) {
+    LOG(ERROR) << "tgfx device could not lock a rendering context";
+    return false;
+  }
+  impl_->typeface = LoadTypeface(std::string{font_path});
+  return true;
+}
+
+auto NativeWindow::PollEvents(std::vector<PointerEvent>& events) -> bool {
+  if (impl_ == nullptr || impl_->platform == nullptr) {
+    return false;
+  }
+  std::vector<detail::RawPointerEvent> raw_events;
+  raw_events.reserve(32);
+  const bool alive = impl_->platform->PollEvents(raw_events);
+  events.clear();
+  for (const detail::RawPointerEvent& raw : raw_events) {
+    PointerEvent event;
+    event.action = static_cast<PointerAction>(raw.action);
+    event.button = static_cast<PointerButton>(raw.button);
+    event.x = raw.x;
+    event.y = raw.y;
+    events.push_back(event);
+  }
+  return alive;
+}
+
+void NativeWindow::Close() {
+  if (impl_ == nullptr) {
+    return;
+  }
+  if (impl_->platform != nullptr) {
+    impl_->platform->Close();
+  }
+  impl_->canvas = nullptr;
+  impl_->surface.reset();
+  impl_->context = nullptr;
+  if (impl_->device != nullptr) {
+    impl_->device->unlock();
+  }
+  impl_->device.reset();
+  impl_->tgfx_window.reset();
+  impl_->platform.reset();
+}
+
+auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
+  if (impl_ == nullptr || impl_->context == nullptr || impl_->tgfx_window == nullptr) {
+    return false;
+  }
+  impl_->surface = tgfx::Surface::MakeFrom(impl_->context, impl_->tgfx_window);
+  if (impl_->surface == nullptr) {
+    return false;
+  }
+  impl_->canvas = impl_->surface->getCanvas();
+  if (impl_->canvas == nullptr) {
+    return false;
+  }
+  impl_->canvas->clear(ToTgfxColor(clear_color));
+  return true;
+}
+
+void NativeWindow::DrawRect(const Rect& rect, const Color& color) {
+  if (impl_ != nullptr && impl_->canvas != nullptr) {
+    tgfx::Paint paint;
+    paint.setColor(ToTgfxColor(color));
+    impl_->canvas->drawRect(ToTgfxRect(rect), paint);
+  }
+}
+
+void NativeWindow::DrawRRect(const Rect& rect, const Color& color, float radius) {
+  if (impl_ != nullptr && impl_->canvas != nullptr) {
+    tgfx::Paint paint;
+    paint.setColor(ToTgfxColor(color));
+    impl_->canvas->drawRRect(tgfx::RRect::MakeRectXY(ToTgfxRect(rect), radius, radius), paint);
+  }
+}
+
+void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float font_size,
+                               const Color& color) {
+  if (impl_ == nullptr || impl_->canvas == nullptr || impl_->typeface == nullptr) {
+    return;
+  }
+  tgfx::Paint paint;
+  paint.setColor(ToTgfxColor(color));
+  const tgfx::Font font(impl_->typeface, font_size);
+  impl_->canvas->drawSimpleText(std::string{text}, origin.x, origin.y, font, paint);
+}
+
+void NativeWindow::EndFrame() {
+  if (impl_ == nullptr || impl_->context == nullptr) {
+    return;
+  }
+  auto recording = impl_->context->flush();
+  if (recording != nullptr) {
+    impl_->context->submit(std::move(recording));
+  }
+  impl_->canvas = nullptr;
+  impl_->surface.reset();
+}
+
+}  // namespace lume

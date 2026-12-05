@@ -26,13 +26,15 @@ The vertical slice is functional:
 - [x] SPSC ring, semaphore, task scheduler
 - [x] Engine state machine, message loop, frame synchronization
 - [x] Win32 native window and Tgfx WGL surface
+- [x] Linux/X11 native window and Tgfx EGL surface
+- [ ] macOS native window (needs an Objective-C++ shell around CGL/Metal)
 - [x] Pointer message pump, hit testing, and click dispatch
 - [x] Taitank flex layout and base widgets (Widget, Row, Column, Text)
 - [x] Widget registry and gflags-backed configuration
+- [x] Widget subclassing and typed registration (`Button`, custom cards)
 - [x] Animation controllers and a frame ticker
 - [x] UI coroutine scheduler with awaitable animation completion
 - [ ] Gesture recognizers (click dispatch exists)
-- [ ] Linux/macOS native windows (the embedder interface is ready)
 - [ ] Offscreen render tests and frame-slot allocation
 
 ## Requirements

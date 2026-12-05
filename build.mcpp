@@ -57,6 +57,7 @@ auto main() -> int {
 
   Emit("mcpp:include-dir=" + (install / "include").string());
   Emit("mcpp:include-dir=" + (thirdparty / "taitank" / "src").string());
+  Emit("mcpp:include-dir=" + (project_root / "platform").string());
   Emit("mcpp:link-search=" + (install / "lib").string());
   Emit("mcpp:cfg=TGFX_USE_OPENGL");
   Emit("mcpp:cfg=GLOG_USE_GLOG_EXPORT");
@@ -71,6 +72,16 @@ auto main() -> int {
       }
     }
   }
+
+  // Exactly one native window adapter is part of this build.
+  std::filesystem::path platform_source = project_root / "platform" / "stub.cpp";
+#ifdef _WIN32
+  platform_source = project_root / "platform" / "win32.cpp";
+#elif defined(__linux__)
+  platform_source = project_root / "platform" / "linux.cpp";
+#endif
+  Emit("mcpp:source=" + platform_source.string());
+  Emit("mcpp:rerun-if-changed=" + platform_source.string());
 
   // Static link order matters: tgfx first, then its vendor archives. Use the
   // archive paths directly because some targets (tgfx) do not carry the lib
@@ -103,6 +114,14 @@ auto main() -> int {
   Emit("mcpp:link-lib=windowscodecs");
   Emit("mcpp:link-lib=d3d11");
   Emit("mcpp:link-lib=dxgi");
+#endif
+#ifdef __linux__
+  Emit("mcpp:link-lib=X11");
+  Emit("mcpp:link-lib=EGL");
+  Emit("mcpp:link-lib=GLESv2");
+  Emit("mcpp:link-lib=dl");
+  Emit("mcpp:link-lib=pthread");
+  Emit("mcpp:link-lib=crypto");
 #endif
 
   return 0;

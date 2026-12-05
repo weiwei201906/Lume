@@ -191,8 +191,7 @@ auto Text::Measure(float max_width, float max_height) const -> Size {
   return Size{natural_width, line_height};
 }
 
-Button::Button(std::string label, std::function<void()> on_click)
-    : label_(std::move(label)) {
+Button::Button(std::string label, std::function<void()> on_click) : label_(std::move(label)) {
   SetHeight(44.0F);
   SetPadding(12.0F);
   SetBackground(Color::FromRgba8(48, 54, 70));

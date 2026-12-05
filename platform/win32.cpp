@@ -1,0 +1,163 @@
+module;
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "tgfx/gpu/opengl/wgl/WGLWindow.h"
+
+module lume.embedder;
+
+#include "platform.h"
+
+namespace lume::detail {
+namespace {
+
+class Win32Window final : public PlatformWindow {
+ public:
+  Win32Window() = default;
+  ~Win32Window() override { Close(); }
+
+  auto Create(int width, int height, std::string_view title) -> bool override {
+    SetProcessDPIAware();
+    if (!RegisterWindowClass()) {
+      return false;
+    }
+    const std::wstring wide_title(title.begin(), title.end());
+    hwnd_ = CreateWindowExW(0, L"LumeWindow", wide_title.c_str(), WS_OVERLAPPEDWINDOW,
+                            CW_USEDEFAULT, CW_USEDEFAULT, width, height, nullptr, nullptr,
+                            GetModuleHandleW(nullptr), this);
+    if (hwnd_ == nullptr) {
+      return false;
+    }
+    ShowWindow(hwnd_, SW_SHOW);
+    UpdateWindow(hwnd_);
+    return true;
+  }
+
+  auto PollEvents(std::vector<RawPointerEvent>& events) -> bool override {
+    if (hwnd_ == nullptr) {
+      return false;
+    }
+    events_ = &events;
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0) {
+      if (message.message == WM_QUIT) {
+        closed_ = true;
+        break;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    events_ = nullptr;
+    return !closed_ && IsWindow(hwnd_) != 0;
+  }
+
+  void Close() override {
+    if (hwnd_ != nullptr) {
+      DestroyWindow(hwnd_);
+      hwnd_ = nullptr;
+    }
+    closed_ = true;
+  }
+
+  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
+    return tgfx::WGLWindow::MakeFrom(hwnd_);
+  }
+
+ private:
+  static auto CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+      -> LRESULT {
+    auto* self = reinterpret_cast<Win32Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (message) {
+      case WM_NCCREATE: {
+        auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
+        self = static_cast<Win32Window*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        if (self != nullptr) {
+          self->hwnd_ = hwnd;
+        }
+        return TRUE;
+      }
+      case WM_CLOSE:
+        if (self != nullptr) {
+          self->closed_ = true;
+        }
+        DestroyWindow(hwnd);
+        return 0;
+      case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+      case WM_MOUSEMOVE:
+        Push(self, 2, 0, lparam);
+        return 0;
+      case WM_LBUTTONDOWN:
+        SetCapture(hwnd);
+        Push(self, 0, 1, lparam);
+        return 0;
+      case WM_LBUTTONUP:
+        ReleaseCapture();
+        Push(self, 1, 1, lparam);
+        return 0;
+      case WM_RBUTTONDOWN:
+        Push(self, 0, 2, lparam);
+        return 0;
+      case WM_RBUTTONUP:
+        Push(self, 1, 2, lparam);
+        return 0;
+      case WM_ERASEBKGND:
+        return 1;
+      default:
+        break;
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+
+  static void Push(Win32Window* self, int action, int button, LPARAM lparam) {
+    if (self == nullptr || self->events_ == nullptr) {
+      return;
+    }
+    RawPointerEvent event;
+    event.action = action;
+    event.button = button;
+    event.x = static_cast<float>(static_cast<std::int16_t>(LOWORD(lparam)));
+    event.y = static_cast<float>(static_cast<std::int16_t>(HIWORD(lparam)));
+    self->events_->push_back(event);
+  }
+
+  static auto RegisterWindowClass() -> bool {
+    static const bool registered = [] {
+      WNDCLASSEXW window_class{};
+      window_class.cbSize = sizeof(WNDCLASSEXW);
+      window_class.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
+      window_class.lpfnWndProc = WindowProc;
+      window_class.hInstance = GetModuleHandleW(nullptr);
+      window_class.hCursor = LoadCursorA(nullptr, IDC_ARROW);
+      window_class.lpszClassName = L"LumeWindow";
+      return RegisterClassExW(&window_class) != 0;
+    }();
+    return registered;
+  }
+
+  HWND hwnd_ = nullptr;
+  bool closed_ = false;
+  std::vector<RawPointerEvent>* events_ = nullptr;
+};
+
+}  // namespace
+
+auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
+  return std::make_unique<Win32Window>();
+}
+
+}  // namespace lume::detail
