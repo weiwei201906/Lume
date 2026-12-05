@@ -43,7 +43,14 @@ class Win32Window final : public PlatformWindow {
   }
 
   auto Create(int width, int height, std::string_view title) -> bool override {
-    SetProcessDPIAware();
+    using SetDpiAwareness = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    const auto set_dpi_awareness = reinterpret_cast<SetDpiAwareness>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if (set_dpi_awareness != nullptr) {
+      (void)set_dpi_awareness(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    } else {
+      SetProcessDPIAware();
+    }
     if (!RegisterWindowClass()) {
       return false;
     }
