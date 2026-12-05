@@ -88,7 +88,8 @@ mcpp run lume_demo -- --max_frames=120
 - Vulkan and D3D12 are Windows adapters. Linux Vulkan needs an X11
   `VulkanWindow`, which Tgfx does not expose.
 - Metal is an explicit macOS opt-in and shares the shaderc/SPIRV-Cross payload.
-- The macOS AppKit window is created and polled on the render thread today;
-  AppKit requires the main thread. `platform/macos.mm` fails fast with a
-  diagnostic until the embedder grows a main-thread window pump.
+- The macOS AppKit window is created on the render thread and marshalled to
+  the main queue; `Application` pumps the Cocoa main queue while the render
+  thread starts and while waiting for frame presentation. CGL render-target
+  creation still runs in the render loop and is the remaining macOS risk.
 - OpenGL remains the release-verified backend.
