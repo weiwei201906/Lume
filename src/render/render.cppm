@@ -23,10 +23,12 @@ struct RenderCommand {
   RenderCommandType type = RenderCommandType::kRect;
   Rect rect;
   Color color;
+
   union {
     float radius;
     float font_size;
   };
+
   // Non-owning view into Frame::text_arena. The frame owns the bytes for the
   // entire render-thread replay.
   std::string_view text;
