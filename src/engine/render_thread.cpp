@@ -263,4 +263,8 @@ auto RenderThread::Running() const noexcept -> bool {
   return impl_->running.load();
 }
 
+auto RenderThread::DroppedEvents() const noexcept -> std::uint64_t {
+  return impl_->dropped_events.load(std::memory_order_relaxed);
+}
+
 }  // namespace lume

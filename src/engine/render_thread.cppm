@@ -47,6 +47,7 @@ class RenderThread {
 
   [[nodiscard]] auto TryPopEvent(EngineEvent& event) -> bool;
   [[nodiscard]] auto Running() const noexcept -> bool;
+  [[nodiscard]] auto DroppedEvents() const noexcept -> std::uint64_t;
 
  private:
   struct Impl;

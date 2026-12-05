@@ -17,6 +17,20 @@ import lume.text;
 import lume.widget;
 
 namespace lume {
+namespace {
+
+class RunningGuard {
+ public:
+  explicit RunningGuard(bool& flag) : flag_(flag) { flag_ = true; }
+  ~RunningGuard() { flag_ = false; }
+  RunningGuard(const RunningGuard&) = delete;
+  RunningGuard& operator=(const RunningGuard&) = delete;
+
+ private:
+  bool& flag_;
+};
+
+}  // namespace
 
 Application::Application(std::shared_ptr<const Config> config)
     : config_(config == nullptr ? std::make_shared<const Config>() : std::move(config)) {}
@@ -26,6 +40,11 @@ Application::~Application() {
 }
 
 auto Application::Run(std::shared_ptr<Widget> root) -> int {
+  if (running_) {
+    LOG(ERROR) << "Application::Run is not re-entrant";
+    return 1;
+  }
+  RunningGuard guard(running_);
   if (root == nullptr) {
     return 1;
   }
@@ -172,6 +191,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
 
   render_thread.Stop();
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  if (render_thread.DroppedEvents() > 0) {
+    LOG(WARNING) << "engine dropped " << render_thread.DroppedEvents()
+                 << " events because the IPC event ring was full";
+  }
   return 0;
 }
 

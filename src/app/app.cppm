@@ -33,6 +33,7 @@ class Application {
   AnimationScheduler animations_;
   CoroutineScheduler coroutines_;
   std::atomic<bool> stop_{false};
+  bool running_ = false;
 };
 
 }  // namespace lume
