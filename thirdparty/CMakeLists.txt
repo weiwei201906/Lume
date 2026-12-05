@@ -281,9 +281,10 @@ endif()
 # upstream warnings, not Lume errors, so keep them non-fatal on Apple.
 if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(tgfx PRIVATE
-    -Wno-error=pointer-sign
-    -Wno-error=incompatible-pointer-types
-    -Wno-error=sign-conversion)
+    -Wno-error
+    -Wno-sign-conversion
+    -Wno-pointer-sign
+    -Wno-incompatible-pointer-types)
 endif()
 
 # MinGW's dwrite_3.h does not declare the DirectWrite overload SystemFont.cpp
