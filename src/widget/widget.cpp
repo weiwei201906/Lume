@@ -288,7 +288,7 @@ void Widget::UpdateBounds(float parent_left, float parent_top) {
 }
 
 void Widget::PaintTree(PaintContext& context) const {
-  if (!visible_) {
+  if (!visible_ || !context.Visible(bounds_)) {
     return;
   }
   Paint(context);

@@ -147,6 +147,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     root->Layout(viewport_width, viewport_height);
 
     frame->commands.clear();
+    frame->text_used = 0;
+    frame->viewport = {viewport_width, viewport_height};
     frame->number = frame_number++;
     if (frame->number == 0) {
       frame->clear_color = Color::FromRgba8(18, 20, 26);

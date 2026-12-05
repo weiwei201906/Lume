@@ -23,20 +23,32 @@ struct RenderCommand {
   float radius = 0.0F;
   float font_size = 16.0F;
   Point text_origin;
-  // Non-owning: the owning widget keeps the text alive until the UI thread
-  // reuses the frame, which happens only after the render thread presented it.
+  // Non-owning view into Frame::text_arena. The frame owns the bytes for the
+  // entire render-thread replay.
   std::string_view text;
 };
 
 struct Frame {
   Color clear_color = Color::FromRgba8(24, 26, 32);
   std::uint64_t number = 0;
+  Size viewport;
   std::vector<RenderCommand> commands;
+
+  // Text is copied into a per-frame arena; no per-command heap allocation and
+  // no dependency on widget string lifetime across threads.
+  static constexpr std::size_t kTextArenaSize = 64 * 1024;
+  std::array<char, kTextArenaSize> text_arena{};
+  std::size_t text_used = 0;
 };
 
 class PaintContext {
  public:
   explicit PaintContext(Frame& frame) noexcept : frame_(&frame) {}
+
+  [[nodiscard]] auto Visible(const Rect& rect) const noexcept -> bool {
+    return rect.right > 0.0F && rect.bottom > 0.0F && rect.left < frame_->viewport.width &&
+           rect.top < frame_->viewport.height;
+  }
 
   void DrawRect(const Rect& rect, const Color& color) {
     assert(frame_->commands.size() < frame_->commands.capacity());
@@ -55,12 +67,18 @@ class PaintContext {
 
   void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
     assert(frame_->commands.size() < frame_->commands.capacity());
+    if (frame_->text_used + text.size() > Frame::kTextArenaSize) {
+      return;
+    }
+    char* destination = frame_->text_arena.data() + frame_->text_used;
+    std::ranges::copy(text, destination);
     RenderCommand command;
     command.type = RenderCommandType::kText;
-    command.text = text;
+    command.text = std::string_view{destination, text.size()};
     command.text_origin = origin;
     command.font_size = font_size;
     command.color = color;
+    frame_->text_used += text.size();
     frame_->commands.emplace_back(std::move(command));
   }
 
