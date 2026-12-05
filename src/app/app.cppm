@@ -2,6 +2,7 @@
 export module lume.app;
 
 import std;
+import lume.animation;
 import lume.config;
 import lume.engine.render;
 import lume.render;
@@ -21,10 +22,12 @@ class Application {
   // thread that will own the widget tree.
   auto Run(std::shared_ptr<Widget> root) -> int;
 
+  void AddAnimation(std::shared_ptr<AnimationController> controller);
   void Stop();
 
  private:
   std::shared_ptr<const Config> config_;
+  AnimationScheduler animations_;
   std::atomic<bool> stop_{false};
 };
 

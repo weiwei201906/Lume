@@ -35,6 +35,11 @@ auto Widget::SetBackground(const Color& color) -> Widget& {
   return *this;
 }
 
+auto Widget::SetOpacity(float opacity) -> Widget& {
+  opacity_ = std::clamp(opacity, 0.0F, 1.0F);
+  return *this;
+}
+
 auto Widget::SetWidth(float width) -> Widget& {
   layout_->SetWidth(width);
   return *this;
@@ -141,8 +146,10 @@ void Widget::PaintTree(PaintContext& context) const {
 }
 
 void Widget::Paint(PaintContext& context) const {
-  if (background_.alpha > 0.0F) {
-    context.DrawRect(bounds_, background_);
+  Color color = background_;
+  color.alpha *= opacity_;
+  if (color.alpha > 0.0F) {
+    context.DrawRect(bounds_, color);
   }
 }
 
@@ -161,7 +168,9 @@ auto Text::SetColor(const Color& color) -> Text& {
 void Text::Paint(PaintContext& context) const {
   Widget::Paint(context);
   const Rect& bounds = Bounds();
-  context.DrawText(text_, {bounds.left, bounds.top + font_size_}, font_size_, color_);
+  Color color = color_;
+  color.alpha *= Opacity();
+  context.DrawText(text_, {bounds.left, bounds.top + font_size_}, font_size_, color);
 }
 
 auto Text::Measure(float max_width, float max_height) const -> Size {

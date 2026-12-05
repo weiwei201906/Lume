@@ -30,7 +30,16 @@ auto main(int argc, char** argv) -> int {
   root->SetAlignItems(lume::AlignItems::kStretch);
 
   auto title = std::make_shared<lume::Text>("Lume", 52.0F, lume::Color::FromRgba8(245, 247, 250));
+  title->SetOpacity(0.0F);
   root->AddChild(title);
+
+  auto title_fade = std::make_shared<lume::AnimationController>(
+      0.0F, 1.0F, std::chrono::milliseconds(650), lume::Curve::kEaseOut);
+  title_fade->SetOnUpdate([weak = std::weak_ptr<lume::Widget>(title)](float value) {
+    if (auto widget = weak.lock()) {
+      widget->SetOpacity(value);
+    }
+  });
 
   auto subtitle =
       std::make_shared<lume::Text>("A modular C++23 UI framework built on Taitank and Tgfx.", 20.0F,
@@ -86,5 +95,6 @@ auto main(int argc, char** argv) -> int {
   root->AddChild(row);
 
   lume::Application app(config);
+  app.AddAnimation(title_fade);
   return app.Run(std::move(root));
 }

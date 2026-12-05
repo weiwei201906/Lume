@@ -5,6 +5,7 @@ module;
 module lume.app;
 
 import std;
+import lume.animation;
 import lume.config;
 import lume.core;
 import lume.engine.render;
@@ -37,6 +38,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   const auto frame_interval =
       std::chrono::microseconds(1'000'000 / std::max(1, config_->target_fps));
   auto next_frame = std::chrono::steady_clock::now();
+  auto last_tick = next_frame;
   std::uint64_t frame_number = 0;
   stop_.store(false);
 
@@ -66,6 +68,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
         frame_number >= static_cast<std::uint64_t>(config_->max_frames)) {
       break;
     }
+
+    const auto tick_time = std::chrono::steady_clock::now();
+    animations_.Tick(std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time - last_tick));
+    last_tick = tick_time;
 
     auto frame = std::make_shared<Frame>();
     frame->number = frame_number++;
@@ -103,6 +109,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   render_thread.Stop();
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
   return 0;
+}
+
+void Application::AddAnimation(std::shared_ptr<AnimationController> controller) {
+  animations_.Add(std::move(controller));
 }
 
 void Application::Stop() {

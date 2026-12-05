@@ -1,0 +1,103 @@
+module;
+
+#include <algorithm>
+
+module lume.animation;
+
+import std;
+
+namespace lume {
+namespace {
+
+auto ApplyCurve(Curve curve, float t) -> float {
+  const float clamped = std::clamp(t, 0.0F, 1.0F);
+  switch (curve) {
+    case Curve::kLinear:
+      return clamped;
+    case Curve::kEaseOut: {
+      const float inverse = 1.0F - clamped;
+      return 1.0F - inverse * inverse * inverse;
+    }
+  }
+  return clamped;
+}
+
+}  // namespace
+
+AnimationController::AnimationController(float from, float to, std::chrono::milliseconds duration,
+                                         Curve curve)
+    : from_(from),
+      to_(to),
+      duration_(std::chrono::duration_cast<std::chrono::nanoseconds>(duration)),
+      curve_(curve),
+      value_(from) {}
+
+void AnimationController::Start() {
+  if (finished_) {
+    return;
+  }
+  running_ = true;
+}
+
+void AnimationController::Stop() {
+  running_ = false;
+}
+
+auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
+  if (!running_ || finished_) {
+    return finished_;
+  }
+
+  elapsed_ += delta;
+  const float progress = duration_.count() <= 0 ? 1.0F
+                                                : static_cast<float>(elapsed_.count()) /
+                                                      static_cast<float>(duration_.count());
+  const float curved = ApplyCurve(curve_, progress);
+  value_ = from_ + (to_ - from_) * curved;
+  if (on_update_) {
+    on_update_(value_);
+  }
+
+  if (progress >= 1.0F) {
+    finished_ = true;
+    running_ = false;
+    value_ = to_;
+    if (on_complete_) {
+      on_complete_();
+    }
+  }
+  return finished_;
+}
+
+void AnimationController::SetOnUpdate(std::function<void(float)> callback) {
+  on_update_ = std::move(callback);
+}
+
+void AnimationController::SetOnComplete(std::function<void()> callback) {
+  on_complete_ = std::move(callback);
+}
+
+void AnimationScheduler::Add(std::shared_ptr<AnimationController> controller) {
+  if (controller == nullptr) {
+    return;
+  }
+  controller->Start();
+  controllers_.push_back(std::move(controller));
+}
+
+void AnimationScheduler::Tick(std::chrono::nanoseconds delta) {
+  for (const auto& controller : controllers_) {
+    if (controller != nullptr) {
+      (void)controller->Advance(delta);
+    }
+  }
+  std::erase_if(controllers_, [](const std::shared_ptr<AnimationController>& controller) {
+    return controller == nullptr || controller->IsFinished();
+  });
+}
+
+void AnimationScheduler::Clear() {
+  controllers_.clear();
+}
+
+}  // namespace lume

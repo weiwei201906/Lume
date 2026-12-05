@@ -29,7 +29,8 @@ The vertical slice is functional:
 - [x] Pointer message pump, hit testing, and click dispatch
 - [x] Taitank flex layout and base widgets (Widget, Row, Column, Text)
 - [x] Widget registry and gflags-backed configuration
-- [ ] Animation controllers and gesture recognizers
+- [x] Animation controllers and a frame ticker
+- [ ] Gesture recognizers (click dispatch exists)
 - [ ] Linux/macOS native windows (the embedder interface is ready)
 - [ ] Offscreen render tests and frame-slot allocation
 

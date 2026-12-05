@@ -32,6 +32,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   }
 
   auto SetBackground(const Color& color) -> Widget&;
+  auto SetOpacity(float opacity) -> Widget&;
   auto SetWidth(float width) -> Widget&;
   auto SetHeight(float height) -> Widget&;
   auto SetFlexGrow(float grow) -> Widget&;
@@ -57,6 +58,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
     return layout_;
   }
 
+  [[nodiscard]] auto Opacity() const noexcept -> float {
+    return opacity_;
+  }
+
   virtual void Paint(PaintContext& context) const;
 
  private:
@@ -68,6 +73,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   std::vector<std::shared_ptr<Widget>> children_;
   std::shared_ptr<LayoutNode> layout_;
   Color background_ = Color::Transparent();
+  float opacity_ = 1.0F;
   Rect bounds_;
   std::function<void()> on_click_;
   bool pressed_ = false;
