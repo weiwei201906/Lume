@@ -14,15 +14,19 @@ enum class RenderCommandType : std::uint8_t {
   kRect,
   kRRect,
   kText,
+  kSave,
+  kRestore,
+  kClipRect,
 };
 
 struct RenderCommand {
   RenderCommandType type = RenderCommandType::kRect;
   Rect rect;
   Color color;
-  float radius = 0.0F;
-  float font_size = 16.0F;
-  Point text_origin;
+  union {
+    float radius;
+    float font_size;
+  };
   // Non-owning view into Frame::text_arena. The frame owns the bytes for the
   // entire render-thread replay.
   std::string_view text;
@@ -55,6 +59,24 @@ class PaintContext {
     frame_->commands.push_back(RenderCommand{RenderCommandType::kRect, rect, color});
   }
 
+  void Save() {
+    assert(frame_->commands.size() < frame_->commands.capacity());
+    frame_->commands.push_back(RenderCommand{RenderCommandType::kSave});
+  }
+
+  void Restore() {
+    assert(frame_->commands.size() < frame_->commands.capacity());
+    frame_->commands.push_back(RenderCommand{RenderCommandType::kRestore});
+  }
+
+  void ClipRect(const Rect& rect) {
+    assert(frame_->commands.size() < frame_->commands.capacity());
+    RenderCommand command;
+    command.type = RenderCommandType::kClipRect;
+    command.rect = rect;
+    frame_->commands.push_back(std::move(command));
+  }
+
   void DrawRRect(const Rect& rect, const Color& color, float radius) {
     assert(frame_->commands.size() < frame_->commands.capacity());
     RenderCommand command;
@@ -75,7 +97,8 @@ class PaintContext {
     RenderCommand command;
     command.type = RenderCommandType::kText;
     command.text = std::string_view{destination, text.size()};
-    command.text_origin = origin;
+    command.rect.left = origin.x;
+    command.rect.top = origin.y;
     command.font_size = font_size;
     command.color = color;
     frame_->text_used += text.size();

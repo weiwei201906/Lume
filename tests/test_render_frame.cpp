@@ -2,6 +2,7 @@ import std;
 import lume;
 
 auto main() -> int {
+  static_assert(sizeof(lume::RenderCommand) <= 64);
   lume::Frame frame;
   frame.commands.reserve(4);
 

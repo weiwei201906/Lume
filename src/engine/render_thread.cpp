@@ -29,7 +29,17 @@ void RenderFrame(NativeWindow& window, const Frame& frame) {
         window.DrawRRect(command.rect, command.color, command.radius);
         break;
       case RenderCommandType::kText:
-        window.DrawTextRun(command.text, command.text_origin, command.font_size, command.color);
+        window.DrawTextRun(command.text, {command.rect.left, command.rect.top}, command.font_size,
+                           command.color);
+        break;
+      case RenderCommandType::kSave:
+        window.Save();
+        break;
+      case RenderCommandType::kRestore:
+        window.Restore();
+        break;
+      case RenderCommandType::kClipRect:
+        window.ClipRect(command.rect);
         break;
     }
   }
