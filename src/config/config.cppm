@@ -11,10 +11,10 @@ export namespace lume {
 
 struct Config {
   std::string window_title{"Lume"};
-  int window_width{1280};
-  int window_height{720};
-  int target_fps{60};
-  int max_frames{0};
+  std::uint32_t window_width{1280};
+  std::uint32_t window_height{720};
+  std::uint32_t target_fps{60};
+  std::uint32_t max_frames{0};
   std::size_t command_capacity{64};
   std::size_t command_budget{16384};
   std::size_t event_capacity{256};

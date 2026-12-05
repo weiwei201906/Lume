@@ -18,11 +18,11 @@ namespace lume {
 namespace {
 
 auto Validate(const Config& config) -> bool {
-  if (config.window_width <= 0 || config.window_height <= 0) {
+  if (config.window_width == 0 || config.window_height == 0) {
     LOG(ERROR) << "window dimensions must be positive";
     return false;
   }
-  if (config.target_fps <= 0) {
+  if (config.target_fps == 0) {
     LOG(ERROR) << "target fps must be positive";
     return false;
   }
@@ -72,8 +72,12 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   gflags::ParseCommandLineFlags(argc, argv, true);
 
   auto config = std::make_shared<Config>();
-  config->target_fps = FLAGS_target_fps;
-  config->max_frames = FLAGS_max_frames;
+  if (FLAGS_target_fps < 0 || FLAGS_max_frames < 0) {
+    LOG(ERROR) << "fps and frame limits must not be negative";
+    return nullptr;
+  }
+  config->target_fps = static_cast<std::uint32_t>(FLAGS_target_fps);
+  config->max_frames = static_cast<std::uint32_t>(FLAGS_max_frames);
   config->command_capacity = FLAGS_render_queue_capacity;
   config->command_budget = FLAGS_command_budget;
   config->event_capacity = FLAGS_event_queue_capacity;

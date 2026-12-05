@@ -15,6 +15,8 @@ namespace lume {
 Text::Text(std::string text, float font_size, Color color)
     : text_(std::move(text)), font_size_(font_size), color_(color) {
   LayoutNodeRef()->SetTextNode();
+  // The callback is owned by this widget's LayoutNode and is only invoked
+  // while the widget is alive through a shared_ptr.
   LayoutNodeRef()->SetMeasureFunction(
       [this](float max_width, float max_height) { return Measure(max_width, max_height); });
 }

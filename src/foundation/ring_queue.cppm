@@ -18,8 +18,8 @@ class SpscRingQueue {
   explicit SpscRingQueue(std::size_t capacity)
       : capacity_(std::bit_ceil(std::max<std::size_t>(capacity, 2))),
         mask_(capacity_ - 1),
-        slots_(std::make_unique<T[]>(capacity_)) {
-    static_assert(std::is_default_constructible_v<T>, "T must be default constructible");
+        slots_(static_cast<T*>(::operator new(capacity_ * sizeof(T),
+                                              std::align_val_t{alignof(T)}))) {
     static_assert(std::is_move_assignable_v<T>, "T must be move assignable");
   }
 
@@ -28,7 +28,14 @@ class SpscRingQueue {
   SpscRingQueue(SpscRingQueue&&) = delete;
   SpscRingQueue& operator=(SpscRingQueue&&) = delete;
 
-  ~SpscRingQueue() = default;
+  ~SpscRingQueue() {
+    const std::size_t tail = tail_.load(std::memory_order_relaxed);
+    const std::size_t head = head_.load(std::memory_order_relaxed);
+    for (std::size_t index = tail; index != head; ++index) {
+      std::destroy_at(slots_ + (index & mask_));
+    }
+    ::operator delete(slots_, std::align_val_t{alignof(T)});
+  }
 
   // Producer thread only.
   [[nodiscard]] auto TryPush(const T& value) noexcept -> bool {
@@ -52,11 +59,10 @@ class SpscRingQueue {
       }
     }
 
-    slots_[head & mask_] = T(std::forward<Args>(args)...);
+    std::construct_at(slots_ + (head & mask_), std::forward<Args>(args)...);
     head_.store(head + 1, std::memory_order_release);
     return true;
   }
-
   // Consumer thread only.
   [[nodiscard]] auto TryPop(T& out) noexcept -> bool {
     const std::size_t tail = tail_.load(std::memory_order_relaxed);
@@ -67,7 +73,9 @@ class SpscRingQueue {
       }
     }
 
-    out = std::move(slots_[tail & mask_]);
+    T* slot = slots_ + (tail & mask_);
+    out = std::move(*slot);
+    std::destroy_at(slot);
     tail_.store(tail + 1, std::memory_order_release);
     return true;
   }
@@ -96,7 +104,7 @@ class SpscRingQueue {
 
   std::size_t capacity_ = 0;
   std::size_t mask_ = 0;
-  std::unique_ptr<T[]> slots_;
+  T* slots_ = nullptr;
 };
 
 }  // namespace lume

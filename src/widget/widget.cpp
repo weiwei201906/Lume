@@ -206,6 +206,11 @@ auto Widget::OnKeyEvent(const KeyEvent& /*event*/) -> bool {
 }
 
 auto Widget::HitTest(const Point& point) -> std::shared_ptr<Widget> {
+  Widget* hit = HitTestRaw(point);
+  return hit == nullptr ? nullptr : hit->shared_from_this();
+}
+
+auto Widget::HitTestRaw(const Point& point) -> Widget* {
   if (!visible_ || !bounds_.Contains(point)) {
     return nullptr;
   }
@@ -213,12 +218,11 @@ auto Widget::HitTest(const Point& point) -> std::shared_ptr<Widget> {
     if (!child->bounds_.Contains(point)) {
       continue;
     }
-    auto hit = child->HitTest(point);
-    if (hit != nullptr) {
+    if (Widget* hit = child->HitTestRaw(point); hit != nullptr) {
       return hit;
     }
   }
-  return shared_from_this();
+  return this;
 }
 
 auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {

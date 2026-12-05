@@ -1,4 +1,8 @@
 // Render command stream and the frame object handed to the render thread.
+module;
+
+#include <cassert>
+
 export module lume.render;
 
 import std;
@@ -35,10 +39,12 @@ class PaintContext {
   explicit PaintContext(Frame& frame) noexcept : frame_(&frame) {}
 
   void DrawRect(const Rect& rect, const Color& color) {
+    assert(frame_->commands.size() < frame_->commands.capacity());
     frame_->commands.push_back(RenderCommand{RenderCommandType::kRect, rect, color});
   }
 
   void DrawRRect(const Rect& rect, const Color& color, float radius) {
+    assert(frame_->commands.size() < frame_->commands.capacity());
     RenderCommand command;
     command.type = RenderCommandType::kRRect;
     command.rect = rect;
@@ -48,6 +54,7 @@ class PaintContext {
   }
 
   void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
+    assert(frame_->commands.size() < frame_->commands.capacity());
     RenderCommand command;
     command.type = RenderCommandType::kText;
     command.text = text;
