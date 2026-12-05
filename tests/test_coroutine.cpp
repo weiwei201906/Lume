@@ -26,6 +26,16 @@ auto SleepOnce(int* woke) -> lume::Task<void> {
   *woke = 1;
 }
 
+auto Child(int* runs) -> lume::Task<void> {
+  ++*runs;
+  co_return;
+}
+
+auto Parent(lume::CoroutineScheduler* scheduler, int* runs) -> lume::Task<void> {
+  scheduler->Schedule(Child(runs));
+  co_return;
+}
+
 }  // namespace
 
 auto main() -> int {
@@ -64,6 +74,14 @@ auto main() -> int {
   scheduler.BeginFrame(116ms);
   scheduler.RunReady(64);
   if (woke != 1) {
+    return 1;
+  }
+
+  int nested_runs = 0;
+  scheduler.Schedule(Parent(&scheduler, &nested_runs));
+  scheduler.BeginFrame(132ms);
+  scheduler.RunReady(64);
+  if (nested_runs != 1) {
     return 1;
   }
 

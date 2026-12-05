@@ -49,6 +49,8 @@ struct RenderThread::Impl {
         events(this->config->event_capacity) {}
 
   void Run(std::promise<bool> ready);
+  auto Apply(EngineCommand command) -> bool;
+  void PushEvent(EngineEvent event);
   void Publish(EngineEventType type, std::uint64_t frame_number);
   void PublishPointer(const PointerEvent& pointer);
   void PublishKey(const KeyEvent& key);
@@ -67,29 +69,46 @@ struct RenderThread::Impl {
   std::atomic<bool> running{false};
   std::atomic<bool> stop{false};
   std::atomic<std::uint64_t> frames_presented{0};
+  std::atomic<std::uint64_t> dropped_events{0};
   int last_width = 0;
   int last_height = 0;
 };
+
+auto RenderThread::Impl::Apply(EngineCommand command) -> bool {
+  const EngineTransition transition = state_machine.Handle(command);
+  state.store(state_machine.State());
+  if (!transition.accepted) {
+    LOG(ERROR) << "engine rejected command " << static_cast<int>(command) << " in state "
+               << EngineStateName(transition.from);
+  }
+  return transition.accepted;
+}
+
+void RenderThread::Impl::PushEvent(EngineEvent event) {
+  if (!events.TryPush(std::move(event))) {
+    dropped_events.fetch_add(1, std::memory_order_relaxed);
+  }
+}
 
 void RenderThread::Impl::Publish(EngineEventType type, std::uint64_t frame_number) {
   EngineEvent event;
   event.type = type;
   event.frame_number = frame_number;
-  (void)events.TryPush(event);
+  PushEvent(std::move(event));
 }
 
 void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {
   EngineEvent event;
   event.type = EngineEventType::kPointer;
   event.pointer = pointer;
-  (void)events.TryPush(event);
+  PushEvent(std::move(event));
 }
 
 void RenderThread::Impl::PublishKey(const KeyEvent& key) {
   EngineEvent event;
   event.type = EngineEventType::kKey;
   event.key = key;
-  (void)events.TryPush(event);
+  PushEvent(std::move(event));
 }
 
 void RenderThread::Impl::PublishResize(int width, int height) {
@@ -97,25 +116,25 @@ void RenderThread::Impl::PublishResize(int width, int height) {
   event.type = EngineEventType::kResize;
   event.width = width;
   event.height = height;
-  (void)events.TryPush(event);
+  PushEvent(std::move(event));
 }
 
 void RenderThread::Impl::Run(std::promise<bool> ready) {
-  const EngineTransition started = state_machine.Handle(EngineCommand::kStart);
-  state.store(state_machine.State());
-
-  if (!started.accepted || !window.Create(config->window_width, config->window_height,
-                                          config->window_title, config->font_path)) {
+  if (!Apply(EngineCommand::kStart) || !window.Create(config->window_width, config->window_height,
+                                                      config->window_title, config->font_path)) {
     LOG(ERROR) << "native window creation failed";
-    (void)state_machine.Handle(EngineCommand::kFault);
-    state.store(state_machine.State());
+    (void)Apply(EngineCommand::kFault);
     Publish(EngineEventType::kError, 0);
     ready.set_value(false);
     return;
   }
 
-  (void)state_machine.Handle(EngineCommand::kSurfaceReady);
-  state.store(state_machine.State());
+  if (!Apply(EngineCommand::kSurfaceReady)) {
+    (void)Apply(EngineCommand::kFault);
+    Publish(EngineEventType::kError, 0);
+    ready.set_value(false);
+    return;
+  }
   running.store(true);
   ready.set_value(true);
   LOG(INFO) << "render thread running at " << config->window_width << "x" << config->window_height
@@ -169,14 +188,16 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
   }
 
   if (state_machine.State() == EngineState::kRunning) {
-    (void)state_machine.Handle(EngineCommand::kStop);
-    state.store(state_machine.State());
+    (void)Apply(EngineCommand::kStop);
   }
   window.Close();
   if (state_machine.State() == EngineState::kStopping) {
-    (void)state_machine.Handle(EngineCommand::kFinish);
+    (void)Apply(EngineCommand::kFinish);
   }
-  state.store(state_machine.State());
+  const std::uint64_t dropped = dropped_events.load(std::memory_order_relaxed);
+  if (dropped > 0) {
+    LOG(WARNING) << "render thread dropped " << dropped << " engine events";
+  }
   running.store(false);
   Publish(EngineEventType::kStopped, frames_presented.load());
 }

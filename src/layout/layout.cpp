@@ -81,8 +81,9 @@ struct LayoutNode::Impl {
       return taitank::TaitankSize{0.0F, 0.0F};
     }
 
-    const float max_width = width_mode == taitank::MEASURE_MODE_UNDEFINED ? 0.0F : width;
-    const float max_height = height_mode == taitank::MEASURE_MODE_UNDEFINED ? 0.0F : height;
+    constexpr float kUnbounded = std::numeric_limits<float>::infinity();
+    const float max_width = width_mode == taitank::MEASURE_MODE_UNDEFINED ? kUnbounded : width;
+    const float max_height = height_mode == taitank::MEASURE_MODE_UNDEFINED ? kUnbounded : height;
     const Size size = impl->measure(max_width, max_height);
     return taitank::TaitankSize{size.width, size.height};
   }

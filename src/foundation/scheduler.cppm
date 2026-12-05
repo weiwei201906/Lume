@@ -41,6 +41,7 @@ class CoroutineScheduler {
   // Starts a new frame. Expired timers and frame waiters are moved to the
   // ready queue before RunReady is called.
   void BeginFrame(std::chrono::nanoseconds timestamp) {
+    assert(!running_ && "BeginFrame must not run inside RunReady");
     if (has_frame_) {
       timing_.delta = timestamp - timing_.timestamp;
     } else {
@@ -85,8 +86,10 @@ class CoroutineScheduler {
 
   // Resumes ready coroutines up to the budget. Returns the number resumed.
   auto RunReady(std::size_t budget) -> std::size_t {
+    assert(!running_ && "RunReady is not re-entrant");
     CoroutineScheduler* previous = current_;
     current_ = this;
+    running_ = true;
     std::size_t resumed = 0;
 
     while (resumed < budget && ready_head_ != nullptr) {
@@ -111,6 +114,7 @@ class CoroutineScheduler {
     }
 
     current_ = previous;
+    running_ = false;
     return resumed;
   }
 
@@ -119,6 +123,11 @@ class CoroutineScheduler {
   // promise's scheduler node.
   void Resume(PromiseBase& promise) {
     PromiseBase::SchedulerNode& node = promise.Node();
+    // kReady means another producer already queued the coroutine; the wake-up
+    // is coalesced. Any waiting state means the caller used the wrong wake-up
+    // path (for example, resuming a timer before its deadline).
+    assert(node.state == PromiseBase::WaitState::kNone ||
+           node.state == PromiseBase::WaitState::kReady);
     if (node.state == PromiseBase::WaitState::kNone) {
       EnqueueReady(node);
     }
@@ -220,6 +229,7 @@ class CoroutineScheduler {
 
   FrameTiming timing_{};
   bool has_frame_ = false;
+  bool running_ = false;
   PromiseBase::SchedulerNode* ready_head_ = nullptr;
   PromiseBase::SchedulerNode* ready_tail_ = nullptr;
   PromiseBase::SchedulerNode* frame_waiters_head_ = nullptr;

@@ -38,15 +38,10 @@ void Text::Paint(PaintContext& context) const {
   context.DrawText(text_, {bounds.left, bounds.top + font_size_}, font_size_, color);
 }
 
-auto Text::Measure(float max_width, float max_height) const -> Size {
+auto Text::Measure(float /*max_width*/, float /*max_height*/) const -> Size {
+  // v0.1 is single-line text: report the natural metrics. Wrapping and
+  // multi-line paint will be added together with shaping.
   const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
-  if (max_width > 0.0F && metrics.width > max_width) {
-    const float lines = std::ceil(metrics.width / max_width);
-    return Size{max_width, lines * metrics.height};
-  }
-  if (max_height > 0.0F) {
-    return Size{metrics.width, std::min(metrics.height, max_height)};
-  }
   return Size{metrics.width, metrics.height};
 }
 
