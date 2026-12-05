@@ -94,5 +94,9 @@ mcpp run lume_calendar -- --max_frames=120
   the main queue; `Application` pumps the Cocoa main queue while the render
   thread starts and while waiting for frame presentation. CGL render-target
   creation still runs in the render loop and is the remaining macOS risk.
+- The macOS CI job is temporarily disabled: the pinned Tgfx revision trips
+  Apple Clang's pointer-sign errors in its FreeType path. The patch and
+  upstream report are tracked separately; re-enable CI once a fixed Tgfx
+  revision lands.
 - OpenGL remains the release-verified backend.
 

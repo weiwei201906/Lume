@@ -68,8 +68,10 @@ jobs:
         run: ./scripts/test.sh
 
   macos:
-    # Objective-C++ adapter coverage. Kept non-blocking until the macOS
-    # toolchain path has a stable green run.
+    # Temporarily disabled: the pinned Tgfx FreeType path fails Apple Clang's
+    # -Werror on pointer signedness. The fix is tracked upstream; re-enable
+    # once a Tgfx revision includes it.
+    if: false
     continue-on-error: true
     runs-on: macos-15
     steps:
