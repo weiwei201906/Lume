@@ -123,7 +123,11 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
         root->SetWidth(viewport_width);
         root->SetHeight(viewport_height);
         root->Layout(viewport_width, viewport_height);
-      } else if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
+      } else if (event.type == EngineEventType::kStopped ||
+                 event.type == EngineEventType::kError) {
+        if (event.type == EngineEventType::kError) {
+          LOG(ERROR) << "engine error: " << event.message;
+        }
         stop_.store(true);
       }
     }

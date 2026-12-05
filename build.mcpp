@@ -170,9 +170,23 @@ auto main() -> int {
 #ifdef __linux__
   // mcpp uses its own glibc sysroot; X11/EGL development headers live in the
   // host's /usr/include. Search them after the sysroot so libc stays pinned.
-  Emit("mcpp:include-dir-after=/usr/include");
-  Emit("mcpp:link-search=/usr/lib/x86_64-linux-gnu");
-  Emit("mcpp:runtime-search-dir=/usr/lib/x86_64-linux-gnu");
+  const std::string linux_include =
+      GetEnv("LUME_LINUX_INCLUDE").empty() ? "/usr/include" : GetEnv("LUME_LINUX_INCLUDE");
+  Emit("mcpp:include-dir-after=" + linux_include);
+  std::string linux_libdir = GetEnv("LUME_LINUX_LIBDIR");
+  if (linux_libdir.empty()) {
+    for (const char* candidate : {"/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu",
+                                  "/usr/lib64", "/usr/lib"}) {
+      if (std::filesystem::exists(candidate)) {
+        linux_libdir = candidate;
+        break;
+      }
+    }
+  }
+  if (!linux_libdir.empty()) {
+    Emit("mcpp:link-search=" + linux_libdir);
+    Emit("mcpp:runtime-search-dir=" + linux_libdir);
+  }
   Emit("mcpp:runtime-search-dir=/lib/x86_64-linux-gnu");
   Emit("mcpp:link-lib=X11");
   Emit("mcpp:link-lib=EGL");

@@ -72,6 +72,7 @@ class CoroutineScheduler {
   // Takes ownership of a detached task. The scheduler destroys the frame when
   // the coroutine completes.
   void Schedule(Task<void> task) {
+    assert(current_ == nullptr || current_ == this);
     auto handle = task.ReleaseHandle();
     if (handle == nullptr) {
       return;
@@ -122,6 +123,7 @@ class CoroutineScheduler {
   // animation completion. The handle and owner must already be set on the
   // promise's scheduler node.
   void Resume(PromiseBase& promise) {
+    assert(current_ == nullptr || current_ == this);
     PromiseBase::SchedulerNode& node = promise.Node();
     // kReady means another producer already queued the coroutine; the wake-up
     // is coalesced. Any waiting state means the caller used the wrong wake-up

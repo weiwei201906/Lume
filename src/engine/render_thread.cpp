@@ -49,6 +49,7 @@ struct RenderThread::Impl {
   auto Apply(EngineCommand command) -> bool;
   void PushEvent(EngineEvent event);
   void Publish(EngineEventType type, std::uint64_t frame_number);
+  void PublishError(std::string message);
   void PublishPointer(const PointerEvent& pointer);
   void PublishKey(const KeyEvent& key);
   void PublishResize(int width, int height);
@@ -93,8 +94,14 @@ void RenderThread::Impl::Publish(EngineEventType type, std::uint64_t frame_numbe
   PushEvent(std::move(event));
 }
 
-void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {
+void RenderThread::Impl::PublishError(std::string message) {
   EngineEvent event;
+  event.type = EngineEventType::kError;
+  event.message = std::move(message);
+  PushEvent(std::move(event));
+}
+
+void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {  EngineEvent event;
   event.type = EngineEventType::kPointer;
   event.pointer = pointer;
   PushEvent(std::move(event));
@@ -121,14 +128,14 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
                                                       config->window_title, config->font_path)) {
     LOG(ERROR) << "native window creation failed";
     (void)Apply(EngineCommand::kFault);
-    Publish(EngineEventType::kError, 0);
+    PublishError("native window creation failed");
     ready.set_value(false);
     return;
   }
 
   if (!Apply(EngineCommand::kSurfaceReady)) {
     (void)Apply(EngineCommand::kFault);
-    Publish(EngineEventType::kError, 0);
+    PublishError("engine surface initialization failed");
     ready.set_value(false);
     return;
   }
