@@ -29,6 +29,7 @@ The vertical slice is functional:
 - [x] Linux/X11 native window and Tgfx EGL surface
 - [ ] macOS native window (needs an Objective-C++ shell around CGL/Metal)
 - [x] Pointer message pump, hit testing, and click dispatch
+- [x] FreeType-backed CPU text metrics for layout
 - [x] Taitank flex layout and base widgets (Widget, Row, Column, Text)
 - [x] Widget registry and gflags-backed configuration
 - [x] Widget subclassing and typed registration (`Button`, custom cards)
@@ -93,6 +94,7 @@ src/
   foundation/ SPSC rings, semaphores, tasks, scheduler
   render/     command stream and resource handles
   layout/     Taitank wrapper
+  text/       FreeType CPU text metrics
   widget/     widgets, tree, widget registry
   animation/  tickers, controllers, curves (planned)
   gesture/    events, hit testing, recognizers (planned)

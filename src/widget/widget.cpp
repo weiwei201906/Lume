@@ -9,6 +9,7 @@ import std;
 import lume.core;
 import lume.layout;
 import lume.render;
+import lume.text;
 
 namespace lume {
 
@@ -175,20 +176,15 @@ void Text::Paint(PaintContext& context) const {
 }
 
 auto Text::Measure(float max_width, float max_height) const -> Size {
-  constexpr float kAverageGlyphWidth = 0.56F;
-  constexpr float kLineHeight = 1.35F;
-
-  const float natural_width = static_cast<float>(text_.size()) * font_size_ * kAverageGlyphWidth;
-  const float line_height = font_size_ * kLineHeight;
-
-  if (max_width > 0.0F && natural_width > max_width) {
-    const float lines = std::ceil(natural_width / max_width);
-    return Size{max_width, lines * line_height};
+  const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
+  if (max_width > 0.0F && metrics.width > max_width) {
+    const float lines = std::ceil(metrics.width / max_width);
+    return Size{max_width, lines * metrics.height};
   }
   if (max_height > 0.0F) {
-    return Size{natural_width, std::min(line_height, max_height)};
+    return Size{metrics.width, std::min(metrics.height, max_height)};
   }
-  return Size{natural_width, line_height};
+  return Size{metrics.width, metrics.height};
 }
 
 Button::Button(std::string label, std::function<void()> on_click) : label_(std::move(label)) {

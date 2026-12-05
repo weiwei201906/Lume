@@ -10,6 +10,7 @@ export import lume.config;
 export import lume.foundation;
 export import lume.render;
 export import lume.layout;
+export import lume.text;
 export import lume.widget;
 export import lume.animation;
 export import lume.gesture;

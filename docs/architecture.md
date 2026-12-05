@@ -88,6 +88,7 @@ lume.config              gflags-backed immutable configuration
 lume.foundation          SPSC ring, semaphore, Task, scheduler
 lume.render              command stream, display list, resources
 lume.layout              Taitank wrapper, constraints, layout tree
+lume.text                FreeType CPU text metrics (layout thread)
 lume.widget              Widget, Element, ElementTree, BuildContext
 lume.animation           Ticker, AnimationController, curves
 lume.gesture             events, hit testing, recognizers, arena

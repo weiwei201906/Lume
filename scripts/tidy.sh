@@ -82,6 +82,7 @@ MODULES=(
   src/foundation/semaphore.cppm
   src/render/render.cppm
   src/layout/layout.cppm
+  src/text/text.cppm
   src/widget/widget.cppm
   src/animation/animation.cppm
   src/gesture/gesture.cppm
@@ -94,6 +95,7 @@ MODULES=(
 IMPLEMENTATIONS=(
   src/config/config.cpp
   src/layout/layout.cpp
+  src/text/text.cpp
   src/widget/widget.cpp
   src/animation/animation.cpp
   src/gesture/gesture.cpp

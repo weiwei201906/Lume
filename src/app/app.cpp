@@ -12,6 +12,7 @@ import lume.engine.render;
 import lume.foundation.scheduler;
 import lume.foundation.task;
 import lume.render;
+import lume.text;
 import lume.widget;
 
 namespace lume {
@@ -34,6 +35,9 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     return 1;
   }
 
+  if (!FontMetrics::Instance().Load(config_->font_path)) {
+    LOG(WARNING) << "no font loaded; text measurement will use fallback metrics";
+  }
   root->Layout(static_cast<float>(config_->window_width),
                static_cast<float>(config_->window_height));
 
