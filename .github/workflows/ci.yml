@@ -78,8 +78,7 @@ jobs:
           submodules: recursive
       - name: Install tools
         run: |
-          brew install cmake
-          python3 -m pip install --user "mcpp-bin==2026.10.24.1"
+          python3 -m pip install --user --break-system-packages "mcpp-bin==2026.10.24.1"
       - name: Build native thirdparty
         run: ./scripts/build-thirdparty.sh
       - name: Build Lume
