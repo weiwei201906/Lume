@@ -125,7 +125,7 @@ class LinuxWindow final : public PlatformWindow {
 
   Display* display_ = nullptr;
   ::Window window_ = 0;
-  Atom wm_delete_ = None;
+  Atom wm_delete_ = 0;
   bool closed_ = false;
 };
 
