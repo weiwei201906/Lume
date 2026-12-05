@@ -242,13 +242,17 @@ dirty bits. It never blocks input and never allocates a new slot.
 
 ### Frame storage
 
-v0.1 sends a move-only `std::shared_ptr<Frame>` through the command ring and
-synchronizes one frame at a time. The target design replaces this with three
-preallocated frame slots: a fixed command array (default 16384 commands), a
-payload arena for text runs and path data, and a `FramePacket` header. Slot
-ownership moves to the render thread on submit and returns with
-`FramePresented`. The ring then stores 16-byte slot indices and the steady-state
-frame path allocates nothing.
+The UI thread owns one `Frame` whose command vector capacity is reserved from
+`--command_budget`. Because exactly one frame is in flight, the UI clears and
+reuses the same command buffer only after `FramePresented`; the steady-state
+frame path does not allocate command storage.
+Text commands carry a `std::string_view` into widget-owned text, which stays
+alive until the render thread finishes the frame. The command ring transports a
+`shared_ptr<Frame>` for ownership clarity.
+
+The target design replaces the single shared frame with three preallocated frame
+slots (commands plus a text/path payload arena) so future pipelining can have
+more than one frame in flight without allocating.
 
 ## 8. Engine state machine
 

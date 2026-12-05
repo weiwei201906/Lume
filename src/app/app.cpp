@@ -44,6 +44,11 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   std::uint64_t frame_number = 0;
   stop_.store(false);
 
+  // One frame is in flight at a time, so the command buffer and its capacity
+  // are reused after the render thread presents the previous frame.
+  auto frame = std::make_shared<Frame>();
+  frame->commands.reserve(config_->command_budget);
+
   std::shared_ptr<Widget> pointer_target;
   auto dispatch_pointer = [&root, &pointer_target](const PointerEvent& pointer) {
     if (pointer.action == PointerAction::kDown) {
@@ -88,7 +93,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
         std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time.time_since_epoch()));
     (void)coroutines_.RunReady(256);
 
-    auto frame = std::make_shared<Frame>();
+    frame->commands.clear();
     frame->number = frame_number++;
     if (frame->number == 0) {
       frame->clear_color = Color::FromRgba8(18, 20, 26);
@@ -96,7 +101,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     PaintContext context(*frame);
     root->PaintTree(context);
 
-    if (!render_thread.Submit(std::move(frame))) {
+    if (!render_thread.Submit(frame)) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       continue;
     }

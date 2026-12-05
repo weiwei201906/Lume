@@ -10,6 +10,7 @@ import std;
 DEFINE_int32(target_fps, 60, "Target frame rate.");
 DEFINE_int32(max_frames, 0, "Stop after this many frames (0 = until the window closes).");
 DEFINE_int32(render_queue_capacity, 64, "Frames that may be queued for the render thread.");
+DEFINE_int32(command_budget, 16384, "Render commands reserved per frame.");
 DEFINE_int32(event_queue_capacity, 256, "Engine events that may be in flight.");
 DEFINE_string(font_path, "", "Path to the default TTF/OTF font.");
 
@@ -27,6 +28,10 @@ auto Validate(const Config& config) -> bool {
   }
   if (config.command_capacity < 2) {
     LOG(ERROR) << "render queue capacity must be at least 2";
+    return false;
+  }
+  if (config.command_budget < 64) {
+    LOG(ERROR) << "command budget must be at least 64";
     return false;
   }
   if (config.event_capacity < 16) {
@@ -51,6 +56,7 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   config->target_fps = FLAGS_target_fps;
   config->max_frames = FLAGS_max_frames;
   config->command_capacity = static_cast<std::size_t>(FLAGS_render_queue_capacity);
+  config->command_budget = static_cast<std::size_t>(FLAGS_command_budget);
   config->event_capacity = static_cast<std::size_t>(FLAGS_event_queue_capacity);
   config->font_path = FLAGS_font_path;
 

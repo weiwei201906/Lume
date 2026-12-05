@@ -19,7 +19,9 @@ struct RenderCommand {
   float radius = 0.0F;
   float font_size = 16.0F;
   Point text_origin;
-  std::string text;
+  // Non-owning: the owning widget keeps the text alive until the UI thread
+  // reuses the frame, which happens only after the render thread presented it.
+  std::string_view text;
 };
 
 struct Frame {
@@ -48,7 +50,7 @@ class PaintContext {
   void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
     RenderCommand command;
     command.type = RenderCommandType::kText;
-    command.text = std::string{text};
+    command.text = text;
     command.text_origin = origin;
     command.font_size = font_size;
     command.color = color;

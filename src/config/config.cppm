@@ -16,6 +16,7 @@ struct Config {
   int target_fps{60};
   int max_frames{0};
   std::size_t command_capacity{64};
+  std::size_t command_budget{16384};
   std::size_t event_capacity{256};
   std::string font_path;
 };

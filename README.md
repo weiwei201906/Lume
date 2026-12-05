@@ -68,8 +68,8 @@ mcpp run lume_demo -- --max_frames=120
 ```
 
 Runtime gflags are `target_fps`, `max_frames`, `render_queue_capacity`,
-`event_queue_capacity`, and `font_path`. Window title and size are set by
-application code on the `Config` returned by `CreateConfig`.
+`command_budget`, `event_queue_capacity`, and `font_path`. Window title and size
+are set by application code on the `Config` returned by `CreateConfig`.
 
 ## Configuration
 
