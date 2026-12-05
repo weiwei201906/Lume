@@ -4,7 +4,7 @@ version     = "0.1.1"
 description = "A modular C++23 UI framework with a Flutter-like layered architecture"
 license     = "GPL-3.0-or-later"
 repo        = "https://github.com/weiwei201906/Lume"
-authors     = ["Lume Authors"]
+authors     = ["Wen Jianwei"]
 standard    = "c++23"
 
 [lib]

@@ -591,3 +591,4 @@ These are intentionally unresolved and will be settled with measurements:
 4. **Task error model.** `Task<T>` currently cannot carry an error. Callers can
    return `Result<T>` from a task. A future `Task<T, E>` is possible but not
    planned until a real use case appears.
+

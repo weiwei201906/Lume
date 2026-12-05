@@ -84,7 +84,7 @@ MODULES=(
   src/foundation/semaphore.cppm
   src/render/render.cppm
   src/layout/layout.cppm
-  src/text/text.cppm
+  src/text/font_metrics.cppm
   src/widget/widget.cppm
   src/widget/row.cppm
   src/widget/column.cppm
@@ -104,7 +104,7 @@ MODULES=(
 IMPLEMENTATIONS=(
   src/config/config.cpp
   src/layout/layout.cpp
-  src/text/text.cpp
+  src/text/font_metrics.cpp
   src/widget/widget.cpp
   src/widget/text.cpp
   src/widget/button.cpp
@@ -185,3 +185,4 @@ if [[ "${status}" -ne 0 ]]; then
 fi
 
 echo "clang-tidy: ok"
+
