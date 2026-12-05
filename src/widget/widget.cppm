@@ -5,8 +5,7 @@
 // LayoutNode; Taitank stores raw parent/child links, which are valid for as
 // long as the widget tree is alive.
 //
-// Concrete widgets live in their own modules (lume.widget.row,
-// lume.widget.column, lume.widget.text, lume.widget.button) and are re-exported
+// Concrete widgets live in their own modules and are re-exported
 // by lume.widget.defaults.
 export module lume.widget;
 
