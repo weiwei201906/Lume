@@ -76,10 +76,12 @@ LUME_BACKEND=vulkan LUME_PYTHON=/path/to/python.exe \
 ./scripts/build-thirdparty.sh
 ```
 
-Then build Lume against the same install tree:
+Then build Lume against the same install tree. `LUME_BACKEND` configures the
+native stack only; `build.mcpp` reads the backend from
+`<LUME_INSTALL_DIR>/lume_backend.txt`, so name the install tree again:
 
 ```bash
-LUME_BACKEND=vulkan ./scripts/build.sh
+LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/build.sh
 mcpp run lume_calendar -- --max_frames=120
 ```
 

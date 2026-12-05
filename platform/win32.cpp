@@ -233,20 +233,20 @@ class Win32Window final : public PlatformWindow {
     const LONG bytes = ImmGetCompositionStringW(context, GCS_RESULTSTR, nullptr, 0);
     if (bytes > 0) {
       std::wstring text(static_cast<std::size_t>(bytes) / sizeof(wchar_t), L'\0');
-      const LONG copied = ImmGetCompositionStringW(context, GCS_RESULTSTR, text.data(), bytes);
+      const LONG copied =
+          ImmGetCompositionStringW(context, GCS_RESULTSTR, text.data(), static_cast<DWORD>(bytes));
       if (copied > 0) {
         text.resize(static_cast<std::size_t>(copied) / sizeof(wchar_t));
-        char32_t high = 0;
+        auto high = static_cast<char32_t>(0);
         for (const wchar_t unit : text) {
           const auto value = static_cast<std::uint32_t>(unit);
           if (value >= 0xD800 && value <= 0xDBFF) {
             high = static_cast<char32_t>(value);
             continue;
           }
-          char32_t character = static_cast<char32_t>(value);
+          auto character = static_cast<char32_t>(value);
           if (high != 0 && value >= 0xDC00 && value <= 0xDFFF) {
-            character = 0x10000 + ((static_cast<char32_t>(high) - 0xD800) << 10) +
-                        (static_cast<char32_t>(value) - 0xDC00);
+            character = 0x10000 + ((high - 0xD800) << 10) + (static_cast<char32_t>(value) - 0xDC00);
           }
           high = 0;
           RawKeyEvent key;

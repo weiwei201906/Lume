@@ -1,0 +1,121 @@
+name: cd
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v0.1.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          tag="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "invalid release tag: $tag" >&2
+            exit 1
+          fi
+          echo "value=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.value }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Validate manifest version
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          manifest_version="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' mcpp.toml | head -n 1)"
+          if [ "$manifest_version" != "$VERSION" ]; then
+            echo "mcpp.toml version '$manifest_version' does not match tag '$VERSION'" >&2
+            exit 1
+          fi
+
+      - name: Install build tools and GL headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ make libssl-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
+
+      - name: Install mcpp
+        run: python3 -m pip install --user "mcpp-bin==2026.10.24.1"
+
+      - name: Build native thirdparty
+        run: ./scripts/build-thirdparty.sh
+
+      - name: Build Lume
+        run: ./scripts/build.sh
+
+      - name: Run tests
+        run: ./scripts/test.sh
+
+      - name: Package source tarball
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set +e
+          mcpp publish --dry-run > publish.log 2>&1
+          status=$?
+          set -e
+          cat publish.log
+          tarball="target/dist/lume-${VERSION}.tar.gz"
+          if [ ! -f "$tarball" ]; then
+            echo "package command failed with status $status and produced no tarball" >&2
+            exit 1
+          fi
+          test -f target/dist/lume.lua
+          sha256sum "$tarball" > target/dist/SHA256SUMS
+          cat target/dist/SHA256SUMS
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lume-package-${{ steps.tag.outputs.version }}
+          path: |
+            target/dist/lume-${{ steps.tag.outputs.version }}.tar.gz
+            target/dist/lume.lua
+            target/dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.value }}
+        run: |
+          notes="docs/release-notes/${TAG}.md"
+          if [ ! -f "$notes" ]; then
+            notes="CHANGELOG.md"
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Lume $TAG" \
+              --notes-file "$notes" \
+              --verify-tag
+          fi
+          gh release upload "$TAG" \
+            "target/dist/lume-${TAG#v}.tar.gz" \
+            target/dist/lume.lua \
+            target/dist/SHA256SUMS \
+            --clobber
+          gh release view "$TAG" --json url,assets --jq '{url, assets: [.assets[].name]}'
