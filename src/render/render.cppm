@@ -44,7 +44,7 @@ class PaintContext {
     command.rect = rect;
     command.color = color;
     command.radius = radius;
-    frame_->commands.push_back(std::move(command));
+    frame_->commands.emplace_back(std::move(command));
   }
 
   void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
@@ -54,7 +54,7 @@ class PaintContext {
     command.text_origin = origin;
     command.font_size = font_size;
     command.color = color;
-    frame_->commands.push_back(std::move(command));
+    frame_->commands.emplace_back(std::move(command));
   }
 
  private:

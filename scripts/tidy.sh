@@ -51,6 +51,7 @@ cat > "${TIDY_DIR}/std.hpp" <<'EOF'
 #include <new>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <semaphore>
 #include <span>
 #include <string>

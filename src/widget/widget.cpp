@@ -34,7 +34,7 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   child->parent_raw_ = this;
   child->parent_ = weak_from_this();
   layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
-  children_.push_back(std::move(child));
+  children_.emplace_back(std::move(child));
   MarkNeedsLayout();
   return *this;
 }
@@ -178,8 +178,7 @@ auto Widget::OnKeyEvent(const KeyEvent& /*event*/) -> bool {
 }
 
 auto Widget::HitTest(const Point& point) -> std::shared_ptr<Widget> {
-  for (auto iterator = children_.rbegin(); iterator != children_.rend(); ++iterator) {
-    const auto& child = *iterator;
+  for (const auto& child : children_ | std::views::reverse) {
     if (!child->bounds_.Contains(point)) {
       continue;
     }
@@ -278,7 +277,7 @@ auto WidgetRegistry::Register(std::string name, Factory factory) -> WidgetRegist
 }
 
 auto WidgetRegistry::Create(std::string_view name) const -> std::shared_ptr<Widget> {
-  const auto iterator = factories_.find(std::string{name});
+  const auto iterator = factories_.find(name);
   if (iterator == factories_.end() || !iterator->second) {
     return nullptr;
   }
@@ -286,7 +285,7 @@ auto WidgetRegistry::Create(std::string_view name) const -> std::shared_ptr<Widg
 }
 
 auto WidgetRegistry::Contains(std::string_view name) const -> bool {
-  return factories_.find(std::string{name}) != factories_.end();
+  return factories_.find(name) != factories_.end();
 }
 
 }  // namespace lume

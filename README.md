@@ -14,8 +14,10 @@ package.
 
 Lume is designed for predictable frame times: no mutex on the frame path, no
 unbounded queues, and an explicit one-frame-in-flight handshake. See
-[docs/architecture.md](docs/architecture.md) and
-[docs/coroutines.md](docs/coroutines.md).
+[docs/architecture.md](docs/architecture.md),
+[docs/widgets.md](docs/widgets.md), and
+[docs/coroutines.md](docs/coroutines.md). The current release is
+[v0.1.0](docs/release-notes/v0.1.0.md).
 
 ## Status
 
@@ -71,6 +73,10 @@ Run the demo for 120 frames:
 ```bash
 mcpp run lume_demo -- --max_frames=120
 ```
+
+The demo is a calendar: previous/next month, a Taitank month grid, today
+highlighting, and a year text field. See [docs/widgets.md](docs/widgets.md) for
+the widget API and [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 Runtime gflags are `target_fps`, `max_frames`, `render_queue_capacity`,
 `command_budget`, `event_queue_capacity`, and `font_path`. Window title and size

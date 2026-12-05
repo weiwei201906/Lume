@@ -132,8 +132,28 @@ class WidgetRegistry {
   [[nodiscard]] auto Contains(std::string_view name) const -> bool;
 
  private:
+  struct TransparentHash {
+    using is_transparent = void;
+
+    auto operator()(std::string_view value) const noexcept -> std::size_t {
+      return std::hash<std::string_view>{}(value);
+    }
+
+    auto operator()(const std::string& value) const noexcept -> std::size_t {
+      return (*this)(std::string_view{value});
+    }
+  };
+
+  struct TransparentEqual {
+    using is_transparent = void;
+
+    auto operator()(std::string_view left, std::string_view right) const noexcept -> bool {
+      return left == right;
+    }
+  };
+
   WidgetRegistry() = default;
-  std::unordered_map<std::string, Factory> factories_;
+  std::unordered_map<std::string, Factory, TransparentHash, TransparentEqual> factories_;
 };
 
 }  // namespace lume

@@ -66,11 +66,11 @@ class CalendarView : public lume::Widget {
     auto grid = std::make_shared<lume::Column>();
     grid->SetFlexGrow(1.0F);
     grid->SetAlignItems(lume::AlignItems::kStretch);
-    for (int week = 0; week < 6; ++week) {
+    for (const int week : std::views::iota(0, 6)) {
       auto row = std::make_shared<lume::Row>();
       row->SetFlexGrow(1.0F);
       row->SetFlexBasis(0.0F);
-      for (int day = 0; day < 7; ++day) {
+      for (const int day : std::views::iota(0, 7)) {
         const auto index = (static_cast<std::size_t>(week) * 7U) + static_cast<std::size_t>(day);
         auto cell = std::make_shared<lume::Widget>();
         cell->SetFlexGrow(1.0F);
@@ -156,7 +156,7 @@ class CalendarView : public lume::Widget {
     const auto last = std::chrono::year_month_day_last{year_ / month_ / std::chrono::last};
     const unsigned day_count = static_cast<unsigned>(last.day());
 
-    for (std::size_t index = 0; index < days_.size(); ++index) {
+    for (const std::size_t index : std::views::iota(std::size_t{0}, days_.size())) {
       const auto day = static_cast<int>(index) - offset + 1;
       // NOLINTNEXTLINE(modernize-use-integer-sign-comparison)
       days_.at(index) = (day >= 1 && static_cast<unsigned>(day) <= day_count) ? day : 0;
@@ -172,7 +172,7 @@ class CalendarView : public lume::Widget {
     const auto today = std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now());
     const std::chrono::year_month_day today_date{today};
 
-    for (std::size_t index = 0; index < days_.size(); ++index) {
+    for (const std::size_t index : std::views::iota(std::size_t{0}, days_.size())) {
       const int day = days_.at(index);
       if (day == 0) {
         labels_.at(index)->SetText("");
