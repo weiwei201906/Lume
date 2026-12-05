@@ -98,7 +98,12 @@ auto TextField::OnPointerEvent(const PointerEvent& event) -> bool {
     cursor_ = text_.size();
     return true;
   }
-  return event.action == PointerAction::kUp && Bounds().Contains(point);
+  if (event.action == PointerAction::kUp) {
+    // The field captured the pointer on down; consume up even when it lands
+    // outside so an ancestor does not turn the gesture into its own click.
+    return true;
+  }
+  return false;
 }
 
 auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {

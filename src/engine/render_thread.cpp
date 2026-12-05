@@ -116,10 +116,9 @@ void RenderThread::Impl::PublishResize(int width, int height) {
 }
 
 void RenderThread::Impl::Run(std::promise<bool> ready) {
-  if (!Apply(EngineCommand::kStart) ||
-      !window.Create(static_cast<int>(config->window_width),
-                     static_cast<int>(config->window_height), config->window_title,
-                     config->font_path)) {
+  if (!Apply(EngineCommand::kStart) || !window.Create(static_cast<int>(config->window_width),
+                                                      static_cast<int>(config->window_height),
+                                                      config->window_title, config->font_path)) {
     LOG(ERROR) << "native window creation failed";
     (void)Apply(EngineCommand::kFault);
     Publish(EngineEventType::kError, 0);

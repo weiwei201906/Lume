@@ -18,7 +18,8 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
 [v0.1.0](docs/release-notes/v0.1.0.md); the review backlog is tracked in
-[docs/audit-2026-12-05.md](docs/audit-2026-12-05.md).
+[docs/audit-2026-12-05.md](docs/audit-2026-12-05.md), and backend build
+instructions are in [docs/backends.md](docs/backends.md).
 
 ## Status
 

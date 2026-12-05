@@ -43,8 +43,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   root->Layout(static_cast<float>(config_->window_width),
                static_cast<float>(config_->window_height));
 
-  const auto frame_interval = std::chrono::microseconds(
-      1'000'000 / std::max<std::uint32_t>(1, config_->target_fps));
+  const auto frame_interval =
+      std::chrono::microseconds(1'000'000 / std::max<std::uint32_t>(1, config_->target_fps));
   auto next_frame = std::chrono::steady_clock::now();
   auto last_tick = next_frame;
   std::uint64_t frame_number = 0;

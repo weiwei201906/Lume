@@ -18,8 +18,8 @@ class SpscRingQueue {
   explicit SpscRingQueue(std::size_t capacity)
       : capacity_(std::bit_ceil(std::max<std::size_t>(capacity, 2))),
         mask_(capacity_ - 1),
-        slots_(static_cast<T*>(::operator new(capacity_ * sizeof(T),
-                                              std::align_val_t{alignof(T)}))) {
+        slots_(
+            static_cast<T*>(::operator new(capacity_ * sizeof(T), std::align_val_t{alignof(T)}))) {
     static_assert(std::is_move_assignable_v<T>, "T must be move assignable");
   }
 
@@ -63,6 +63,7 @@ class SpscRingQueue {
     head_.store(head + 1, std::memory_order_release);
     return true;
   }
+
   // Consumer thread only.
   [[nodiscard]] auto TryPop(T& out) noexcept -> bool {
     const std::size_t tail = tail_.load(std::memory_order_relaxed);
