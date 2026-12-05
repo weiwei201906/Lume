@@ -17,6 +17,18 @@ fi
 mkdir -p "${THIRDPARTY}/tgfx/third_party/vendor_tools"
 cp "${THIRDPARTY}/stubs/vendor.cmake" "${THIRDPARTY}/tgfx/third_party/vendor_tools/vendor.cmake"
 
+# Apple's FreeType headers expose unsigned pointer fields where Tgfx's
+# FTPath.cpp uses signed FreeType 2 types. Apply the small source fix so the
+# upstream -Werror build stays clean on Clang.
+TGFX_FREETYPE_PATCH="${THIRDPARTY}/patches/tgfx-freetype-sign.patch"
+if [[ -f "${TGFX_FREETYPE_PATCH}" ]]; then
+  if git -C "${THIRDPARTY}/tgfx" apply --reverse --check "${TGFX_FREETYPE_PATCH}" >/dev/null 2>&1; then
+    :
+  else
+    git -C "${THIRDPARTY}/tgfx" apply "${TGFX_FREETYPE_PATCH}"
+  fi
+fi
+
 BACKEND="${LUME_BACKEND:-auto}"
 if [[ "${BACKEND}" != "opengl" && "${BACKEND}" != "auto" ]]; then
   "${ROOT}/scripts/fetch-backend-deps.sh" "${BACKEND}"

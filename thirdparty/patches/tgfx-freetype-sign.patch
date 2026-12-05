@@ -1,0 +1,23 @@
+diff --git a/src/core/vectors/freetype/FTPath.cpp b/src/core/vectors/freetype/FTPath.cpp
+index 3f1ac4fc2..c4d74165b 100644
+--- a/src/core/vectors/freetype/FTPath.cpp
++++ b/src/core/vectors/freetype/FTPath.cpp
+@@ -106,13 +106,13 @@ bool FTPath::finalizeOutline(FreetypeOutline* outline, size_t startPointIndex) c
+   }
+   auto endPointIndex = outline->contours[outline->contours.size() - 1];
+   outline->outline.points = const_cast<FT_Vector*>(&(points[startPointIndex]));
+-  outline->outline.tags =
+-      reinterpret_cast<unsigned char*>(const_cast<char*>(&(tags[startPointIndex])));
+-  outline->outline.contours = reinterpret_cast<unsigned short*>(outline->contours.data());
+-  outline->outline.n_points = static_cast<unsigned short>(endPointIndex + 1);
+-  outline->outline.n_contours = static_cast<unsigned short>(outline->contours.size());
++  outline->outline.tags = const_cast<char*>(&(tags[startPointIndex]));
++  outline->outline.contours = reinterpret_cast<short*>(outline->contours.data());
++  outline->outline.n_points = static_cast<short>(endPointIndex + 1);
++  outline->outline.n_contours = static_cast<short>(outline->contours.size());
+   outline->outline.flags = evenOdd ? FT_OUTLINE_EVEN_ODD_FILL : FT_OUTLINE_NONE;
+   return true;
+ }
+ 
+ }  // namespace tgfx
++
