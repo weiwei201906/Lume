@@ -44,12 +44,21 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   std::uint64_t frame_number = 0;
   stop_.store(false);
 
-  auto dispatch_pointer = [&root](const PointerEvent& pointer) {
-    for (auto target = root->HitTest({pointer.x, pointer.y}); target != nullptr;
-         target = target->Parent()) {
+  std::shared_ptr<Widget> pointer_target;
+  auto dispatch_pointer = [&root, &pointer_target](const PointerEvent& pointer) {
+    if (pointer.action == PointerAction::kDown) {
+      pointer_target = root->HitTest({pointer.x, pointer.y});
+    }
+    if (pointer_target == nullptr) {
+      return;
+    }
+    for (auto target = pointer_target; target != nullptr; target = target->Parent()) {
       if (target->OnPointerEvent(pointer)) {
         break;
       }
+    }
+    if (pointer.action == PointerAction::kUp) {
+      pointer_target.reset();
     }
   };
 

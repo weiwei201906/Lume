@@ -84,6 +84,7 @@ MODULES=(
   src/layout/layout.cppm
   src/widget/widget.cppm
   src/animation/animation.cppm
+  src/gesture/gesture.cppm
   src/engine/state.cppm
   src/embedder/embedder.cppm
   src/engine/render_thread.cppm
@@ -95,6 +96,7 @@ IMPLEMENTATIONS=(
   src/layout/layout.cpp
   src/widget/widget.cpp
   src/animation/animation.cpp
+  src/gesture/gesture.cpp
   src/engine/render_thread.cpp
   src/app/app.cpp
 )

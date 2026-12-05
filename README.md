@@ -34,7 +34,8 @@ The vertical slice is functional:
 - [x] Widget subclassing and typed registration (`Button`, custom cards)
 - [x] Animation controllers and a frame ticker
 - [x] UI coroutine scheduler with awaitable animation completion
-- [ ] Gesture recognizers (click dispatch exists)
+- [x] Tap/drag gesture detector with pointer capture
+- [ ] Gesture arena and multi-pointer gestures
 - [ ] Offscreen render tests and frame-slot allocation
 
 ## Requirements

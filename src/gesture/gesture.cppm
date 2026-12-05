@@ -1,0 +1,37 @@
+// Gesture detectors built on the pointer-event stream. A detector is a widget
+// so it participates in hit testing and receives bubbled events from its child.
+export module lume.gesture;
+
+import std;
+import lume.core;
+import lume.widget;
+
+export namespace lume {
+
+class GestureDetector : public Widget {
+ public:
+  GestureDetector();
+
+  auto SetChild(std::shared_ptr<Widget> child) -> GestureDetector&;
+  auto SetOnTap(std::function<void()> callback) -> GestureDetector&;
+  auto SetOnDragStart(std::function<void()> callback) -> GestureDetector&;
+  auto SetOnDragUpdate(std::function<void(float delta_x, float delta_y)> callback)
+      -> GestureDetector&;
+  auto SetOnDragEnd(std::function<void()> callback) -> GestureDetector&;
+
+  auto OnPointerEvent(const PointerEvent& event) -> bool override;
+
+ private:
+  std::function<void()> on_tap_;
+  std::function<void()> on_drag_start_;
+  std::function<void(float, float)> on_drag_update_;
+  std::function<void()> on_drag_end_;
+  float start_x_ = 0.0F;
+  float start_y_ = 0.0F;
+  float last_x_ = 0.0F;
+  float last_y_ = 0.0F;
+  bool pressed_ = false;
+  bool dragging_ = false;
+};
+
+}  // namespace lume
