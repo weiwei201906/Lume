@@ -19,6 +19,7 @@ class NativeWindow {
   auto Create(int width, int height, std::string_view title, std::string_view font_path) -> bool;
   void Close();
   auto PollEvents(std::vector<PointerEvent>& events, std::vector<KeyEvent>& keys) -> bool;
+  static void PumpMainThread();
 
   auto BeginFrame(const Color& clear_color) -> bool;
   void DrawRect(const Rect& rect, const Color& color);

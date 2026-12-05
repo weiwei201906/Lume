@@ -9,6 +9,7 @@ import lume.animation;
 import lume.config;
 import lume.core;
 import lume.engine.render;
+import lume.embedder;
 import lume.foundation.scheduler;
 import lume.foundation.task;
 import lume.render;
@@ -105,6 +106,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
 
   while (render_thread.Running() && !stop_.load()) {
     drain_events();
+    NativeWindow::PumpMainThread();
     if (config_->max_frames > 0 &&
         frame_number >= static_cast<std::uint64_t>(config_->max_frames)) {
       break;
@@ -133,8 +135,20 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     }
 
     // Frame synchronization: do not build frame N+1 until frame N has been
-    // presented by the render thread.
-    if (!render_thread.WaitFrame(std::chrono::milliseconds(250))) {
+    // presented by the render thread. Pump the platform main thread while
+    // waiting so Cocoa can service window creation and input on macOS.
+    bool presented = false;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+      if (render_thread.WaitFrame(std::chrono::milliseconds(8))) {
+        presented = true;
+        break;
+      }
+      NativeWindow::PumpMainThread();
+      if (!render_thread.Running()) {
+        break;
+      }
+    }
+    if (!presented) {
       if (!render_thread.Running()) {
         break;
       }

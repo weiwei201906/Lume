@@ -85,8 +85,10 @@ class LinuxWindow final : public PlatformWindow {
           Push(events, 2, 0, event.xmotion.x, event.xmotion.y);
           break;
         case ConfigureNotify:
-          width_ = event.xconfigure.width;
-          height_ = event.xconfigure.height;
+          if (event.xconfigure.window == window_) {
+            width_ = event.xconfigure.width;
+            height_ = event.xconfigure.height;
+          }
           break;
         case ButtonPress:
           Push(events, 0, ButtonFromX11(event.xbutton.button), event.xbutton.x, event.xbutton.y);
@@ -287,5 +289,7 @@ class LinuxWindow final : public PlatformWindow {
 auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
   return std::make_unique<LinuxWindow>();
 }
+
+void PumpPlatformMainThread() {}
 
 }  // namespace lume::detail

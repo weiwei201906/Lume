@@ -160,6 +160,10 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<Key
   return alive;
 }
 
+void NativeWindow::PumpMainThread() {
+  detail::PumpPlatformMainThread();
+}
+
 void NativeWindow::Close() {
   if (impl_ == nullptr) {
     return;

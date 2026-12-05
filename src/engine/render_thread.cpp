@@ -150,8 +150,16 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
     if (!window.PollEvents(input_events, key_events)) {
       break;
     }
-    for (const PointerEvent& pointer : input_events) {
-      PublishPointer(pointer);
+    for (std::size_t index = 0; index < input_events.size(); ++index) {
+      if (input_events[index].action == PointerAction::kMove) {
+        // Coalesce a run of moves to the latest position. The UI only needs the
+        // final pointer location for this frame.
+        while (index + 1 < input_events.size() &&
+               input_events[index + 1].action == PointerAction::kMove) {
+          ++index;
+        }
+      }
+      PublishPointer(input_events[index]);
     }
     for (const KeyEvent& key : key_events) {
       PublishKey(key);
@@ -217,6 +225,9 @@ auto RenderThread::Start() -> bool {
   std::future<bool> future = ready.get_future();
   impl_->thread =
       std::thread([this, promise = std::move(ready)]() mutable { impl_->Run(std::move(promise)); });
+  while (future.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
+    NativeWindow::PumpMainThread();
+  }
   return future.get();
 }
 

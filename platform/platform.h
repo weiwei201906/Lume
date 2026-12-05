@@ -40,4 +40,9 @@ class PlatformWindow {
 
 auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow>;
 
+// Pumps the native main-thread event queue. Only macOS currently needs this;
+// other adapters implement it as a no-op so the UI loop can call it
+// unconditionally.
+void PumpPlatformMainThread();
+
 }  // namespace lume::detail

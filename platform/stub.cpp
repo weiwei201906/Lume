@@ -43,4 +43,6 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
   return std::make_unique<UnsupportedWindow>();
 }
 
+void PumpPlatformMainThread() {}
+
 }  // namespace lume::detail

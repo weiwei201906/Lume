@@ -306,4 +306,6 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
   return std::make_unique<Win32Window>();
 }
 
+void PumpPlatformMainThread() {}
+
 }  // namespace lume::detail

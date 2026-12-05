@@ -35,6 +35,7 @@
 
 #include <Cocoa/Cocoa.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 
 #if defined(LUME_BACKEND_METAL)
 #include <Metal/Metal.h>
@@ -147,17 +148,6 @@ auto KeyCodeForVirtualKey(unsigned short virtual_key) -> int {
   }
 }
 
-auto RequireMainThread(const char* operation) -> bool {
-  if ([NSThread isMainThread]) {
-    return true;
-  }
-  LOG(ERROR) << "platform/macos.mm: " << operation
-             << " must run on the AppKit main thread. AppKit only services windows, views, and "
-                "events on the main thread, so the render-thread embedder cannot drive a Cocoa "
-                "window. Create and poll the platform window on the main thread instead.";
-  return false;
-}
-
 void ActivateApplication(NSApplication* application) {
   if (@available(macOS 14.0, *)) {
     [application activate];
@@ -228,8 +218,12 @@ class MacWindow final : public PlatformWindow {
 };
 
 auto MacWindow::Create(int width, int height, std::string_view title) -> bool {
-  if (!RequireMainThread("Create")) {
-    return false;
+  if (![NSThread isMainThread]) {
+    __block bool result = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      result = Create(width, height, title);
+    });
+    return result;
   }
   if (window_ != nil) {
     return true;
@@ -326,8 +320,12 @@ auto MacWindow::SetupOnMainThread(int width, int height, const std::string& titl
 
 auto MacWindow::PollEvents(std::vector<RawPointerEvent>& events, std::vector<RawKeyEvent>& keys)
     -> bool {
-  if (!RequireMainThread("PollEvents")) {
-    return false;
+  if (![NSThread isMainThread]) {
+    __block bool result = false;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      result = PollEvents(events, keys);
+    });
+    return result;
   }
   if (window_ == nil) {
     return false;
@@ -372,12 +370,9 @@ void MacWindow::Close() {
     return;
   }
   if (![NSThread isMainThread]) {
-    // The embedder closes the window from its render thread. AppKit only lets
-    // the main thread order windows out and release them, so Cocoa teardown is
-    // deferred to the destructor. If that also runs off the main thread, the
-    // objects are leaked on purpose instead of being released unsafely.
-    LOG(WARNING) << "platform/macos.mm: Close() was called off the AppKit main thread; Cocoa "
-                    "teardown is deferred to the adapter destructor.";
+    dispatch_async(dispatch_get_main_queue(), ^{
+      Close();
+    });
     return;
   }
   @autoreleasepool {
@@ -386,8 +381,12 @@ void MacWindow::Close() {
 }
 
 auto MacWindow::CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> {
-  if (!RequireMainThread("CreateTgfxWindow")) {
-    return nullptr;
+  if (![NSThread isMainThread]) {
+    __block std::shared_ptr<tgfx::Window> result;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      result = CreateTgfxWindow();
+    });
+    return result;
   }
   if (view_ == nil) {
     return nullptr;
@@ -726,6 +725,31 @@ using MacWindowHandle = MacWindow;
 @end
 
 namespace lume::detail {
+
+void PumpPlatformMainThread() {
+  if (![NSThread isMainThread]) {
+    return;
+  }
+  @autoreleasepool {
+    NSApplication* application = [NSApplication sharedApplication];
+    if (application == nil) {
+      return;
+    }
+    while (true) {
+      NSEvent* event = [application nextEventMatchingMask:NSEventMaskAny
+                                               untilDate:[NSDate distantPast]
+                                                  inMode:NSDefaultRunLoopMode
+                                                 dequeue:YES];
+      if (event == nil) {
+        break;
+      }
+      [application sendEvent:event];
+    }
+  }
+  // Drain blocks submitted with dispatch_sync to the main queue; the Cocoa
+  // event pump alone does not service the GCD main queue.
+  (void)CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true);
+}
 
 extern "C" auto lume_create_macos_window() -> void* {
   return new MacWindow();
