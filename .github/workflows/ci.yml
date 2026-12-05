@@ -66,3 +66,24 @@ jobs:
         run: ./scripts/build.sh
       - name: Run tests
         run: ./scripts/test.sh
+
+  macos-experimental:
+    # The Objective-C++ AppKit adapter is still experimental. Keep the job
+    # visible without blocking the release gate on a platform we cannot test
+    # locally.
+    continue-on-error: true
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build tools
+        run: brew install cmake
+      - name: Install mcpp
+        run: python3 -m pip install --user mcpp-bin
+      - name: Build native thirdparty
+        run: ./scripts/build-thirdparty.sh
+      - name: Build Lume
+        run: ./scripts/build.sh
+      - name: Run tests
+        run: ./scripts/test.sh
