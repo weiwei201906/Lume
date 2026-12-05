@@ -46,6 +46,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   auto next_frame = std::chrono::steady_clock::now();
   auto last_tick = next_frame;
   std::uint64_t frame_number = 0;
+  float viewport_width = static_cast<float>(config_->window_width);
+  float viewport_height = static_cast<float>(config_->window_height);
   stop_.store(false);
 
   // One frame is in flight at a time, so the command buffer and its capacity
@@ -76,6 +78,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     while (render_thread.TryPopEvent(event)) {
       if (event.type == EngineEventType::kPointer) {
         dispatch_pointer(event.pointer);
+      } else if (event.type == EngineEventType::kResize) {
+        viewport_width = static_cast<float>(event.width);
+        viewport_height = static_cast<float>(event.height);
+        root->Layout(viewport_width, viewport_height);
       } else if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
         stop_.store(true);
       }

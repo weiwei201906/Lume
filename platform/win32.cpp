@@ -44,6 +44,8 @@ class Win32Window final : public PlatformWindow {
     if (!RegisterWindowClass()) {
       return false;
     }
+    width_ = width;
+    height_ = height;
     const std::wstring wide_title(title.begin(), title.end());
     RECT window_rect{0, 0, width, height};
     AdjustWindowRect(&window_rect, WS_OVERLAPPEDWINDOW, FALSE);
@@ -104,6 +106,14 @@ class Win32Window final : public PlatformWindow {
 #endif
   }
 
+  [[nodiscard]] auto Width() const -> int override {
+    return width_;
+  }
+
+  [[nodiscard]] auto Height() const -> int override {
+    return height_;
+  }
+
  private:
   static auto CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       -> LRESULT {
@@ -129,6 +139,12 @@ class Win32Window final : public PlatformWindow {
         return 0;
       case WM_MOUSEMOVE:
         Push(self, 2, 0, lparam);
+        return 0;
+      case WM_SIZE:
+        if (self != nullptr) {
+          self->width_ = LOWORD(lparam);
+          self->height_ = HIWORD(lparam);
+        }
         return 0;
       case WM_LBUTTONDOWN:
         SetCapture(hwnd);
@@ -179,6 +195,8 @@ class Win32Window final : public PlatformWindow {
   }
 
   HWND hwnd_ = nullptr;
+  int width_ = 0;
+  int height_ = 0;
   bool closed_ = false;
   std::vector<RawPointerEvent>* events_ = nullptr;
 #if defined(LUME_BACKEND_VULKAN)

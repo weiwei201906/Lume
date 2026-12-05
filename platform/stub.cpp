@@ -26,6 +26,14 @@ class UnsupportedWindow final : public PlatformWindow {
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
     return nullptr;
   }
+
+  [[nodiscard]] auto Width() const -> int override {
+    return 0;
+  }
+
+  [[nodiscard]] auto Height() const -> int override {
+    return 0;
+  }
 };
 
 }  // namespace

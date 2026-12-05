@@ -200,4 +200,12 @@ void NativeWindow::EndFrame() {
   impl_->surface.reset();
 }
 
+auto NativeWindow::Width() const noexcept -> int {
+  return impl_ == nullptr || impl_->platform == nullptr ? 0 : impl_->platform->Width();
+}
+
+auto NativeWindow::Height() const noexcept -> int {
+  return impl_ == nullptr || impl_->platform == nullptr ? 0 : impl_->platform->Height();
+}
+
 }  // namespace lume

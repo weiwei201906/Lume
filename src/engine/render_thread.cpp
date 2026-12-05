@@ -51,6 +51,7 @@ struct RenderThread::Impl {
   void Run(std::promise<bool> ready);
   void Publish(EngineEventType type, std::uint64_t frame_number);
   void PublishPointer(const PointerEvent& pointer);
+  void PublishResize(int width, int height);
 
   std::shared_ptr<const Config> config;
   NativeWindow window;
@@ -65,6 +66,8 @@ struct RenderThread::Impl {
   std::atomic<bool> running{false};
   std::atomic<bool> stop{false};
   std::atomic<std::uint64_t> frames_presented{0};
+  int last_width = 0;
+  int last_height = 0;
 };
 
 void RenderThread::Impl::Publish(EngineEventType type, std::uint64_t frame_number) {
@@ -78,6 +81,14 @@ void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {
   EngineEvent event;
   event.type = EngineEventType::kPointer;
   event.pointer = pointer;
+  (void)events.TryPush(event);
+}
+
+void RenderThread::Impl::PublishResize(int width, int height) {
+  EngineEvent event;
+  event.type = EngineEventType::kResize;
+  event.width = width;
+  event.height = height;
   (void)events.TryPush(event);
 }
 
@@ -101,6 +112,8 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
   ready.set_value(true);
   LOG(INFO) << "render thread running at " << config->window_width << "x" << config->window_height
             << " (" << EngineStateName(state.load()) << ")";
+  last_width = window.Width();
+  last_height = window.Height();
 
   std::vector<PointerEvent> input_events;
   input_events.reserve(32);
@@ -112,6 +125,13 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
     }
     for (const PointerEvent& pointer : input_events) {
       PublishPointer(pointer);
+    }
+    const int width = window.Width();
+    const int height = window.Height();
+    if (width > 0 && height > 0 && (width != last_width || height != last_height)) {
+      last_width = width;
+      last_height = height;
+      PublishResize(width, height);
     }
 
     std::shared_ptr<Frame> frame;

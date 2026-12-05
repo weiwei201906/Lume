@@ -17,12 +17,15 @@ enum class EngineEventType : std::uint8_t {
   kStopped,
   kError,
   kPointer,
+  kResize,
 };
 
 struct EngineEvent {
   EngineEventType type = EngineEventType::kFramePresented;
   std::uint64_t frame_number = 0;
   PointerEvent pointer;
+  int width = 0;
+  int height = 0;
 };
 
 class RenderThread {

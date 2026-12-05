@@ -136,6 +136,8 @@ Rules:
   widget tree at the event position and bubbles the event from the hit widget
   to its weak parent links until a widget handles it. Click dispatch is the
   first consumer of this path; gestures will reuse it.
+- Resize messages become `EngineEvent::kResize` values. The UI thread updates
+  the viewport and reruns Taitank layout before painting the next frame.
 - Configuration is parsed once by gflags into an immutable `Config` snapshot.
   No layer reads argv or global flags after startup.
 - The UI thread submits one frame and then blocks on the frame-presented

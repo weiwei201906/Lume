@@ -26,6 +26,9 @@ class NativeWindow {
   void DrawTextRun(std::string_view text, const Point& origin, float font_size, const Color& color);
   void EndFrame();
 
+  [[nodiscard]] auto Width() const noexcept -> int;
+  [[nodiscard]] auto Height() const noexcept -> int;
+
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

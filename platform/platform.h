@@ -27,6 +27,8 @@ class PlatformWindow {
   virtual auto PollEvents(std::vector<RawPointerEvent>& events) -> bool = 0;
   virtual void Close() = 0;
   virtual auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> = 0;
+  [[nodiscard]] virtual auto Width() const -> int = 0;
+  [[nodiscard]] virtual auto Height() const -> int = 0;
 };
 
 auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow>;

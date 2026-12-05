@@ -33,6 +33,8 @@ class LinuxWindow final : public PlatformWindow {
       return false;
     }
     const int screen = DefaultScreen(display_);
+    width_ = width;
+    height_ = height;
     window_ =
         XCreateSimpleWindow(display_, RootWindow(display_, screen), 0, 0,
                             static_cast<unsigned int>(width), static_cast<unsigned int>(height), 0,
@@ -71,6 +73,10 @@ class LinuxWindow final : public PlatformWindow {
         case MotionNotify:
           Push(events, 2, 0, event.xmotion.x, event.xmotion.y);
           break;
+        case ConfigureNotify:
+          width_ = event.xconfigure.width;
+          height_ = event.xconfigure.height;
+          break;
         case ButtonPress:
           Push(events, 0, ButtonFromX11(event.xbutton.button), event.xbutton.x, event.xbutton.y);
           break;
@@ -100,6 +106,14 @@ class LinuxWindow final : public PlatformWindow {
     return tgfx::EGLWindow::MakeFrom(static_cast<EGLNativeWindowType>(window_));
   }
 
+  [[nodiscard]] auto Width() const -> int override {
+    return width_;
+  }
+
+  [[nodiscard]] auto Height() const -> int override {
+    return height_;
+  }
+
  private:
   static auto ButtonFromX11(unsigned int button) -> int {
     switch (button) {
@@ -126,6 +140,8 @@ class LinuxWindow final : public PlatformWindow {
   Display* display_ = nullptr;
   ::Window window_ = 0;
   Atom wm_delete_ = 0;
+  int width_ = 0;
+  int height_ = 0;
   bool closed_ = false;
 };
 
