@@ -54,6 +54,18 @@ auto ToTaitankAlign(AlignItems align) -> taitank::FlexAlign {
   return taitank::FLEX_ALIGN_STRETCH;
 }
 
+auto ToTaitankWrap(FlexWrap wrap) -> taitank::FlexWrapMode {
+  switch (wrap) {
+    case FlexWrap::kNoWrap:
+      return taitank::FLEX_NO_WRAP;
+    case FlexWrap::kWrap:
+      return taitank::FLEX_WRAP;
+    case FlexWrap::kWrapReverse:
+      return taitank::FLEX_WRAP_REVERSE;
+  }
+  return taitank::FLEX_NO_WRAP;
+}
+
 }  // namespace
 
 struct LayoutNode::Impl {
@@ -96,12 +108,36 @@ void LayoutNode::SetHeight(float height) {
   taitank::SetHeight(impl_->node, height);
 }
 
+void LayoutNode::SetMinWidth(float width) {
+  taitank::SetMinWidth(impl_->node, width);
+}
+
+void LayoutNode::SetMaxWidth(float width) {
+  taitank::SetMaxWidth(impl_->node, width);
+}
+
+void LayoutNode::SetMinHeight(float height) {
+  taitank::SetMinHeight(impl_->node, height);
+}
+
+void LayoutNode::SetMaxHeight(float height) {
+  taitank::SetMaxHeight(impl_->node, height);
+}
+
 void LayoutNode::SetFlexGrow(float grow) {
   taitank::SetFlexGrow(impl_->node, grow);
 }
 
+void LayoutNode::SetFlexShrink(float shrink) {
+  taitank::SetFlexShrink(impl_->node, shrink);
+}
+
 void LayoutNode::SetFlexDirection(FlexDirection direction) {
   taitank::SetFlexDirection(impl_->node, ToTaitankDirection(direction));
+}
+
+void LayoutNode::SetFlexWrap(FlexWrap wrap) {
+  taitank::SetFlexWrap(impl_->node, ToTaitankWrap(wrap));
 }
 
 void LayoutNode::SetJustifyContent(JustifyContent justify) {
@@ -110,6 +146,15 @@ void LayoutNode::SetJustifyContent(JustifyContent justify) {
 
 void LayoutNode::SetAlignItems(AlignItems align) {
   taitank::SetAlignItems(impl_->node, ToTaitankAlign(align));
+}
+
+void LayoutNode::SetAlignSelf(AlignItems align) {
+  taitank::SetAlignSelf(impl_->node, ToTaitankAlign(align));
+}
+
+void LayoutNode::SetVisible(bool visible) {
+  taitank::SetDisplay(impl_->node,
+                      visible ? taitank::DISPLAY_TYPE_FLEX : taitank::DISPLAY_TYPE_NONE);
 }
 
 void LayoutNode::SetPadding(float padding) {

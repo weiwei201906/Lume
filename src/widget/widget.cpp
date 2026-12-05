@@ -53,8 +53,38 @@ auto Widget::SetHeight(float height) -> Widget& {
   return *this;
 }
 
+auto Widget::SetMinWidth(float width) -> Widget& {
+  layout_->SetMinWidth(width);
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Widget::SetMaxWidth(float width) -> Widget& {
+  layout_->SetMaxWidth(width);
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Widget::SetMinHeight(float height) -> Widget& {
+  layout_->SetMinHeight(height);
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Widget::SetMaxHeight(float height) -> Widget& {
+  layout_->SetMaxHeight(height);
+  MarkNeedsLayout();
+  return *this;
+}
+
 auto Widget::SetFlexGrow(float grow) -> Widget& {
   layout_->SetFlexGrow(grow);
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Widget::SetFlexShrink(float shrink) -> Widget& {
+  layout_->SetFlexShrink(shrink);
   MarkNeedsLayout();
   return *this;
 }
@@ -77,6 +107,12 @@ auto Widget::SetFlexDirection(FlexDirection direction) -> Widget& {
   return *this;
 }
 
+auto Widget::SetFlexWrap(FlexWrap wrap) -> Widget& {
+  layout_->SetFlexWrap(wrap);
+  MarkNeedsLayout();
+  return *this;
+}
+
 auto Widget::SetJustifyContent(JustifyContent justify) -> Widget& {
   layout_->SetJustifyContent(justify);
   MarkNeedsLayout();
@@ -85,6 +121,18 @@ auto Widget::SetJustifyContent(JustifyContent justify) -> Widget& {
 
 auto Widget::SetAlignItems(AlignItems align) -> Widget& {
   layout_->SetAlignItems(align);
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Widget::SetAlignSelf(AlignItems align) -> Widget& {
+  layout_->SetAlignSelf(align);
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Widget::SetVisible(bool visible) -> Widget& {
+  layout_->SetVisible(visible);
   MarkNeedsLayout();
   return *this;
 }

@@ -29,6 +29,12 @@ enum class AlignItems : std::uint8_t {
   kStretch,
 };
 
+enum class FlexWrap : std::uint8_t {
+  kNoWrap,
+  kWrap,
+  kWrapReverse,
+};
+
 // Owns one Taitank node. Widgets own a LayoutNode through shared_ptr and the
 // layout tree inserts raw Taitank pointers; the owning widget tree keeps them
 // alive.
@@ -44,10 +50,18 @@ class LayoutNode {
 
   void SetWidth(float width);
   void SetHeight(float height);
+  void SetMinWidth(float width);
+  void SetMaxWidth(float width);
+  void SetMinHeight(float height);
+  void SetMaxHeight(float height);
   void SetFlexGrow(float grow);
+  void SetFlexShrink(float shrink);
   void SetFlexDirection(FlexDirection direction);
+  void SetFlexWrap(FlexWrap wrap);
   void SetJustifyContent(JustifyContent justify);
   void SetAlignItems(AlignItems align);
+  void SetAlignSelf(AlignItems align);
+  void SetVisible(bool visible);
   void SetPadding(float padding);
   void SetMargin(float margin);
   void SetTextNode();

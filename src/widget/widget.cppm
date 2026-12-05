@@ -42,12 +42,20 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetOpacity(float opacity) -> Widget&;
   auto SetWidth(float width) -> Widget&;
   auto SetHeight(float height) -> Widget&;
+  auto SetMinWidth(float width) -> Widget&;
+  auto SetMaxWidth(float width) -> Widget&;
+  auto SetMinHeight(float height) -> Widget&;
+  auto SetMaxHeight(float height) -> Widget&;
   auto SetFlexGrow(float grow) -> Widget&;
+  auto SetFlexShrink(float shrink) -> Widget&;
   auto SetPadding(float padding) -> Widget&;
   auto SetMargin(float margin) -> Widget&;
   auto SetFlexDirection(FlexDirection direction) -> Widget&;
+  auto SetFlexWrap(FlexWrap wrap) -> Widget&;
   auto SetJustifyContent(JustifyContent justify) -> Widget&;
   auto SetAlignItems(AlignItems align) -> Widget&;
+  auto SetAlignSelf(AlignItems align) -> Widget&;
+  auto SetVisible(bool visible) -> Widget&;
   auto SetOnClick(std::function<void()> callback) -> Widget&;
 
   void Layout(float width, float height);

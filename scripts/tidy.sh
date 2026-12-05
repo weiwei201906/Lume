@@ -89,6 +89,7 @@ MODULES=(
   src/widget/column.cppm
   src/widget/text.cppm
   src/widget/button.cppm
+  src/widget/spacer.cppm
   src/widget/defaults.cppm
   src/animation/animation.cppm
   src/gesture/gesture.cppm
