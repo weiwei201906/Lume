@@ -123,6 +123,7 @@ class Button : public Widget {
   auto SetLabel(std::string label) -> Button&;
   auto SetTextColor(const Color& color) -> Button&;
   auto SetCornerRadius(float radius) -> Button&;
+  auto OnPointerEvent(const PointerEvent& event) -> bool override;
 
  protected:
   void Paint(PaintContext& context) const override;
@@ -132,6 +133,7 @@ class Button : public Widget {
   Color text_color_ = Color::FromRgba8(240, 243, 248);
   float font_size_ = 16.0F;
   float corner_radius_ = 8.0F;
+  bool visual_pressed_ = false;
 };
 
 // Application-level widget registry. A factory creates a widget by name; the

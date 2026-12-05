@@ -45,9 +45,13 @@ class Win32Window final : public PlatformWindow {
       return false;
     }
     const std::wstring wide_title(title.begin(), title.end());
+    RECT window_rect{0, 0, width, height};
+    AdjustWindowRect(&window_rect, WS_OVERLAPPEDWINDOW, FALSE);
+    const int window_width = static_cast<int>(window_rect.right - window_rect.left);
+    const int window_height = static_cast<int>(window_rect.bottom - window_rect.top);
     hwnd_ = CreateWindowExW(0, L"LumeWindow", wide_title.c_str(), WS_OVERLAPPEDWINDOW,
-                            CW_USEDEFAULT, CW_USEDEFAULT, width, height, nullptr, nullptr,
-                            GetModuleHandleW(nullptr), this);
+                            CW_USEDEFAULT, CW_USEDEFAULT, window_width, window_height, nullptr,
+                            nullptr, GetModuleHandleW(nullptr), this);
     if (hwnd_ == nullptr) {
       return false;
     }

@@ -209,8 +209,23 @@ auto Button::SetCornerRadius(float radius) -> Button& {
   return *this;
 }
 
+auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
+  const Point point{event.x, event.y};
+  if (event.action == PointerAction::kDown && Bounds().Contains(point)) {
+    visual_pressed_ = true;
+  } else if (event.action == PointerAction::kUp) {
+    visual_pressed_ = false;
+  }
+  return Widget::OnPointerEvent(event);
+}
+
 void Button::Paint(PaintContext& context) const {
   Color background = Background();
+  if (visual_pressed_) {
+    background.red = std::min(1.0F, background.red + 0.12F);
+    background.green = std::min(1.0F, background.green + 0.12F);
+    background.blue = std::min(1.0F, background.blue + 0.12F);
+  }
   background.alpha *= Opacity();
   if (background.alpha > 0.0F) {
     context.DrawRRect(Bounds(), background, corner_radius_);
