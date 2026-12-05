@@ -5,6 +5,8 @@ import std;
 import lume.animation;
 import lume.config;
 import lume.engine.render;
+import lume.foundation.scheduler;
+import lume.foundation.task;
 import lume.render;
 import lume.widget;
 
@@ -23,11 +25,13 @@ class Application {
   auto Run(std::shared_ptr<Widget> root) -> int;
 
   void AddAnimation(std::shared_ptr<AnimationController> controller);
+  void Schedule(Task<void> task);
   void Stop();
 
  private:
   std::shared_ptr<const Config> config_;
   AnimationScheduler animations_;
+  CoroutineScheduler coroutines_;
   std::atomic<bool> stop_{false};
 };
 

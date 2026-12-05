@@ -191,16 +191,17 @@ this keeps the semantics explicit.
 ### 5.4 Animation
 
 ```cpp
-auto Run(AnimationController& controller) -> AnimationAwaiter;
+auto controller.Wait() -> AnimationAwaiter;
 ```
 
-Registers the controller as a ticker, suspends once, and resumes when the
-controller completes or is cancelled. The controller's per-frame math runs in
-the ticker phase, not in a coroutine resume. This is the key performance rule:
-one coroutine per animation, not one resume per animation per frame.
+Suspends the calling UI coroutine until the controller reaches its end value.
+The controller itself is ticked by `AnimationScheduler`; the coroutine is
+resumed once, at completion, by `CoroutineScheduler::Resume`. This keeps the
+per-frame math in the ticker and the sequencing in a coroutine.
 
-`Run` returns the final value. A stopped controller resumes the awaiter with a
-cancelled result.
+`Wait()` returns no value; read `controller.Value()` after the await. A
+controller that is already finished completes immediately. The controller must
+outlive the coroutine (the animation scheduler or the application owns it).
 
 ### 5.5 Gesture
 

@@ -1,6 +1,18 @@
 import std;
 import lume;
 
+namespace {
+
+auto RunSequence(lume::AnimationController* first, lume::AnimationController* second, int* steps)
+    -> lume::Task<void> {
+  co_await first->Wait();
+  ++*steps;
+  co_await second->Wait();
+  ++*steps;
+}
+
+}  // namespace
+
 auto main() -> int {
   auto controller = std::make_shared<lume::AnimationController>(
       0.0F, 1.0F, std::chrono::milliseconds(100), lume::Curve::kLinear);
@@ -28,6 +40,28 @@ auto main() -> int {
     return 1;
   }
   if (scheduler.Size() != 0) {
+    return 1;
+  }
+
+  lume::AnimationController first(0.0F, 1.0F, std::chrono::milliseconds(10));
+  lume::AnimationController second(0.0F, 1.0F, std::chrono::milliseconds(10));
+  lume::CoroutineScheduler coroutines;
+  int steps = 0;
+  coroutines.Schedule(RunSequence(&first, &second, &steps));
+  coroutines.BeginFrame(std::chrono::nanoseconds{0});
+  coroutines.RunReady(16);
+  first.Start();
+  second.Start();
+  first.Advance(std::chrono::milliseconds(10));
+  coroutines.BeginFrame(std::chrono::nanoseconds{1});
+  coroutines.RunReady(16);
+  if (steps != 1) {
+    return 1;
+  }
+  second.Advance(std::chrono::milliseconds(10));
+  coroutines.BeginFrame(std::chrono::nanoseconds{2});
+  coroutines.RunReady(16);
+  if (steps != 2) {
     return 1;
   }
 

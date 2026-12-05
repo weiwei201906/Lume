@@ -65,8 +65,18 @@ auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
     if (on_complete_) {
       on_complete_();
     }
+    for (const Waiter& waiter : waiters_) {
+      waiter.scheduler->Resume(*waiter.promise);
+    }
+    waiters_.clear();
   }
   return finished_;
+}
+
+void AnimationController::AddWaiter(CoroutineScheduler* scheduler, PromiseBase* promise) {
+  if (scheduler != nullptr && promise != nullptr) {
+    waiters_.push_back(Waiter{scheduler, promise});
+  }
 }
 
 void AnimationController::SetOnUpdate(std::function<void(float)> callback) {

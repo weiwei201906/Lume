@@ -30,6 +30,7 @@ The vertical slice is functional:
 - [x] Taitank flex layout and base widgets (Widget, Row, Column, Text)
 - [x] Widget registry and gflags-backed configuration
 - [x] Animation controllers and a frame ticker
+- [x] UI coroutine scheduler with awaitable animation completion
 - [ ] Gesture recognizers (click dispatch exists)
 - [ ] Linux/macOS native windows (the embedder interface is ready)
 - [ ] Offscreen render tests and frame-slot allocation

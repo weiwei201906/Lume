@@ -114,6 +114,16 @@ class CoroutineScheduler {
     return resumed;
   }
 
+  // Wakes a coroutine that was parked by a non-scheduler awaitable, such as an
+  // animation completion. The handle and owner must already be set on the
+  // promise's scheduler node.
+  void Resume(PromiseBase& promise) {
+    PromiseBase::SchedulerNode& node = promise.Node();
+    if (node.state == PromiseBase::WaitState::kNone) {
+      EnqueueReady(node);
+    }
+  }
+
   template <typename Promise>
   void AddFrameWaiter(std::coroutine_handle<Promise> handle) {
     static_assert(std::is_base_of_v<PromiseBase, Promise>);

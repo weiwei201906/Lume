@@ -9,6 +9,8 @@ import lume.animation;
 import lume.config;
 import lume.core;
 import lume.engine.render;
+import lume.foundation.scheduler;
+import lume.foundation.task;
 import lume.render;
 import lume.widget;
 
@@ -73,6 +75,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     animations_.Tick(std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time - last_tick));
     last_tick = tick_time;
 
+    coroutines_.BeginFrame(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time.time_since_epoch()));
+    (void)coroutines_.RunReady(256);
+
     auto frame = std::make_shared<Frame>();
     frame->number = frame_number++;
     if (frame->number == 0) {
@@ -113,6 +119,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
 
 void Application::AddAnimation(std::shared_ptr<AnimationController> controller) {
   animations_.Add(std::move(controller));
+}
+
+void Application::Schedule(Task<void> task) {
+  coroutines_.Schedule(std::move(task));
 }
 
 void Application::Stop() {
