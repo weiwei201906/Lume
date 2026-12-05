@@ -39,7 +39,7 @@ auto main() -> int {
     return 1;
   }
 
-  int frames = 0;
+  int frames = 0;  // NOLINT(misc-const-correctness)
   scheduler.Schedule(CountFrames(&frames));
   for (int index = 0; index < 5; ++index) {
     scheduler.BeginFrame(std::chrono::nanoseconds{index * 16'000'000});
@@ -49,7 +49,7 @@ auto main() -> int {
     return 1;
   }
 
-  int woke = 0;
+  int woke = 0;  // NOLINT(misc-const-correctness)
   scheduler.Schedule(SleepOnce(&woke));
   scheduler.BeginFrame(100ms);
   scheduler.RunReady(64);

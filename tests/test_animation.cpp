@@ -46,7 +46,7 @@ auto main() -> int {
   lume::AnimationController first(0.0F, 1.0F, std::chrono::milliseconds(10));
   lume::AnimationController second(0.0F, 1.0F, std::chrono::milliseconds(10));
   lume::CoroutineScheduler coroutines;
-  int steps = 0;
+  int steps = 0;  // NOLINT(misc-const-correctness)
   coroutines.Schedule(RunSequence(&first, &second, &steps));
   coroutines.BeginFrame(std::chrono::nanoseconds{0});
   coroutines.RunReady(16);

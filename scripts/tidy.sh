@@ -140,6 +140,7 @@ COMMON_ARGS=(
   -I"${ROOT}/thirdparty/gflags/src"
   -I"${ROOT}/thirdparty/glog/src"
   -I"${ROOT}/thirdparty/_build/glog"
+  -I"${ROOT}/thirdparty/freetype/include"
   -I"${ROOT}/thirdparty/taitank/src"
   -DGLOG_USE_GLOG_EXPORT
   "${INCLUDES[@]}"
@@ -149,7 +150,7 @@ status=0
 run_tidy() {
   local file="$1"
   echo "clang-tidy ${file}"
-  if ! "${CLANG_TIDY}" "${file}" -- "${COMMON_ARGS[@]}" 2>&1; then
+  if ! "${CLANG_TIDY}" --config-file="${ROOT}/.clang-tidy" "${file}" -- "${COMMON_ARGS[@]}" 2>&1; then
     status=1
   fi
 }
