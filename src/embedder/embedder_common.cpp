@@ -12,7 +12,7 @@ module;
 
 #include <glog/logging.h>
 
-#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Canvas.h"  // NOLINT(misc-header-include-cycle)
 #include "tgfx/core/Color.h"
 #include "tgfx/core/Font.h"
 #include "tgfx/core/Paint.h"
