@@ -254,6 +254,13 @@ class Win32Window final : public PlatformWindow {
     if (FAILED(DwmSetWindowAttribute(hwnd_, 20, &dark, sizeof(dark)))) {
       (void)DwmSetWindowAttribute(hwnd_, 19, &dark, sizeof(dark));
     }
+    // Windows 11 color attributes; the calls fail harmlessly on Windows 10.
+    const COLORREF caption = RGB(16, 18, 24);
+    const COLORREF border = RGB(38, 42, 52);
+    const COLORREF text = RGB(240, 243, 248);
+    (void)DwmSetWindowAttribute(hwnd_, 35, &caption, sizeof(caption));
+    (void)DwmSetWindowAttribute(hwnd_, 34, &border, sizeof(border));
+    (void)DwmSetWindowAttribute(hwnd_, 36, &text, sizeof(text));
   }
 
   static auto RegisterWindowClass() -> bool {

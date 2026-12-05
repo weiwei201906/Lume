@@ -55,6 +55,15 @@ generation. A normal `python3` on Linux/macOS is found automatically.
 
 The script fetches the pinned payloads, configures Tgfx with the selected
 backend, and installs the static shaderc/SPIRV-Cross archives next to `tgfx.a`.
+Use `LUME_BUILD_DIR` and `LUME_INSTALL_DIR` to keep backend trees separate from
+the default OpenGL install:
+
+```bash
+LUME_BUILD_DIR=thirdparty/_build-vulkan \
+LUME_INSTALL_DIR=thirdparty/_install-vulkan \
+LUME_BACKEND=vulkan LUME_PYTHON=/path/to/python.exe \
+./scripts/build-thirdparty.sh
+```
 
 Then build Lume against the same install tree:
 

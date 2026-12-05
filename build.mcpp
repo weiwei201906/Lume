@@ -47,6 +47,7 @@ auto main() -> int {
   const std::filesystem::path thirdparty = FindThirdpartyRoot(project_root);
 
   Emit("mcpp:rerun-if-env-changed=LUME_THIRDPARTY_DIR");
+  Emit("mcpp:rerun-if-env-changed=LUME_INSTALL_DIR");
   Emit("mcpp:rerun-if-changed=" + (project_root / "build.mcpp").string());
   Emit("mcpp:rerun-if-changed=" + (thirdparty / "_install" / "lib").string());
 
