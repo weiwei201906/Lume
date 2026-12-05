@@ -47,7 +47,7 @@ class LinuxWindow final : public PlatformWindow {
     XStoreName(display_, window_, title_string.c_str());
     XSelectInput(display_, window_,
                  ExposureMask | StructureNotifyMask | PointerMotionMask | ButtonPressMask |
-                     ButtonReleaseMask);
+                     ButtonReleaseMask | KeyPressMask);
     wm_delete_ = XInternAtom(display_, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display_, window_, &wm_delete_, 1);
     XMapWindow(display_, window_);

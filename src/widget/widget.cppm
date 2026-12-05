@@ -26,6 +26,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   Widget& operator=(const Widget&) = delete;
 
   auto AddChild(std::shared_ptr<Widget> child) -> Widget&;
+  auto RemoveChild(const std::shared_ptr<Widget>& child) -> Widget&;
 
   [[nodiscard]] auto Children() const noexcept -> const std::vector<std::shared_ptr<Widget>>& {
     return children_;
@@ -110,6 +111,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   std::function<void()> on_click_;
   bool pressed_ = false;
   bool focusable_ = false;
+  bool visible_ = true;
 };
 
 // Application-level widget registry. A factory creates a widget by name; the

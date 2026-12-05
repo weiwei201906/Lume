@@ -31,6 +31,32 @@ void AppendUtf8(std::string& text, char32_t character) {
   }
 }
 
+auto IsContinuation(char byte) -> bool {
+  return (static_cast<unsigned char>(byte) & 0xC0) == 0x80;
+}
+
+auto PreviousBoundary(const std::string& text, std::size_t position) -> std::size_t {
+  if (position == 0) {
+    return 0;
+  }
+  --position;
+  while (position > 0 && IsContinuation(text[position])) {
+    --position;
+  }
+  return position;
+}
+
+auto NextBoundary(const std::string& text, std::size_t position) -> std::size_t {
+  if (position >= text.size()) {
+    return text.size();
+  }
+  ++position;
+  while (position < text.size() && IsContinuation(text[position])) {
+    ++position;
+  }
+  return position;
+}
+
 }  // namespace
 
 TextField::TextField(std::string placeholder, float font_size)
@@ -51,6 +77,7 @@ auto TextField::SetText(std::string text) -> TextField& {
 
 auto TextField::SetPlaceholder(std::string placeholder) -> TextField& {
   placeholder_ = std::move(placeholder);
+  MarkNeedsLayout();
   return *this;
 }
 
@@ -89,28 +116,26 @@ auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
   switch (event.code) {
     case KeyCode::kBackspace:
       if (cursor_ > 0) {
-        text_.erase(cursor_ - 1, 1);
-        --cursor_;
+        const std::size_t previous = PreviousBoundary(text_, cursor_);
+        text_.erase(previous, cursor_ - previous);
+        cursor_ = previous;
         MarkNeedsLayout();
         NotifyChanged();
       }
       return true;
     case KeyCode::kDelete:
       if (cursor_ < text_.size()) {
-        text_.erase(cursor_, 1);
+        const std::size_t next = NextBoundary(text_, cursor_);
+        text_.erase(cursor_, next - cursor_);
         MarkNeedsLayout();
         NotifyChanged();
       }
       return true;
     case KeyCode::kLeft:
-      if (cursor_ > 0) {
-        --cursor_;
-      }
+      cursor_ = PreviousBoundary(text_, cursor_);
       return true;
     case KeyCode::kRight:
-      if (cursor_ < text_.size()) {
-        ++cursor_;
-      }
+      cursor_ = NextBoundary(text_, cursor_);
       return true;
     case KeyCode::kEnter:
       if (on_submit_) {
@@ -158,7 +183,8 @@ void TextField::Paint(PaintContext& context) const {
   context.DrawText(shown, {text_x, text_y}, font_size_, color);
 
   if (focused) {
-    const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
+    const std::string_view prefix = std::string_view{text_}.substr(0, cursor_);
+    const TextMetrics metrics = FontMetrics::Instance().Measure(prefix, font_size_);
     const float caret_x = text_x + metrics.width;
     context.DrawRect({caret_x, Bounds().top + 10.0F, caret_x + 1.5F, Bounds().bottom - 10.0F},
                      Color::FromRgba8(88, 166, 255));

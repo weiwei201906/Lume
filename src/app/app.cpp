@@ -131,6 +131,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       if (!render_thread.Running()) {
         break;
       }
+      // The render thread still owns the submitted frame. Retire it and build
+      // the next frame in a fresh buffer instead of mutating in-flight data.
+      frame = std::make_shared<Frame>();
+      frame->commands.reserve(config_->command_budget);
       continue;
     }
 

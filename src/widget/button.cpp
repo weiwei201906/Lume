@@ -7,6 +7,7 @@ module lume.widget.button;
 import std;
 import lume.core;
 import lume.render;
+import lume.text;
 import lume.widget;
 
 namespace lume {
@@ -36,10 +37,16 @@ auto Button::SetCornerRadius(float radius) -> Button& {
 
 auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
   const Point point{event.x, event.y};
-  if (event.action == PointerAction::kDown && Bounds().Contains(point)) {
+  const bool inside = Bounds().Contains(point);
+  if (event.action == PointerAction::kDown && inside) {
     visual_pressed_ = true;
-  } else if (event.action == PointerAction::kUp) {
+    (void)Widget::OnPointerEvent(event);
+    return true;
+  }
+  if (event.action == PointerAction::kUp) {
     visual_pressed_ = false;
+    (void)Widget::OnPointerEvent(event);
+    return true;
   }
   return Widget::OnPointerEvent(event);
 }
@@ -56,8 +63,8 @@ void Button::Paint(PaintContext& context) const {
     context.DrawRRect(Bounds(), background, corner_radius_);
   }
 
-  const float text_width = static_cast<float>(label_.size()) * font_size_ * 0.56F;
-  const float x = Bounds().left + (Bounds().Width() - text_width) * 0.5F;
+  const TextMetrics metrics = FontMetrics::Instance().Measure(label_, font_size_);
+  const float x = Bounds().left + (Bounds().Width() - metrics.width) * 0.5F;
   const float y = Bounds().top + (Bounds().Height() + font_size_ * 0.7F) * 0.5F;
   Color text_color = text_color_;
   text_color.alpha *= Opacity();

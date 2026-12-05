@@ -5,6 +5,7 @@ module;
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 #include <ft2build.h>
 
@@ -16,10 +17,25 @@ namespace lume {
 namespace {
 
 auto FallbackMetrics(std::string_view text, float font_size) -> TextMetrics {
-  constexpr float kAverageGlyphWidth = 0.56F;
+  constexpr float kAsciiGlyphWidth = 0.56F;
+  constexpr float kWideGlyphWidth = 1.0F;
   constexpr float kLineHeight = 1.35F;
-  return TextMetrics{static_cast<float>(text.size()) * font_size * kAverageGlyphWidth,
-                     font_size * kLineHeight, font_size};
+  std::size_t ascii_count = 0;
+  std::size_t wide_count = 0;
+  for (const unsigned char byte : text) {
+    if ((byte & 0xC0) == 0x80) {
+      continue;
+    }
+    if (byte < 0x80) {
+      ++ascii_count;
+    } else {
+      ++wide_count;
+    }
+  }
+  const float width = (static_cast<float>(ascii_count) * kAsciiGlyphWidth +
+                       static_cast<float>(wide_count) * kWideGlyphWidth) *
+                      font_size;
+  return TextMetrics{width, font_size * kLineHeight, font_size};
 }
 
 auto DecodeUtf8(std::string_view text, std::size_t* index) -> std::uint32_t {
@@ -61,6 +77,7 @@ auto DecodeUtf8(std::string_view text, std::size_t* index) -> std::uint32_t {
 struct FontMetrics::Impl {
   FT_Library library = nullptr;
   FT_Face face = nullptr;
+  std::unordered_map<std::string, TextMetrics> cache;
 
   ~Impl() {
     if (face != nullptr) {
@@ -85,6 +102,7 @@ struct FontMetrics::Impl {
       face = nullptr;
       return false;
     }
+    cache.clear();
     return true;
   }
 };
@@ -126,6 +144,15 @@ auto FontMetrics::Measure(std::string_view text, float font_size) -> TextMetrics
     return FallbackMetrics(text, font_size);
   }
 
+  std::string key;
+  key.reserve(text.size() + 16);
+  key.append(text);
+  key.push_back('@');
+  key.append(std::to_string(font_size));
+  if (const auto cached = impl_->cache.find(key); cached != impl_->cache.end()) {
+    return cached->second;
+  }
+
   const auto pixel_size = static_cast<FT_UInt>(std::max(1.0F, font_size));
   if (FT_Set_Pixel_Sizes(impl_->face, 0, pixel_size) != 0) {
     return FallbackMetrics(text, font_size);
@@ -151,7 +178,12 @@ auto FontMetrics::Measure(std::string_view text, float font_size) -> TextMetrics
 
   const float height = static_cast<float>(impl_->face->size->metrics.height) / 64.0F;
   const float ascent = static_cast<float>(impl_->face->size->metrics.ascender) / 64.0F;
-  return TextMetrics{width, height, ascent};
+  const TextMetrics metrics{width, height, ascent};
+  if (impl_->cache.size() >= 4096) {
+    impl_->cache.clear();
+  }
+  impl_->cache.emplace(std::move(key), metrics);
+  return metrics;
 }
 
 }  // namespace lume

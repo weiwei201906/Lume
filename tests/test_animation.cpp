@@ -65,6 +65,16 @@ auto main() -> int {
     return 1;
   }
 
+  lume::AnimationScheduler reentrant;
+  auto reentrant_controller =
+      std::make_shared<lume::AnimationController>(0.0F, 1.0F, std::chrono::milliseconds(10));
+  reentrant_controller->SetOnComplete([&reentrant] { reentrant.Clear(); });
+  reentrant.Add(reentrant_controller);
+  reentrant.Tick(std::chrono::milliseconds(20));
+  if (!reentrant_controller->IsFinished() || reentrant.Size() != 0) {
+    return 1;
+  }
+
   std::println("test_animation: ok");
   return 0;
 }

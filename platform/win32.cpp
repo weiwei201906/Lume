@@ -1,5 +1,6 @@
 module;
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -13,6 +14,7 @@ module;
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <windowsx.h>
 #endif
 
 #if defined(LUME_BACKEND_VULKAN)
@@ -47,7 +49,13 @@ class Win32Window final : public PlatformWindow {
     }
     width_ = width;
     height_ = height;
-    const std::wstring wide_title(title.begin(), title.end());
+    const int wide_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title.data(),
+                                                static_cast<int>(title.size()), nullptr, 0);
+    std::wstring wide_title(static_cast<std::size_t>(std::max(0, wide_length)), L'\0');
+    if (wide_length > 0) {
+      (void)MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title.data(),
+                                static_cast<int>(title.size()), wide_title.data(), wide_length);
+    }
     RECT window_rect{0, 0, width, height};
     AdjustWindowRect(&window_rect, WS_OVERLAPPEDWINDOW, FALSE);
     const int window_width = static_cast<int>(window_rect.right - window_rect.left);
@@ -150,7 +158,8 @@ class Win32Window final : public PlatformWindow {
         PushKey(self, static_cast<int>(wparam));
         return 0;
       case WM_CHAR:
-        if (self != nullptr && self->keys_ != nullptr && wparam >= 32) {
+        if (self != nullptr && self->keys_ != nullptr && wparam >= 32 && wparam <= 0x10FFFF &&
+            !(wparam >= 0xD800 && wparam <= 0xDFFF)) {
           RawKeyEvent key;
           key.action = 2;
           key.character = static_cast<char32_t>(wparam);
@@ -192,8 +201,8 @@ class Win32Window final : public PlatformWindow {
     RawPointerEvent event;
     event.action = action;
     event.button = button;
-    event.x = static_cast<float>(static_cast<std::int16_t>(LOWORD(lparam)));
-    event.y = static_cast<float>(static_cast<std::int16_t>(HIWORD(lparam)));
+    event.x = static_cast<float>(GET_X_LPARAM(lparam));
+    event.y = static_cast<float>(GET_Y_LPARAM(lparam));
     self->events_->push_back(event);
   }
 

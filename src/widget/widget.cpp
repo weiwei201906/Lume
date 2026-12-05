@@ -28,13 +28,34 @@ Widget::~Widget() {
 }
 
 auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
-  if (child == nullptr) {
+  if (child == nullptr || child.get() == this) {
     return *this;
+  }
+  if (child->parent_raw_ != nullptr) {
+    child->parent_raw_->RemoveChild(child);
+  } else if (auto parent = child->parent_.lock()) {
+    parent->RemoveChild(child);
   }
   child->parent_raw_ = this;
   child->parent_ = weak_from_this();
   layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
   children_.emplace_back(std::move(child));
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Widget::RemoveChild(const std::shared_ptr<Widget>& child) -> Widget& {
+  if (child == nullptr) {
+    return *this;
+  }
+  const auto iterator = std::ranges::find(children_, child);
+  if (iterator == children_.end()) {
+    return *this;
+  }
+  layout_->RemoveChild(child->layout_);
+  child->parent_.reset();
+  child->parent_raw_ = nullptr;
+  children_.erase(iterator);
   MarkNeedsLayout();
   return *this;
 }
@@ -146,6 +167,7 @@ auto Widget::SetAlignSelf(AlignItems align) -> Widget& {
 }
 
 auto Widget::SetVisible(bool visible) -> Widget& {
+  visible_ = visible;
   layout_->SetVisible(visible);
   MarkNeedsLayout();
   return *this;
@@ -158,10 +180,16 @@ auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
 
 auto Widget::SetFocusable(bool focusable) -> Widget& {
   focusable_ = focusable;
+  if (!focusable_ && Focused().get() == this) {
+    ClearFocus();
+  }
   return *this;
 }
 
 void Widget::RequestFocus() {
+  if (!focusable_) {
+    return;
+  }
   FocusSlot() = weak_from_this();
 }
 
@@ -178,6 +206,9 @@ auto Widget::OnKeyEvent(const KeyEvent& /*event*/) -> bool {
 }
 
 auto Widget::HitTest(const Point& point) -> std::shared_ptr<Widget> {
+  if (!visible_ || !bounds_.Contains(point)) {
+    return nullptr;
+  }
   for (const auto& child : children_ | std::views::reverse) {
     if (!child->bounds_.Contains(point)) {
       continue;
@@ -187,10 +218,7 @@ auto Widget::HitTest(const Point& point) -> std::shared_ptr<Widget> {
       return hit;
     }
   }
-  if (bounds_.Contains(point)) {
-    return shared_from_this();
-  }
-  return nullptr;
+  return shared_from_this();
 }
 
 auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
@@ -252,6 +280,9 @@ void Widget::UpdateBounds(float parent_left, float parent_top) {
 }
 
 void Widget::PaintTree(PaintContext& context) const {
+  if (!visible_) {
+    return;
+  }
   Paint(context);
   for (const auto& child : children_) {
     child->PaintTree(context);

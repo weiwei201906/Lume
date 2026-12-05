@@ -1,7 +1,5 @@
 module;
 
-#include <cmath>
-
 module lume.gesture;
 
 import std;
@@ -22,6 +20,9 @@ GestureDetector::GestureDetector() {
 }
 
 auto GestureDetector::SetChild(std::shared_ptr<Widget> child) -> GestureDetector& {
+  if (!Children().empty()) {
+    RemoveChild(Children().front());
+  }
   AddChild(std::move(child));
   return *this;
 }
@@ -69,7 +70,7 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
     if (!dragging_) {
       const float dx = event.x - start_x_;
       const float dy = event.y - start_y_;
-      if (std::sqrt(dx * dx + dy * dy) < kDragThreshold) {
+      if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
         return false;
       }
       dragging_ = true;

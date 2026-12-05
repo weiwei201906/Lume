@@ -44,6 +44,9 @@ auto Validate(const Config& config) -> bool {
 }  // namespace
 
 auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
+  if (argc == nullptr || argv == nullptr || *argv == nullptr) {
+    return nullptr;
+  }
   google::InitGoogleLogging((*argv)[0]);
   google::SetStderrLogging(google::GLOG_INFO);
   FLAGS_logtostderr = 1;

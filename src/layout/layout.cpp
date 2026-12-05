@@ -185,6 +185,12 @@ void LayoutNode::InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint
   taitank::InsertChild(impl_->node, child->impl_->node, index);
 }
 
+void LayoutNode::RemoveChild(const std::shared_ptr<LayoutNode>& child) {
+  if (child != nullptr) {
+    (void)taitank::RemoveChild(impl_->node, child->impl_->node);
+  }
+}
+
 void LayoutNode::Layout(float width, float height) {
   taitank::DoLayout(impl_->node, width, height);
 }

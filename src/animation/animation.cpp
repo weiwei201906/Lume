@@ -62,15 +62,21 @@ auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
     finished_ = true;
     running_ = false;
     value_ = to_;
-    if (on_complete_) {
-      on_complete_();
+    // Move the waiter list and callback out before resuming or notifying:
+    // either can destroy this controller or mutate the scheduler.
+    auto waiters = std::move(waiters_);
+    auto on_complete = std::move(on_complete_);
+    for (const Waiter& waiter : waiters) {
+      if (waiter.scheduler != nullptr && waiter.promise != nullptr) {
+        waiter.scheduler->Resume(*waiter.promise);
+      }
     }
-    for (const Waiter& waiter : waiters_) {
-      waiter.scheduler->Resume(*waiter.promise);
+    if (on_complete) {
+      on_complete();
     }
-    waiters_.clear();
+    return true;
   }
-  return finished_;
+  return false;
 }
 
 void AnimationController::AddWaiter(CoroutineScheduler* scheduler, PromiseBase* promise) {
@@ -96,7 +102,9 @@ void AnimationScheduler::Add(std::shared_ptr<AnimationController> controller) {
 }
 
 void AnimationScheduler::Tick(std::chrono::nanoseconds delta) {
-  for (const auto& controller : controllers_) {
+  // A completion callback may add or clear controllers, so tick a snapshot.
+  const auto snapshot = controllers_;
+  for (const auto& controller : snapshot) {
     if (controller != nullptr) {
       (void)controller->Advance(delta);
     }

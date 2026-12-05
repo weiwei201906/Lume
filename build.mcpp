@@ -142,6 +142,7 @@ auto main() -> int {
   Emit("mcpp:link-lib=dxgi");
   if (backend == "d3d12") {
     Emit("mcpp:link-lib=d3d12");
+    Emit("mcpp:link-lib=dcomp");
   } else if (backend == "vulkan") {
     Emit("mcpp:link-lib=vulkan-1");
   }

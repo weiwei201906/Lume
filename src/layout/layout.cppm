@@ -71,6 +71,7 @@ class LayoutNode {
   void SetMeasureFunction(MeasureFunction measure);
 
   void InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index);
+  void RemoveChild(const std::shared_ptr<LayoutNode>& child);
 
   void Layout(float width, float height);
 
