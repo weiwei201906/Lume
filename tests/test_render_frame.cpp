@@ -8,7 +8,9 @@ auto main() -> int {
   {
     lume::PaintContext context(frame);
     context.DrawRect({0.0F, 0.0F, 10.0F, 10.0F}, lume::Color::FromRgba8(255, 0, 0));
-    context.DrawText("hello", {1.0F, 2.0F}, 12.0F, lume::Color::FromRgba8(255, 255, 255));
+    std::string temporary = "hello";
+    context.DrawText(temporary, {1.0F, 2.0F}, 12.0F, lume::Color::FromRgba8(255, 255, 255));
+    temporary.assign("changed");
   }
 
   if (frame.commands.size() != 2) {
@@ -20,6 +22,7 @@ auto main() -> int {
 
   const std::size_t capacity = frame.commands.capacity();
   frame.commands.clear();
+  frame.text_used = 0;
   {
     lume::PaintContext context(frame);
     context.DrawRect({0.0F, 0.0F, 4.0F, 4.0F}, lume::Color::FromRgba8(0, 255, 0));
