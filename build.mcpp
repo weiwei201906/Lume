@@ -148,7 +148,9 @@ auto main() -> int {
   // every module TU on MinGW. The tag is only used for type identification
   // (RTTI is enabled), so a single COMDAT selection is safe.
   Emit("mcpp:link-flag=-Wl,--allow-multiple-definition");
-  Emit("mcpp:link-lib=opengl32");
+  if (backend == "opengl") {
+    Emit("mcpp:link-lib=opengl32");
+  }
   Emit("mcpp:link-lib=gdi32");
   Emit("mcpp:link-lib=user32");
   Emit("mcpp:link-lib=dwmapi");

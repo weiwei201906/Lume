@@ -71,7 +71,7 @@ jobs:
     # Objective-C++ adapter coverage. Kept non-blocking until the macOS
     # toolchain path has a stable green run.
     continue-on-error: true
-    runs-on: macos-14
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
         with:
