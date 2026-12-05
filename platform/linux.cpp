@@ -1,5 +1,6 @@
 module;
 
+#include <clocale>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -47,10 +48,17 @@ class LinuxWindow final : public PlatformWindow {
     XStoreName(display_, window_, title_string.c_str());
     XSelectInput(display_, window_,
                  ExposureMask | StructureNotifyMask | PointerMotionMask | ButtonPressMask |
-                     ButtonReleaseMask | KeyPressMask);
+                     ButtonReleaseMask | KeyPressMask | FocusChangeMask);
     wm_delete_ = XInternAtom(display_, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display_, window_, &wm_delete_, 1);
     XMapWindow(display_, window_);
+    (void)std::setlocale(LC_ALL, "");
+    (void)XSetLocaleModifiers("");
+    xim_ = XOpenIM(display_, nullptr, nullptr, nullptr);
+    if (xim_ != nullptr) {
+      xic_ = XCreateIC(xim_, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow,
+                       window_, XNFocusWindow, window_, static_cast<void*>(nullptr));
+    }
     XFlush(display_);
     return true;
   }
@@ -89,6 +97,16 @@ class LinuxWindow final : public PlatformWindow {
         case KeyPress:
           PushKey(event.xkey);
           break;
+        case FocusIn:
+          if (xic_ != nullptr) {
+            XSetICFocus(xic_);
+          }
+          break;
+        case FocusOut:
+          if (xic_ != nullptr) {
+            XUnsetICFocus(xic_);
+          }
+          break;
         default:
           break;
       }
@@ -98,6 +116,14 @@ class LinuxWindow final : public PlatformWindow {
   }
 
   void Close() override {
+    if (xic_ != nullptr) {
+      XDestroyIC(xic_);
+      xic_ = nullptr;
+    }
+    if (xim_ != nullptr) {
+      XCloseIM(xim_);
+      xim_ = nullptr;
+    }
     if (display_ != nullptr && window_ != 0) {
       XDestroyWindow(display_, window_);
       window_ = 0;
@@ -135,19 +161,66 @@ class LinuxWindow final : public PlatformWindow {
     }
   }
 
+  static auto DecodeFirst(std::string_view text) -> char32_t {
+    if (text.empty()) {
+      return 0;
+    }
+    const auto lead = static_cast<unsigned char>(text[0]);
+    if (lead < 0x80) {
+      return lead;
+    }
+    std::size_t length = 1;
+    char32_t value = lead & 0x1F;
+    if ((lead & 0xE0) == 0xC0) {
+      length = 2;
+    } else if ((lead & 0xF0) == 0xE0) {
+      length = 3;
+      value = lead & 0x0F;
+    } else if ((lead & 0xF8) == 0xF0) {
+      length = 4;
+      value = lead & 0x07;
+    } else {
+      return 0xFFFD;
+    }
+    if (text.size() < length) {
+      return 0xFFFD;
+    }
+    for (std::size_t index = 1; index < length; ++index) {
+      const auto byte = static_cast<unsigned char>(text[index]);
+      if ((byte & 0xC0) != 0x80) {
+        return 0xFFFD;
+      }
+      value = (value << 6) | (byte & 0x3F);
+    }
+    return value;
+  }
+
   void PushKey(XKeyEvent& event) {
     if (keys_ == nullptr) {
       return;
     }
-    char buffer[8] = {};
+    char buffer[64] = {};
     KeySym symbol = 0;
-    const int count = XLookupString(&event, buffer, sizeof(buffer), &symbol, nullptr);
-    if (count > 0 && static_cast<unsigned char>(buffer[0]) >= 32) {
-      RawKeyEvent key;
-      key.action = 2;
-      key.character = static_cast<char32_t>(static_cast<unsigned char>(buffer[0]));
-      keys_->push_back(key);
-      return;
+    Status status = 0;
+    int count = 0;
+    if (xic_ != nullptr) {
+      count = Xutf8LookupString(xic_, &event, buffer, sizeof(buffer), &symbol, &status);
+      if (count < 0) {
+        count = 0;
+      }
+    } else {
+      count = XLookupString(&event, buffer, sizeof(buffer), &symbol, nullptr);
+    }
+    if (count > 0) {
+      const char32_t character =
+          DecodeFirst(std::string_view{buffer, static_cast<std::size_t>(count)});
+      if (character >= 32) {
+        RawKeyEvent key;
+        key.action = 2;
+        key.character = character;
+        keys_->push_back(key);
+        return;
+      }
     }
 
     int code = 0;
@@ -200,6 +273,8 @@ class LinuxWindow final : public PlatformWindow {
 
   Display* display_ = nullptr;
   ::Window window_ = 0;
+  XIM xim_ = nullptr;
+  XIC xic_ = nullptr;
   Atom wm_delete_ = 0;
   int width_ = 0;
   int height_ = 0;

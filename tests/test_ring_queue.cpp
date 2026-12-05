@@ -5,6 +5,32 @@ namespace {
 
 constexpr std::size_t kTestCapacity = 8;
 
+class NonDefault {
+ public:
+  explicit NonDefault(int value) : value_(value) {}
+
+  NonDefault(const NonDefault&) = delete;
+  NonDefault& operator=(const NonDefault&) = delete;
+  NonDefault(NonDefault&&) = default;
+  NonDefault& operator=(NonDefault&&) = default;
+
+  [[nodiscard]] auto Value() const noexcept -> int {
+    return value_;
+  }
+
+ private:
+  int value_;
+};
+
+auto TestNonDefault() -> bool {
+  lume::SpscRingQueue<NonDefault> queue(2);
+  if (!queue.TryEmplace(7)) {
+    return false;
+  }
+  NonDefault value(0);
+  return queue.TryPop(value) && value.Value() == 7;
+}
+
 auto TestFifo() -> bool {
   lume::SpscRingQueue<int> queue(kTestCapacity);
   for (int i = 0; i < 8; ++i) {
@@ -51,7 +77,7 @@ auto TestWraparound() -> bool {
 }  // namespace
 
 auto main() -> int {
-  if (!TestFifo() || !TestWraparound()) {
+  if (!TestFifo() || !TestWraparound() || !TestNonDefault()) {
     return 1;
   }
   std::println("test_ring_queue: ok");

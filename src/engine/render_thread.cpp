@@ -174,9 +174,9 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
       continue;
     }
 
-    // No frame is ready. Wait for one, but wake up often enough to keep the
-    // native message loop responsive.
-    (void)frame_submitted.TryAcquireFor(std::chrono::milliseconds(8));
+    // No frame is ready. Block until a frame is submitted, with a short timeout
+    // so the native message loop and resize events remain responsive.
+    (void)frame_submitted.TryAcquireFor(std::chrono::milliseconds(16));
   }
 
   if (state_machine.State() == EngineState::kRunning) {
