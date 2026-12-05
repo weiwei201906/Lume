@@ -150,6 +150,8 @@ auto main() -> int {
   // host's /usr/include. Search them after the sysroot so libc stays pinned.
   Emit("mcpp:include-dir-after=/usr/include");
   Emit("mcpp:link-search=/usr/lib/x86_64-linux-gnu");
+  Emit("mcpp:runtime-search-dir=/usr/lib/x86_64-linux-gnu");
+  Emit("mcpp:runtime-search-dir=/lib/x86_64-linux-gnu");
   Emit("mcpp:link-lib=X11");
   Emit("mcpp:link-lib=EGL");
   Emit("mcpp:link-lib=GLESv2");
