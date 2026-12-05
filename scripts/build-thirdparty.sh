@@ -54,7 +54,7 @@ if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then
 fi
 
 cmake "${CMAKE_ARGS[@]}"
-cmake --build "${BUILD_DIR}" --parallel
+cmake --build "${BUILD_DIR}" --parallel "${LUME_BUILD_JOBS:-2}"
 cmake --install "${BUILD_DIR}"
 
 echo "thirdparty installed at ${INSTALL_DIR}"
