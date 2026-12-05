@@ -59,8 +59,10 @@ auto main() -> int {
     return 1;
   }
 
-  const lume::Point center{bounds.left + (bounds.Width() * 0.5F),
-                           bounds.top + (bounds.Height() * 0.5F),};
+  const lume::Point center{
+      bounds.left + (bounds.Width() * 0.5F),
+      bounds.top + (bounds.Height() * 0.5F),
+  };
   std::shared_ptr<lume::Widget> captured;
   Dispatch(*root, captured, MakeEvent(lume::PointerAction::kDown, center.x, center.y));
   Dispatch(*root, captured, MakeEvent(lume::PointerAction::kUp, center.x, center.y));
