@@ -50,7 +50,10 @@ auto main() -> int {
   Emit("mcpp:rerun-if-changed=" + (project_root / "build.mcpp").string());
   Emit("mcpp:rerun-if-changed=" + (thirdparty / "_install" / "lib").string());
 
-  const std::filesystem::path install = thirdparty / "_install";
+  const std::filesystem::path install =
+      GetEnv("LUME_INSTALL_DIR").empty()
+          ? thirdparty / "_install"
+          : std::filesystem::path{GetEnv("LUME_INSTALL_DIR")};
   if (!std::filesystem::exists(install / "lib")) {
     Emit("mcpp:warning=thirdparty is not built; run scripts/build-thirdparty.sh before building Lume");
     return 0;

@@ -5,8 +5,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 THIRDPARTY="${LUME_THIRDPARTY_DIR:-${ROOT}/thirdparty}"
-BUILD_DIR="${THIRDPARTY}/_build"
-INSTALL_DIR="${THIRDPARTY}/_install"
+BUILD_DIR="${LUME_BUILD_DIR:-${THIRDPARTY}/_build}"
+INSTALL_DIR="${LUME_INSTALL_DIR:-${THIRDPARTY}/_install}"
 
 if [[ ! -d "${THIRDPARTY}/tgfx" ]]; then
   echo "thirdparty/tgfx is missing; run scripts/bootstrap.sh first" >&2
