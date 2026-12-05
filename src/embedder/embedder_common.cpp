@@ -175,6 +175,8 @@ void NativeWindow::Close() {
   }
   impl_->canvas = nullptr;
   impl_->surface.reset();
+  // The context must be unlocked before the device is released; Tgfx keeps a
+  // raw context pointer on the window while the surface is alive.
   impl_->context = nullptr;
   if (impl_->device != nullptr) {
     impl_->device->unlock();
