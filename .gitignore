@@ -40,3 +40,5 @@ build-report/
 *.dll
 *.dylib
 *.exe
+# Local backend dependency probes (not distributed)
+thirdparty/_deps/

@@ -75,6 +75,15 @@ auto main() -> int {
     return 1;
   }
 
+  controller->Start();
+  if (!controller->IsRunning() || controller->IsFinished()) {
+    return 1;
+  }
+  (void)controller->Advance(std::chrono::milliseconds(50));
+  if (controller->Value() <= 0.0F || controller->Value() >= 1.0F) {
+    return 1;
+  }
+
   std::println("test_animation: ok");
   return 0;
 }

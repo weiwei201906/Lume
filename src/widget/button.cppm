@@ -15,6 +15,7 @@ class Button : public Widget {
   auto SetTextColor(const Color& color) -> Button&;
   auto SetCornerRadius(float radius) -> Button&;
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
+  void OnPointerCancel() override;
 
  protected:
   void Paint(PaintContext& context) const override;

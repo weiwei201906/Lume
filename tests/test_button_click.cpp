@@ -51,6 +51,9 @@ auto main() -> int {
   button->SetOnClick([&clicks] { ++clicks; });
   root->AddChild(button);
 
+  int root_clicks = 0;
+  root->SetOnClick([&root_clicks] { ++root_clicks; });
+
   root->Layout(1280.0F, 720.0F);
 
   const lume::Rect& bounds = button->Bounds();
@@ -69,6 +72,10 @@ auto main() -> int {
 
   if (clicks != 1) {
     std::println("button click count: {}", clicks);
+    return 1;
+  }
+  if (root_clicks != 0) {
+    std::println("parent click count: {}", root_clicks);
     return 1;
   }
 

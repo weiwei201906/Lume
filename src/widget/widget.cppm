@@ -66,6 +66,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
   [[nodiscard]] auto HitTest(const Point& point) -> std::shared_ptr<Widget>;
   virtual auto OnPointerEvent(const PointerEvent& event) -> bool;
+  virtual void OnPointerCancel();
   virtual auto OnKeyEvent(const KeyEvent& event) -> bool;
 
   void RequestFocus();
@@ -123,11 +124,18 @@ class WidgetRegistry {
   static auto Instance() -> WidgetRegistry&;
 
   auto Register(std::string name, Factory factory) -> WidgetRegistry&;
+  auto RegisterIfAbsent(std::string name, Factory factory) -> WidgetRegistry&;
 
   template <typename T>
   auto Register(std::string name) -> WidgetRegistry& {
     static_assert(std::is_base_of_v<Widget, T>, "registered types must derive from Widget");
     return Register(std::move(name), [] { return std::make_shared<T>(); });
+  }
+
+  template <typename T>
+  auto RegisterIfAbsent(std::string name) -> WidgetRegistry& {
+    static_assert(std::is_base_of_v<Widget, T>, "registered types must derive from Widget");
+    return RegisterIfAbsent(std::move(name), [] { return std::make_shared<T>(); });
   }
 
   [[nodiscard]] auto Create(std::string_view name) const -> std::shared_ptr<Widget>;

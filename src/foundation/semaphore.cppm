@@ -16,6 +16,8 @@ class Semaphore {
 
   ~Semaphore() = default;
 
+  // Release is a wake-up hint; it carries no payload. Stop() releases both
+  // semaphores so a thread blocked in either wait can observe the stop flag.
   void Release(std::ptrdiff_t count = 1) noexcept {
     semaphore_.release(count);
   }

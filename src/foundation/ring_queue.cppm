@@ -1,10 +1,11 @@
 // Lock-free bounded SPSC ring queue with a runtime capacity.
 //
-// The capacity is rounded up to a power of two so index wrapping is a mask.
-// The producer and the consumer each cache the opposite index in their own
-// cache line, so the steady-state push and pop paths touch one atomic store
-// plus their own cached value. There is no allocation after construction, no
-// blocking, and no exception on the fast path.
+// The requested capacity is rounded up to a power of two (minimum 2) so index
+// wrapping is a mask; callers should budget for that rounding. The producer and
+// the consumer each cache the opposite index in their own cache line, so the
+// steady-state push and pop paths touch one atomic store plus their own cached
+// value. There is no allocation after construction, no blocking, and no
+// exception on the fast path.
 export module lume.foundation.ring_queue;
 
 import std;
@@ -71,6 +72,8 @@ class SpscRingQueue {
     return true;
   }
 
+  // Advisory only: the two atomic loads are not a single snapshot. Do not use
+  // this to make a producer decision; use TryPush/TryPop for that.
   [[nodiscard]] auto Empty() const noexcept -> bool {
     return head_.load(std::memory_order_acquire) == tail_.load(std::memory_order_acquire);
   }

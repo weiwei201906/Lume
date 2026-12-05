@@ -8,11 +8,6 @@ import lume.layout;
 import lume.widget;
 
 namespace lume {
-namespace {
-
-constexpr float kDragThreshold = 6.0F;
-
-}  // namespace
 
 GestureDetector::GestureDetector() {
   SetFlexDirection(FlexDirection::kColumn);
@@ -24,6 +19,11 @@ auto GestureDetector::SetChild(std::shared_ptr<Widget> child) -> GestureDetector
     RemoveChild(Children().front());
   }
   AddChild(std::move(child));
+  return *this;
+}
+
+auto GestureDetector::SetDragThreshold(float threshold) -> GestureDetector& {
+  drag_threshold_ = std::max(0.0F, threshold);
   return *this;
 }
 
@@ -70,7 +70,7 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
     if (!dragging_) {
       const float dx = event.x - start_x_;
       const float dy = event.y - start_y_;
-      if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+      if (dx * dx + dy * dy < drag_threshold_ * drag_threshold_) {
         return false;
       }
       dragging_ = true;

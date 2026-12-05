@@ -243,6 +243,10 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
   return false;
 }
 
+void Widget::OnPointerCancel() {
+  pressed_ = false;
+}
+
 void Widget::MarkNeedsLayout() {
   if (layout_dirty_) {
     return;
@@ -304,6 +308,11 @@ auto WidgetRegistry::Instance() -> WidgetRegistry& {
 
 auto WidgetRegistry::Register(std::string name, Factory factory) -> WidgetRegistry& {
   factories_.insert_or_assign(std::move(name), std::move(factory));
+  return *this;
+}
+
+auto WidgetRegistry::RegisterIfAbsent(std::string name, Factory factory) -> WidgetRegistry& {
+  factories_.try_emplace(std::move(name), std::move(factory));
   return *this;
 }
 

@@ -51,6 +51,11 @@ auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
   return Widget::OnPointerEvent(event);
 }
 
+void Button::OnPointerCancel() {
+  visual_pressed_ = false;
+  Widget::OnPointerCancel();
+}
+
 void Button::Paint(PaintContext& context) const {
   Color background = Background();
   if (visual_pressed_) {

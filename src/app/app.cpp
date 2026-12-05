@@ -58,8 +58,14 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   frame->commands.reserve(config_->command_budget);
 
   std::shared_ptr<Widget> pointer_target;
-  auto dispatch_pointer = [&root, &pointer_target](const PointerEvent& pointer) {
+  auto cancel_pointer = [](const std::shared_ptr<Widget>& target) {
+    for (auto widget = target; widget != nullptr; widget = widget->Parent()) {
+      widget->OnPointerCancel();
+    }
+  };
+  auto dispatch_pointer = [&root, &pointer_target, &cancel_pointer](const PointerEvent& pointer) {
     if (pointer.action == PointerAction::kDown) {
+      cancel_pointer(pointer_target);
       pointer_target = root->HitTest({pointer.x, pointer.y});
     }
     if (pointer_target == nullptr) {
@@ -71,6 +77,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       }
     }
     if (pointer.action == PointerAction::kUp) {
+      cancel_pointer(pointer_target);
       pointer_target.reset();
     }
   };

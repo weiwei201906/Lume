@@ -13,13 +13,13 @@ namespace lume {
 
 void RegisterDefaultWidgets() {
   auto& registry = WidgetRegistry::Instance();
-  registry.Register("Widget", [] { return std::make_shared<Widget>(); });
-  registry.Register("Row", [] { return std::make_shared<Row>(); });
-  registry.Register("Column", [] { return std::make_shared<Column>(); });
-  registry.Register("Text", [] { return std::make_shared<Text>("Text"); });
-  registry.Register("Button", [] { return std::make_shared<Button>(); });
-  registry.Register("TextField", [] { return std::make_shared<TextField>(); });
-  registry.Register("Spacer", [] { return std::make_shared<Spacer>(); });
+  registry.RegisterIfAbsent("Widget", [] { return std::make_shared<Widget>(); });
+  registry.RegisterIfAbsent("Row", [] { return std::make_shared<Row>(); });
+  registry.RegisterIfAbsent("Column", [] { return std::make_shared<Column>(); });
+  registry.RegisterIfAbsent("Text", [] { return std::make_shared<Text>("Text"); });
+  registry.RegisterIfAbsent("Button", [] { return std::make_shared<Button>(); });
+  registry.RegisterIfAbsent("TextField", [] { return std::make_shared<TextField>(); });
+  registry.RegisterIfAbsent("Spacer", [] { return std::make_shared<Spacer>(); });
 }
 
 }  // namespace lume

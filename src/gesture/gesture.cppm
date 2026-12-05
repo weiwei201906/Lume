@@ -13,6 +13,7 @@ class GestureDetector : public Widget {
   GestureDetector();
 
   auto SetChild(std::shared_ptr<Widget> child) -> GestureDetector&;
+  auto SetDragThreshold(float threshold) -> GestureDetector&;
   auto SetOnTap(std::function<void()> callback) -> GestureDetector&;
   auto SetOnDragStart(std::function<void()> callback) -> GestureDetector&;
   auto SetOnDragUpdate(std::function<void(float delta_x, float delta_y)> callback)
@@ -30,6 +31,7 @@ class GestureDetector : public Widget {
   float start_y_ = 0.0F;
   float last_x_ = 0.0F;
   float last_y_ = 0.0F;
+  float drag_threshold_ = 6.0F;
   bool pressed_ = false;
   bool dragging_ = false;
 };

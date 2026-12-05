@@ -30,12 +30,28 @@ auto Validate(const Config& config) -> bool {
     LOG(ERROR) << "render queue capacity must be at least 2";
     return false;
   }
+  if (config.command_capacity > (1U << 20U)) {
+    LOG(ERROR) << "render queue capacity is unreasonably large";
+    return false;
+  }
   if (config.command_budget < 64) {
     LOG(ERROR) << "command budget must be at least 64";
     return false;
   }
+  if (config.command_budget > (1U << 24U)) {
+    LOG(ERROR) << "command budget is unreasonably large";
+    return false;
+  }
   if (config.event_capacity < 16) {
     LOG(ERROR) << "event queue capacity must be at least 16";
+    return false;
+  }
+  if (config.event_capacity > (1U << 20U)) {
+    LOG(ERROR) << "event queue capacity is unreasonably large";
+    return false;
+  }
+  if (config.target_fps > 1000) {
+    LOG(ERROR) << "target fps must be at most 1000";
     return false;
   }
   return true;

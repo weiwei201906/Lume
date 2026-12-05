@@ -34,7 +34,9 @@ AnimationController::AnimationController(float from, float to, std::chrono::mill
 
 void AnimationController::Start() {
   if (finished_) {
-    return;
+    finished_ = false;
+    elapsed_ = std::chrono::nanoseconds{0};
+    value_ = from_;
   }
   running_ = true;
 }

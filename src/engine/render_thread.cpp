@@ -9,20 +9,18 @@ import lume.config;
 import lume.embedder;
 import lume.engine.state;
 import lume.foundation.ring_queue;
-import lume.foundation.scheduler;
 import lume.foundation.semaphore;
-import lume.foundation.task;
 import lume.render;
 
 namespace lume {
 namespace {
 
-auto RenderFrameTask(NativeWindow& window, std::shared_ptr<Frame> frame) -> Task<void> {
-  if (!window.BeginFrame(frame->clear_color)) {
-    co_return;
+void RenderFrame(NativeWindow& window, const Frame& frame) {
+  if (!window.BeginFrame(frame.clear_color)) {
+    return;
   }
 
-  for (const RenderCommand& command : frame->commands) {
+  for (const RenderCommand& command : frame.commands) {
     switch (command.type) {
       case RenderCommandType::kRect:
         window.DrawRect(command.rect, command.color);
@@ -37,7 +35,6 @@ auto RenderFrameTask(NativeWindow& window, std::shared_ptr<Frame> frame) -> Task
   }
 
   window.EndFrame();
-  co_return;
 }
 
 }  // namespace
@@ -62,7 +59,6 @@ struct RenderThread::Impl {
   SpscRingQueue<EngineEvent> events;
   Semaphore frame_submitted;
   Semaphore frame_presented;
-  CoroutineScheduler render_scheduler;
   EngineStateMachine state_machine;
   std::thread thread;
   std::atomic<EngineState> state{EngineState::kCreated};
@@ -169,12 +165,7 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
 
     std::shared_ptr<Frame> frame;
     if (frames.TryPop(frame)) {
-      const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                           std::chrono::steady_clock::now().time_since_epoch())
-                           .count();
-      render_scheduler.BeginFrame(std::chrono::nanoseconds{now});
-      render_scheduler.Schedule(RenderFrameTask(window, std::move(frame)));
-      (void)render_scheduler.RunReady(1);
+      RenderFrame(window, *frame);
 
       const std::uint64_t number = frames_presented.fetch_add(1) + 1;
       frame_presented.Release();
@@ -189,6 +180,10 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
 
   if (state_machine.State() == EngineState::kRunning) {
     (void)Apply(EngineCommand::kStop);
+  }
+  std::shared_ptr<Frame> queued;
+  while (frames.TryPop(queued)) {
+    queued.reset();
   }
   window.Close();
   if (state_machine.State() == EngineState::kStopping) {
