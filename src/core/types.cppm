@@ -14,6 +14,26 @@ struct Point {
   friend constexpr auto operator==(const Point&, const Point&) -> bool = default;
 };
 
+enum class PointerAction : std::uint8_t {
+  kDown,
+  kUp,
+  kMove,
+};
+
+enum class PointerButton : std::uint8_t {
+  kNone,
+  kLeft,
+  kRight,
+  kMiddle,
+};
+
+struct PointerEvent {
+  PointerAction action = PointerAction::kMove;
+  PointerButton button = PointerButton::kNone;
+  float x = 0.0F;
+  float y = 0.0F;
+};
+
 struct Size {
   float width = 0.0F;
   float height = 0.0F;
@@ -42,6 +62,10 @@ struct Rect {
 
   [[nodiscard]] constexpr auto Height() const noexcept -> float {
     return bottom - top;
+  }
+
+  [[nodiscard]] constexpr auto Contains(const Point& point) const noexcept -> bool {
+    return point.x >= left && point.x < right && point.y >= top && point.y < bottom;
   }
 
   friend constexpr auto operator==(const Rect&, const Rect&) -> bool = default;

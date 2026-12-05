@@ -131,6 +131,10 @@ Rules:
   boundary. There is no GLFW dependency: the embedder creates the platform
   window itself and hands its native handle to Tgfx (WGL on Windows, EGL on
   X11/Android, Metal on Apple).
+- Pointer messages become `PointerEvent` values. The UI thread hit-tests the
+  widget tree at the event position and bubbles the event from the hit widget
+  to its weak parent links until a widget handles it. Click dispatch is the
+  first consumer of this path; gestures will reuse it.
 - Configuration is parsed once by gflags into an immutable `Config` snapshot.
   No layer reads argv or global flags after startup.
 - The UI thread submits one frame and then blocks on the frame-presented

@@ -26,6 +26,7 @@ The vertical slice is functional:
 - [x] SPSC ring, semaphore, task scheduler
 - [x] Engine state machine, message loop, frame synchronization
 - [x] Win32 native window and Tgfx WGL surface
+- [x] Pointer message pump, hit testing, and click dispatch
 - [x] Taitank flex layout and base widgets (Widget, Row, Column, Text)
 - [x] Widget registry and gflags-backed configuration
 - [ ] Animation controllers and gesture recognizers

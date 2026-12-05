@@ -40,7 +40,28 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   std::uint64_t frame_number = 0;
   stop_.store(false);
 
+  auto dispatch_pointer = [&root](const PointerEvent& pointer) {
+    for (auto target = root->HitTest({pointer.x, pointer.y}); target != nullptr;
+         target = target->Parent()) {
+      if (target->OnPointerEvent(pointer)) {
+        break;
+      }
+    }
+  };
+
+  auto drain_events = [&] {
+    EngineEvent event;
+    while (render_thread.TryPopEvent(event)) {
+      if (event.type == EngineEventType::kPointer) {
+        dispatch_pointer(event.pointer);
+      } else if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
+        stop_.store(true);
+      }
+    }
+  };
+
   while (render_thread.Running() && !stop_.load()) {
+    drain_events();
     if (config_->max_frames > 0 &&
         frame_number >= static_cast<std::uint64_t>(config_->max_frames)) {
       break;
@@ -68,12 +89,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       continue;
     }
 
-    EngineEvent event;
-    while (render_thread.TryPopEvent(event)) {
-      if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
-        stop_.store(true);
-      }
-    }
+    drain_events();
 
     next_frame += frame_interval;
     const auto now = std::chrono::steady_clock::now();

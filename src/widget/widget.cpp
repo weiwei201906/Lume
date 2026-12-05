@@ -75,6 +75,47 @@ auto Widget::SetAlignItems(AlignItems align) -> Widget& {
   return *this;
 }
 
+auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
+  on_click_ = std::move(callback);
+  return *this;
+}
+
+auto Widget::HitTest(const Point& point) -> std::shared_ptr<Widget> {
+  for (auto iterator = children_.rbegin(); iterator != children_.rend(); ++iterator) {
+    const auto& child = *iterator;
+    if (!child->bounds_.Contains(point)) {
+      continue;
+    }
+    auto hit = child->HitTest(point);
+    if (hit != nullptr) {
+      return hit;
+    }
+  }
+  if (bounds_.Contains(point)) {
+    return shared_from_this();
+  }
+  return nullptr;
+}
+
+auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
+  const Point point{event.x, event.y};
+  if (event.action == PointerAction::kDown) {
+    if (bounds_.Contains(point)) {
+      pressed_ = true;
+    }
+    return false;
+  }
+  if (event.action == PointerAction::kUp) {
+    const bool was_pressed = pressed_;
+    pressed_ = false;
+    if (was_pressed && bounds_.Contains(point) && on_click_) {
+      on_click_();
+      return true;
+    }
+  }
+  return false;
+}
+
 void Widget::Layout(float width, float height) {
   if (layout_ == nullptr) {
     return;

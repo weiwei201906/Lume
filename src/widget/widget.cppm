@@ -40,9 +40,13 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetFlexDirection(FlexDirection direction) -> Widget&;
   auto SetJustifyContent(JustifyContent justify) -> Widget&;
   auto SetAlignItems(AlignItems align) -> Widget&;
+  auto SetOnClick(std::function<void()> callback) -> Widget&;
 
   void Layout(float width, float height);
   void PaintTree(PaintContext& context) const;
+
+  [[nodiscard]] auto HitTest(const Point& point) -> std::shared_ptr<Widget>;
+  virtual auto OnPointerEvent(const PointerEvent& event) -> bool;
 
   [[nodiscard]] auto Bounds() const noexcept -> const Rect& {
     return bounds_;
@@ -65,6 +69,8 @@ class Widget : public std::enable_shared_from_this<Widget> {
   std::shared_ptr<LayoutNode> layout_;
   Color background_ = Color::Transparent();
   Rect bounds_;
+  std::function<void()> on_click_;
+  bool pressed_ = false;
 };
 
 class Row : public Widget {

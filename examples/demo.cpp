@@ -64,6 +64,16 @@ auto main(int argc, char** argv) -> int {
     auto body_text =
         std::make_shared<lume::Text>(body, 16.0F, lume::Color::FromRgba8(150, 158, 172));
     card->AddChild(body_text);
+
+    const lume::Color base = lume::Color::FromRgba8(28, 31, 40);
+    const lume::Color selected = lume::Color::FromRgba8(52, 58, 74);
+    auto highlighted = std::make_shared<bool>(false);
+    card->SetOnClick([weak = std::weak_ptr<lume::Widget>(card), highlighted, base, selected] {
+      *highlighted = !*highlighted;
+      if (auto widget = weak.lock()) {
+        widget->SetBackground(*highlighted ? selected : base);
+      }
+    });
     return card;
   };
 

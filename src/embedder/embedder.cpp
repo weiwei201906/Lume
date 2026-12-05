@@ -6,6 +6,7 @@ module;
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <glog/logging.h>
 
@@ -54,6 +55,14 @@ auto ToTgfxRect(const Rect& rect) -> tgfx::Rect {
   return tgfx::Rect::MakeXYWH(rect.left, rect.top, rect.Width(), rect.Height());
 }
 
+auto EventX(LPARAM lparam) -> float {
+  return static_cast<float>(static_cast<std::int16_t>(LOWORD(lparam)));
+}
+
+auto EventY(LPARAM lparam) -> float {
+  return static_cast<float>(static_cast<std::int16_t>(HIWORD(lparam)));
+}
+
 struct WindowState {
   HWND hwnd = nullptr;
   std::shared_ptr<tgfx::WGLWindow> tgfx_window;
@@ -62,6 +71,7 @@ struct WindowState {
   std::shared_ptr<tgfx::Surface> surface;
   tgfx::Canvas* canvas = nullptr;
   std::shared_ptr<tgfx::Typeface> typeface;
+  std::vector<PointerEvent>* input_events = nullptr;
   bool closed = false;
 
   static auto LoadTypeface(const std::string& requested_path) -> std::shared_ptr<tgfx::Typeface> {
@@ -84,6 +94,18 @@ struct WindowState {
   }
 };
 
+void PushPointer(WindowState* state, PointerAction action, PointerButton button, LPARAM lparam) {
+  if (state == nullptr || state->input_events == nullptr) {
+    return;
+  }
+  PointerEvent event;
+  event.action = action;
+  event.button = button;
+  event.x = EventX(lparam);
+  event.y = EventY(lparam);
+  state->input_events->push_back(event);
+}
+
 auto CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) -> LRESULT {
   auto* state = reinterpret_cast<WindowState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
@@ -102,6 +124,23 @@ auto CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
         state->closed = true;
       }
       DestroyWindow(hwnd);
+      return 0;
+    case WM_MOUSEMOVE:
+      PushPointer(state, PointerAction::kMove, PointerButton::kNone, lparam);
+      return 0;
+    case WM_LBUTTONDOWN:
+      SetCapture(hwnd);
+      PushPointer(state, PointerAction::kDown, PointerButton::kLeft, lparam);
+      return 0;
+    case WM_LBUTTONUP:
+      ReleaseCapture();
+      PushPointer(state, PointerAction::kUp, PointerButton::kLeft, lparam);
+      return 0;
+    case WM_RBUTTONDOWN:
+      PushPointer(state, PointerAction::kDown, PointerButton::kRight, lparam);
+      return 0;
+    case WM_RBUTTONUP:
+      PushPointer(state, PointerAction::kUp, PointerButton::kRight, lparam);
       return 0;
     case WM_DESTROY:
       PostQuitMessage(0);
@@ -213,11 +252,13 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
 #endif
 }
 
-auto NativeWindow::PollEvents() -> bool {
+auto NativeWindow::PollEvents(std::vector<PointerEvent>& events) -> bool {
 #ifdef _WIN32
+  events.clear();
   if (impl_ == nullptr || impl_->state.hwnd == nullptr) {
     return false;
   }
+  impl_->state.input_events = &events;
   MSG message{};
   while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0) {
     if (message.message == WM_QUIT) {
@@ -227,8 +268,10 @@ auto NativeWindow::PollEvents() -> bool {
     TranslateMessage(&message);
     DispatchMessageW(&message);
   }
+  impl_->state.input_events = nullptr;
   return !impl_->state.closed && IsWindow(impl_->state.hwnd) != 0;
 #else
+  events.clear();
   return false;
 #endif
 }

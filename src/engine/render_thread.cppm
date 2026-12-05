@@ -6,6 +6,7 @@ export module lume.engine.render;
 
 import std;
 import lume.config;
+import lume.core;
 import lume.engine.state;
 import lume.render;
 
@@ -15,11 +16,13 @@ enum class EngineEventType : std::uint8_t {
   kFramePresented,
   kStopped,
   kError,
+  kPointer,
 };
 
 struct EngineEvent {
   EngineEventType type = EngineEventType::kFramePresented;
   std::uint64_t frame_number = 0;
+  PointerEvent pointer;
 };
 
 class RenderThread {

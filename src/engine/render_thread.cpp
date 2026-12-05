@@ -50,6 +50,7 @@ struct RenderThread::Impl {
 
   void Run(std::promise<bool> ready);
   void Publish(EngineEventType type, std::uint64_t frame_number);
+  void PublishPointer(const PointerEvent& pointer);
 
   std::shared_ptr<const Config> config;
   NativeWindow window;
@@ -70,6 +71,13 @@ void RenderThread::Impl::Publish(EngineEventType type, std::uint64_t frame_numbe
   EngineEvent event;
   event.type = type;
   event.frame_number = frame_number;
+  (void)events.TryPush(event);
+}
+
+void RenderThread::Impl::PublishPointer(const PointerEvent& pointer) {
+  EngineEvent event;
+  event.type = EngineEventType::kPointer;
+  event.pointer = pointer;
   (void)events.TryPush(event);
 }
 
@@ -94,9 +102,16 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
   LOG(INFO) << "render thread running at " << config->window_width << "x" << config->window_height
             << " (" << EngineStateName(state.load()) << ")";
 
+  std::vector<PointerEvent> input_events;
+  input_events.reserve(32);
+
   while (!stop.load()) {
-    if (!window.PollEvents()) {
+    input_events.clear();
+    if (!window.PollEvents(input_events)) {
       break;
+    }
+    for (const PointerEvent& pointer : input_events) {
+      PublishPointer(pointer);
     }
 
     std::shared_ptr<Frame> frame;
