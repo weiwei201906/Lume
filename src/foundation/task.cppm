@@ -4,6 +4,10 @@
 // Tasks run on the UI thread only. They never throw: a fallible operation
 // returns a Result value instead. The scheduler owns detached tasks; a Task
 // object owns its frame until it is awaited or released.
+module;
+
+#include <cassert>
+
 export module lume.foundation.task;
 
 import std;
@@ -32,7 +36,10 @@ class CoroutineFrameAllocator {
       free_[index] = block->next;
       return block;
     }
-    return ::operator new(kClassSizes[index]);
+    auto* header =
+        static_cast<BlockHeader*>(::operator new(sizeof(BlockHeader) + kClassSizes[index]));
+    header->index = index;
+    return header + 1;
   }
 
   void Deallocate(void* pointer, std::size_t size) noexcept {
@@ -44,6 +51,8 @@ class CoroutineFrameAllocator {
       ::operator delete(pointer);
       return;
     }
+    auto* header = static_cast<BlockHeader*>(pointer) - 1;
+    assert(header->index == index && "coroutine frame size class mismatch");
     auto* block = static_cast<FreeBlock*>(pointer);
     block->next = free_[index];
     free_[index] = block;
@@ -58,6 +67,10 @@ class CoroutineFrameAllocator {
     FreeBlock* next = nullptr;
   };
 
+  struct alignas(std::max_align_t) BlockHeader {
+    std::size_t index = 0;
+  };
+
   CoroutineFrameAllocator() = default;
 
   ~CoroutineFrameAllocator() {
@@ -65,7 +78,8 @@ class CoroutineFrameAllocator {
       FreeBlock* block = free_[index];
       while (block != nullptr) {
         FreeBlock* next = block->next;
-        ::operator delete(block);
+        auto* header = reinterpret_cast<BlockHeader*>(block) - 1;
+        ::operator delete(header);
         block = next;
       }
     }
