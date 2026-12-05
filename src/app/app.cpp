@@ -49,8 +49,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   auto next_frame = std::chrono::steady_clock::now();
   auto last_tick = next_frame;
   std::uint64_t frame_number = 0;
-  float viewport_width = static_cast<float>(config_->window_width);
-  float viewport_height = static_cast<float>(config_->window_height);
+  auto viewport_width = static_cast<float>(config_->window_width);
+  auto viewport_height = static_cast<float>(config_->window_height);
   stop_.store(false);
 
   // One frame is in flight at a time, so the command buffer and its capacity

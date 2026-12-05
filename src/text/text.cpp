@@ -24,7 +24,8 @@ auto FallbackMetrics(std::string_view text, float font_size) -> TextMetrics {
   constexpr float kLineHeight = 1.35F;
   std::size_t ascii_count = 0;
   std::size_t wide_count = 0;
-  for (const unsigned char byte : text) {
+  for (const char character : text) {
+    const auto byte = static_cast<unsigned char>(character);
     if ((byte & 0xC0) == 0x80) {
       continue;
     }
@@ -34,14 +35,19 @@ auto FallbackMetrics(std::string_view text, float font_size) -> TextMetrics {
       ++wide_count;
     }
   }
-  const float width = (static_cast<float>(ascii_count) * kAsciiGlyphWidth +
-                       static_cast<float>(wide_count) * kWideGlyphWidth) *
+  const float width = ((static_cast<float>(ascii_count) * kAsciiGlyphWidth) +
+                       (static_cast<float>(wide_count) * kWideGlyphWidth)) *
                       font_size;
   return TextMetrics{width, font_size * kLineHeight, font_size};
 }
 
 auto DecodeUtf8(std::string_view text, std::size_t* index) -> std::uint32_t {
-  const auto lead = static_cast<std::uint8_t>(text[*index]);
+  if (*index >= text.size()) {
+    return 0xFFFD;
+  }
+  char lead_char{};
+  text.copy(&lead_char, 1, *index);
+  const auto lead = static_cast<std::uint8_t>(lead_char);
   ++(*index);
   if (lead < 0x80) {
     return lead;
@@ -64,7 +70,9 @@ auto DecodeUtf8(std::string_view text, std::size_t* index) -> std::uint32_t {
     if (*index >= text.size()) {
       return 0xFFFD;
     }
-    const auto byte = static_cast<std::uint8_t>(text[*index]);
+    char byte_char{};
+    text.copy(&byte_char, 1, *index);
+    const auto byte = static_cast<std::uint8_t>(byte_char);
     if ((byte & 0xC0) != 0x80) {
       return 0xFFFD;
     }
@@ -122,12 +130,10 @@ auto FontMetrics::Load(std::string_view path) -> bool {
   if (!path.empty()) {
     return impl_->LoadPath(std::string{path});
   }
-  for (const std::string_view candidate : kDefaultFontCandidates) {
-    if (impl_->LoadPath(std::string{candidate})) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(kDefaultFontCandidates,
+                             [this](std::string_view candidate) {
+                               return impl_->LoadPath(std::string{candidate});
+                             });
 }
 
 auto FontMetrics::IsLoaded() const noexcept -> bool {

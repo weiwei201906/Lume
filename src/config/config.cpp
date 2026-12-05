@@ -65,7 +65,7 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   }
   google::InitGoogleLogging((*argv)[0]);
   google::SetStderrLogging(google::GLOG_INFO);
-  FLAGS_logtostderr = 1;
+  FLAGS_logtostderr = true;
 
   gflags::SetUsageMessage("Lume UI framework");
   gflags::SetVersionString("0.1.0");
