@@ -1,17 +1,29 @@
 import std;
 import lume;
 
+namespace {
+
+class RegisteredWidget : public lume::Widget {};
+
+}  // namespace
+
 auto main() -> int {
   lume::RegisterDefaultWidgets();
-  const auto& registry = lume::WidgetRegistry::Instance();
+  auto& registry = lume::WidgetRegistry::Instance();
 
   if (!registry.Contains("Row") || !registry.Contains("Column") || !registry.Contains("Text") ||
-      !registry.Contains("Widget")) {
+      !registry.Contains("Widget") || !registry.Contains("Button")) {
+    return 1;
+  }
+
+  registry.Register<RegisteredWidget>("RegisteredWidget");
+  if (!registry.Contains("RegisteredWidget")) {
     return 1;
   }
 
   auto row = registry.Create("Row");
-  if (row == nullptr) {
+  auto custom = registry.Create("RegisteredWidget");
+  if (row == nullptr || custom == nullptr) {
     return 1;
   }
   if (registry.Create("Missing") != nullptr) {

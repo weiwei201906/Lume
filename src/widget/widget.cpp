@@ -24,7 +24,8 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   if (child == nullptr) {
     return *this;
   }
-  child->parent_ = shared_from_this();
+  child->parent_raw_ = this;
+  child->parent_ = weak_from_this();
   layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
   children_.push_back(std::move(child));
   return *this;
@@ -190,6 +191,44 @@ auto Text::Measure(float max_width, float max_height) const -> Size {
   return Size{natural_width, line_height};
 }
 
+Button::Button(std::string label, std::function<void()> on_click)
+    : label_(std::move(label)) {
+  SetHeight(44.0F);
+  SetPadding(12.0F);
+  SetBackground(Color::FromRgba8(48, 54, 70));
+  SetOnClick(std::move(on_click));
+}
+
+auto Button::SetLabel(std::string label) -> Button& {
+  label_ = std::move(label);
+  return *this;
+}
+
+auto Button::SetTextColor(const Color& color) -> Button& {
+  text_color_ = color;
+  return *this;
+}
+
+auto Button::SetCornerRadius(float radius) -> Button& {
+  corner_radius_ = std::max(0.0F, radius);
+  return *this;
+}
+
+void Button::Paint(PaintContext& context) const {
+  Color background = Background();
+  background.alpha *= Opacity();
+  if (background.alpha > 0.0F) {
+    context.DrawRRect(Bounds(), background, corner_radius_);
+  }
+
+  const float text_width = static_cast<float>(label_.size()) * font_size_ * 0.56F;
+  const float x = Bounds().left + (Bounds().Width() - text_width) * 0.5F;
+  const float y = Bounds().top + (Bounds().Height() + font_size_ * 0.7F) * 0.5F;
+  Color text_color = text_color_;
+  text_color.alpha *= Opacity();
+  context.DrawText(label_, {x, y}, font_size_, text_color);
+}
+
 auto WidgetRegistry::Instance() -> WidgetRegistry& {
   static WidgetRegistry registry;
   return registry;
@@ -218,6 +257,7 @@ void RegisterDefaultWidgets() {
   registry.Register("Row", [] { return std::make_shared<Row>(); });
   registry.Register("Column", [] { return std::make_shared<Column>(); });
   registry.Register("Text", [] { return std::make_shared<Text>("Text"); });
+  registry.Register("Button", [] { return std::make_shared<Button>(); });
 }
 
 }  // namespace lume

@@ -2,6 +2,25 @@
 import std;
 import lume;
 
+namespace {
+
+class DemoCard : public lume::Widget {
+ public:
+  DemoCard() {
+    SetBackground(lume::Color::FromRgba8(28, 31, 40));
+    SetWidth(300.0F);
+    SetHeight(190.0F);
+    SetPadding(24.0F);
+    SetMargin(8.0F);
+    AddChild(std::make_shared<lume::Text>("Subclassed widget", 24.0F,
+                                          lume::Color::FromRgba8(240, 243, 248)));
+    AddChild(std::make_shared<lume::Text>("Registered by type, not by a lambda factory.",
+                                          16.0F, lume::Color::FromRgba8(150, 158, 172)));
+  }
+};
+
+}  // namespace
+
 auto main(int argc, char** argv) -> int {
   auto config = lume::CreateConfig(&argc, &argv);
   if (config == nullptr) {
@@ -13,6 +32,7 @@ auto main(int argc, char** argv) -> int {
 
   lume::RegisterDefaultWidgets();
   auto& registry = lume::WidgetRegistry::Instance();
+  registry.Register<DemoCard>("DemoCard");
   registry.Register("Card", [] {
     auto card = std::make_shared<lume::Widget>();
     card->SetBackground(lume::Color::FromRgba8(28, 31, 40));
@@ -90,9 +110,21 @@ auto main(int argc, char** argv) -> int {
                           lume::Color::FromRgba8(88, 166, 255)));
   row->AddChild(make_card("Tgfx render", "Drawing is a native Tgfx surface.",
                           lume::Color::FromRgba8(120, 220, 170)));
-  row->AddChild(make_card("C++23 modules", "The whole stack is modular.",
-                          lume::Color::FromRgba8(230, 160, 90)));
+  if (auto custom = registry.Create("DemoCard")) {
+    row->AddChild(custom);
+  }
   root->AddChild(row);
+
+  auto button = std::static_pointer_cast<lume::Button>(registry.Create("Button"));
+  if (button != nullptr) {
+    button->SetLabel("Registered Button");
+    button->SetOnClick([weak = std::weak_ptr<lume::Widget>(root)] {
+      if (auto widget = weak.lock()) {
+        widget->SetBackground(lume::Color::FromRgba8(22, 26, 36));
+      }
+    });
+    root->AddChild(button);
+  }
 
   lume::Application app(config);
   app.AddAnimation(title_fade);

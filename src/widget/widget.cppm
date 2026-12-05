@@ -28,7 +28,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
   }
 
   [[nodiscard]] auto Parent() const noexcept -> std::shared_ptr<Widget> {
-    return parent_.lock();
+    if (auto parent = parent_.lock()) {
+      return parent;
+    }
+    return parent_raw_ == nullptr ? nullptr : parent_raw_->weak_from_this().lock();
   }
 
   auto SetBackground(const Color& color) -> Widget&;
@@ -62,6 +65,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
     return opacity_;
   }
 
+  [[nodiscard]] auto Background() const noexcept -> const Color& {
+    return background_;
+  }
+
   virtual void Paint(PaintContext& context) const;
 
  private:
@@ -70,6 +77,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // Destruction order: parent_, children_, layout_. Children are destroyed
   // before this widget's Taitank node.
   std::weak_ptr<Widget> parent_;
+  Widget* parent_raw_ = nullptr;
   std::vector<std::shared_ptr<Widget>> children_;
   std::shared_ptr<LayoutNode> layout_;
   Color background_ = Color::Transparent();
@@ -109,6 +117,23 @@ class Text : public Widget {
   Color color_;
 };
 
+class Button : public Widget {
+ public:
+  explicit Button(std::string label = "Button", std::function<void()> on_click = nullptr);
+  auto SetLabel(std::string label) -> Button&;
+  auto SetTextColor(const Color& color) -> Button&;
+  auto SetCornerRadius(float radius) -> Button&;
+
+ protected:
+  void Paint(PaintContext& context) const override;
+
+ private:
+  std::string label_;
+  Color text_color_ = Color::FromRgba8(240, 243, 248);
+  float font_size_ = 16.0F;
+  float corner_radius_ = 8.0F;
+};
+
 // Application-level widget registry. A factory creates a widget by name; the
 // registry is populated during startup and read by the UI thread.
 class WidgetRegistry {
@@ -118,6 +143,13 @@ class WidgetRegistry {
   static auto Instance() -> WidgetRegistry&;
 
   auto Register(std::string name, Factory factory) -> WidgetRegistry&;
+
+  template <typename T>
+  auto Register(std::string name) -> WidgetRegistry& {
+    static_assert(std::is_base_of_v<Widget, T>, "registered types must derive from Widget");
+    return Register(std::move(name), [] { return std::make_shared<T>(); });
+  }
+
   [[nodiscard]] auto Create(std::string_view name) const -> std::shared_ptr<Widget>;
   [[nodiscard]] auto Contains(std::string_view name) const -> bool;
 
