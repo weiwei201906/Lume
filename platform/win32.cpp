@@ -12,6 +12,7 @@ module;
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dwmapi.h>
 #endif
 
 #if defined(LUME_BACKEND_VULKAN)
@@ -58,6 +59,7 @@ class Win32Window final : public PlatformWindow {
       return false;
     }
     SetWindowTextW(hwnd_, wide_title.c_str());
+    EnableDarkTitleBar();
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
     return true;
@@ -237,6 +239,14 @@ class Win32Window final : public PlatformWindow {
     self->keys_->push_back(key);
   }
 
+  void EnableDarkTitleBar() {
+    BOOL dark = TRUE;
+    // Attribute 20 is Windows 10 2004+; 19 is the older Windows 10 value.
+    if (FAILED(DwmSetWindowAttribute(hwnd_, 20, &dark, sizeof(dark)))) {
+      (void)DwmSetWindowAttribute(hwnd_, 19, &dark, sizeof(dark));
+    }
+  }
+
   static auto RegisterWindowClass() -> bool {
     static const bool registered = [] {
       WNDCLASSEXW window_class{};
@@ -245,6 +255,9 @@ class Win32Window final : public PlatformWindow {
       window_class.lpfnWndProc = WindowProc;
       window_class.hInstance = GetModuleHandleW(nullptr);
       window_class.hCursor = LoadCursorA(nullptr, IDC_ARROW);
+      window_class.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+      window_class.hIconSm = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+      window_class.hbrBackground = CreateSolidBrush(RGB(16, 18, 24));
       window_class.lpszClassName = L"LumeWindow";
       return RegisterClassExW(&window_class) != 0;
     }();

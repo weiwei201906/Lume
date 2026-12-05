@@ -133,6 +133,7 @@ auto main() -> int {
   Emit("mcpp:link-lib=opengl32");
   Emit("mcpp:link-lib=gdi32");
   Emit("mcpp:link-lib=user32");
+  Emit("mcpp:link-lib=dwmapi");
   Emit("mcpp:link-lib=shlwapi");
   Emit("mcpp:link-lib=ole32");
   Emit("mcpp:link-lib=uuid");
