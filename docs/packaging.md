@@ -505,6 +505,10 @@ Windows/MinGW, GCC 16.1.0, and the OpenGL install tree:
   D3D12 install tree: exit 0 and the render thread started at 1100x760. The
   native tree was supplied through `LUME_THIRDPARTY_DIR` and
   `LUME_INSTALL_DIR`.
+- In-tree package CI (`scripts/check-package.sh`, run by the Lume build job):
+  `mcpp publish --dry-run`, Form A descriptor generation, SHA-256 check,
+  `mcpp xpkg parse --all-os`, and a downstream consumer build all pass. This
+  mirrors the descriptor/consumer checks from `mcpp-index` CI.
 
 Not verified here: publishing to an index, fetching the public GitHub git URL,
 and any macOS build. The release asset itself was downloaded and used for the
