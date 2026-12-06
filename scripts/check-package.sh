@@ -27,7 +27,9 @@ if [[ ! -f "$INSTALL_DIR/lib/tgfx.a" ]]; then
   fi
 fi
 
-TMP="$(mktemp -d)"
+TMP="${TMPDIR:-$ROOT/target}/lume-package-check"
+rm -rf "$TMP"
+mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
 echo "== package: publish dry run =="
