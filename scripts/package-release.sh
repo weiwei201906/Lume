@@ -34,7 +34,32 @@ cp -a thirdparty/_install "$PACKAGE_ROOT/thirdparty/_install"
 cp -a thirdparty/taitank "$PACKAGE_ROOT/thirdparty/taitank"
 cp -a thirdparty/taitank/src "$PACKAGE_ROOT/taitank-src"
 rm -rf "$PACKAGE_ROOT/thirdparty/taitank/.git"
+
+# A clean Linux consumer needs the X11/EGL/GLES development files too. Copy
+# them into the embedded install tree so no system -dev packages are required.
+if [[ "$(uname -s)" == "Linux" ]]; then
+  for include in X11 GL EGL GLES2 GLES3 KHR; do
+    if [[ -d "/usr/include/${include}" ]]; then
+      cp -a "/usr/include/${include}" "$PACKAGE_ROOT/thirdparty/_install/include/"
+    fi
+  done
+  for libdir in /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /usr/lib64 /usr/lib; do
+    if [[ ! -d "$libdir" ]]; then
+      continue
+    fi
+    for pattern in 'libX11.so*' 'libXext.so*' 'libEGL.so*' 'libGLESv2.so*' 'libGL.so*' \
+                   'libcrypto.so*'; do
+      for library in "$libdir"/$pattern; do
+        if [[ -e "$library" ]]; then
+          cp -a "$library" "$PACKAGE_ROOT/thirdparty/_install/lib/"
+        fi
+      done
+    done
+  done
+fi
+
 if [[ ! -f "$PACKAGE_ROOT/thirdparty/_install/lib/tgfx.a" ||
+      ! -f "$PACKAGE_ROOT/thirdparty/_install/lib/libX11.so" ||
       ! -f "$PACKAGE_ROOT/taitank-src/taitank.h" ]]; then
   echo "repacked archive is missing its native payload" >&2
   exit 1

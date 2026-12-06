@@ -87,6 +87,7 @@ auto main() -> int {
     Emit("mcpp:cfg=TGFX_USE_OPENGL");
   }
   Emit("mcpp:link-search=" + (install / "lib").string());
+  Emit("mcpp:runtime-search-dir=" + (install / "lib").string());
   Emit("mcpp:cfg=GLOG_USE_GLOG_EXPORT");
 
   // Taitank is small and has no generated configuration; compile it directly
