@@ -36,7 +36,7 @@ def main() -> int:
     description = package["description"]
     license_id = package["license"]
 
-    asset = f"{name}-{version}.tar.gz"
+    asset = f"{namespace}.{name}-{version}.tar.gz"
     url = f"{repo}/releases/download/v{version}/{asset}"
     digest = sha256(args.tarball)
 
@@ -53,7 +53,7 @@ package = {{
     extensions = {{
         autoupdate = {{
             tag = "v${{version}}",
-            url = "{repo}/releases/download/v${{version}}/{name}-${{version}}.tar.gz",
+            url = "{repo}/releases/download/v${{version}}/{namespace}.{name}-${{version}}.tar.gz",
         }},
     }},
 

@@ -15,6 +15,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 VERSION="$("$PYTHON" -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"))["package"]["version"])')"
+PACKAGE="$("$PYTHON" -c 'import tomllib; p=tomllib.load(open("mcpp.toml", "rb"))["package"]; print(p["namespace"] + "." + p["name"])')"
 INSTALL_DIR="${LUME_INSTALL_DIR:-$ROOT/thirdparty/_install}"
 THIRDPARTY_DIR="${LUME_THIRDPARTY_DIR:-$ROOT/thirdparty}"
 
@@ -35,7 +36,7 @@ mcpp publish --dry-run >"$TMP/publish.log" 2>&1
 publish_status=$?
 set -e
 cat "$TMP/publish.log"
-TARBALL="$ROOT/target/dist/lume-${VERSION}.tar.gz"
+TARBALL="$ROOT/target/dist/${PACKAGE}-${VERSION}.tar.gz"
 if [[ ! -f "$TARBALL" ]]; then
   echo "mcpp publish produced no tarball (status $publish_status)" >&2
   exit 1
