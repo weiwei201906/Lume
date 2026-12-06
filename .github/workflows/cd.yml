@@ -74,14 +74,10 @@ jobs:
         env:
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          set +e
-          mcpp publish --dry-run > publish.log 2>&1
-          status=$?
-          set -e
-          cat publish.log
-          tarball="$(ls target/dist/*lume-${VERSION}.tar.gz 2>/dev/null | head -n 1 || true)"
-          if [ -z "$tarball" ]; then
-            echo "package command failed with status $status and produced no tarball" >&2
+          ./scripts/package-release.sh
+          tarball="target/dist/weiwei201906.lume-${VERSION}.tar.gz"
+          if [ ! -f "$tarball" ]; then
+            echo "package step produced no namespaced tarball" >&2
             exit 1
           fi
           asset="$(basename "$tarball")"

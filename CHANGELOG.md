@@ -4,6 +4,15 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-06
+
+### Changed
+
+- The Linux release archive embeds the OpenGL native install tree and Taitank
+  sources, so a clean consumer can build the library without external
+  `LUME_THIRDPARTY_DIR`/`LUME_INSTALL_DIR` setup.
+- Added a minimal namespaced consumer fixture to the mcpp-index test set.
+
 ## [0.1.3] - 2026-12-06
 
 ### Changed

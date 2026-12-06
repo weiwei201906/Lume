@@ -9,7 +9,7 @@ import std;
 
 export namespace lume {
 
-inline constexpr std::string_view kLumeVersion = "0.1.3";
+inline constexpr std::string_view kLumeVersion = "0.1.4";
 
 struct Config {
   std::string window_title{"Lume"};
@@ -40,3 +40,4 @@ inline constexpr std::array<std::string_view, 6> kDefaultFontCandidates = {
 auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config>;
 
 }  // namespace lume
+
