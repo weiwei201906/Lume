@@ -21,7 +21,7 @@ module;
 #if defined(LUME_BACKEND_VULKAN)
 #include "tgfx/gpu/vulkan/VulkanDevice.h"
 #include "tgfx/gpu/vulkan/VulkanWindow.h"
-#elif defined(LUME_BACKEND_D3D12)
+#elifdef LUME_BACKEND_D3D12
 #include "tgfx/gpu/d3d12/D3D12Device.h"
 #include "tgfx/gpu/d3d12/D3D12Window.h"
 #else
@@ -117,7 +117,7 @@ class Win32Window final : public PlatformWindow {
       return nullptr;
     }
     return tgfx::VulkanWindow::MakeFrom(hwnd_, vulkan_device_);
-#elif defined(LUME_BACKEND_D3D12)
+#elifdef LUME_BACKEND_D3D12
     d3d12_device_ = tgfx::D3D12Device::Make();
     if (d3d12_device_ == nullptr) {
       return nullptr;
@@ -341,7 +341,7 @@ class Win32Window final : public PlatformWindow {
   std::vector<RawKeyEvent>* keys_ = nullptr;
 #if defined(LUME_BACKEND_VULKAN)
   std::shared_ptr<tgfx::VulkanDevice> vulkan_device_;
-#elif defined(LUME_BACKEND_D3D12)
+#elifdef LUME_BACKEND_D3D12
   std::shared_ptr<tgfx::D3D12Device> d3d12_device_;
 #endif
 };
@@ -355,3 +355,4 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
 void PumpPlatformMainThread() {}
 
 }  // namespace lume::detail
+

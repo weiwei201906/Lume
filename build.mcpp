@@ -113,7 +113,7 @@ auto main() -> int {
   platform_source = project_root / "platform" / "win32.cpp";
 #elifdef __linux__
   platform_source = project_root / "platform" / "linux.cpp";
-#elif defined(__APPLE__)
+#elifdef __APPLE__
   platform_source = project_root / "platform" / "macos_bridge.cpp";
   const std::filesystem::path macos_source = project_root / "platform" / "macos.mm";
   Emit("mcpp:source=" + macos_source.string());
@@ -219,3 +219,4 @@ auto main() -> int {
 
   return 0;
 }
+
