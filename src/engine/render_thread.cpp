@@ -30,7 +30,7 @@ void RenderFrame(NativeWindow& window, const Frame& frame) {
         break;
       case RenderCommandType::kText:
         window.DrawTextRun(command.text, {command.rect.left, command.rect.top}, command.font_size,
-                           command.color);
+                           command.color, command.font_path);
         break;
       case RenderCommandType::kSave:
         window.Save();

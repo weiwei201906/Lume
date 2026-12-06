@@ -70,9 +70,13 @@ auto TestPackedCommandColor() -> bool {
     lume::PaintContext context(frame);
     context.DrawRect({0.0F, 0.0F, 10.0F, 10.0F}, lume::Color::FromRgba8(10, 20, 30, 128));
     context.DrawRRect({0.0F, 0.0F, 10.0F, 10.0F}, lume::Color::FromRgba8(1, 2, 3), 2.0F);
-    context.DrawText("packed", {0.0F, 0.0F}, 10.0F, lume::Color::FromRgba8(4, 5, 6));
+    context.DrawText("packed", {0.0F, 0.0F}, 10.0F, lume::Color::FromRgba8(4, 5, 6),
+                     "/fonts/test.ttf");
   }
   if (frame.commands.size() != 3) {
+    return false;
+  }
+  if (frame.commands.at(2).font_path != "/fonts/test.ttf") {
     return false;
   }
   const lume::Rgba8 packed{10, 20, 30, 128};
@@ -98,7 +102,7 @@ auto TestPackedCommandColor() -> bool {
 
 auto main() -> int {
   static_assert(sizeof(lume::Rgba8) == 4);
-  static_assert(sizeof(lume::RenderCommand) <= 48);
+  static_assert(sizeof(lume::RenderCommand) <= 64);
   if (!TestTextArenaOwnership() || !TestTransparentPaintSkipped() || !TestPackedCommandColor()) {
     return 1;
   }

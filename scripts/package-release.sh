@@ -12,6 +12,8 @@ if [[ ! -d thirdparty/_install/lib || ! -d thirdparty/taitank/src ]]; then
   exit 1
 fi
 
+mkdir -p target/dist
+
 set +e
 mcpp publish --dry-run > target/dist/publish.log 2>&1
 status=$?

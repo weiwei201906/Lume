@@ -82,6 +82,18 @@ auto badge = lume::WidgetRegistry::Instance().Create("Badge");
 line height, and ascent. When the configured font cannot be loaded, a
 deterministic fallback metric keeps layout stable.
 
+A `Text` can select a font at construction or later:
+
+```cpp
+auto title = std::make_shared<lume::Text>("Hello", 24.0F, color,
+                                          "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+title->SetFontPath("assets/Inter.ttf");
+```
+
+The embedder caches both the typeface and the shaped `TextBlob` by font path,
+so switching fonts does not re-shape every frame. An empty path uses the
+window's default font.
+
 `TextField` is a focusable widget. Pointer down requests focus, and the
 application routes `KeyEvent` values to `Widget::Focused()`. Supported editing
 keys are backspace, delete, left, right, enter, and escape.

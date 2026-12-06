@@ -6,6 +6,7 @@ module;
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -79,6 +80,8 @@ struct NativeWindow::Impl {
   std::shared_ptr<tgfx::Surface> surface;
   tgfx::Canvas* canvas = nullptr;
   std::shared_ptr<tgfx::Typeface> typeface;
+  // User-selected fonts are loaded once and kept for the window lifetime.
+  std::unordered_map<std::string, std::shared_ptr<tgfx::Typeface>> typefaces;
   // Input buffers are reused across polls so a frame with no events does not
   // allocate. text_scratch backs the std::string that Tgfx text shaping needs
   // on a cache miss; shaped runs are reused through text_blobs on every hit.
@@ -93,7 +96,24 @@ struct NativeWindow::Impl {
   // Replacing the typeface invalidates every shaped blob.
   void SetTypeface(std::shared_ptr<tgfx::Typeface> next) {
     typeface = std::move(next);
+    typefaces.clear();
     text_blobs.Clear();
+  }
+
+  auto GetTypeface(std::string_view requested_path) -> std::shared_ptr<tgfx::Typeface> {
+    if (requested_path.empty()) {
+      return typeface;
+    }
+    const std::string key{requested_path};
+    if (const auto cached = typefaces.find(key); cached != typefaces.end()) {
+      return cached->second;
+    }
+    auto loaded = tgfx::Typeface::MakeFromPath(key);
+    if (loaded == nullptr) {
+      return typeface;
+    }
+    typefaces.emplace(key, loaded);
+    return loaded;
   }
 };
 
@@ -226,17 +246,22 @@ void NativeWindow::DrawRRect(const Rect& rect, Rgba8 color, float radius) {
 }
 
 void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float font_size,
-                               Rgba8 color) {
+                               Rgba8 color, std::string_view font_path) {
   if (impl_ == nullptr || impl_->canvas == nullptr || impl_->typeface == nullptr) {
+    return;
+  }
+  const auto typeface = impl_->GetTypeface(font_path);
+  if (typeface == nullptr) {
     return;
   }
   impl_->paint.setColor(ToTgfxColor(color));
   auto blob = impl_->text_blobs.GetOrCreate(
-      font_size, text, [this](std::string_view run, float size) -> std::shared_ptr<tgfx::TextBlob> {
+      font_path, font_size, text,
+      [this, typeface](std::string_view run, float size) -> std::shared_ptr<tgfx::TextBlob> {
         // Misses are the only path that needs the scratch string; hits draw the
         // cached TextBlob directly.
         impl_->text_scratch.assign(run);
-        const tgfx::Font font(impl_->typeface, size);
+        const tgfx::Font font(typeface, size);
         return tgfx::TextBlob::MakeFrom(impl_->text_scratch, font);
       });
   if (blob == nullptr) {

@@ -139,6 +139,8 @@ using MeasureCache = std::unordered_map<MeasureKey, TextMetrics, MeasureKeyHash,
 struct FontMetrics::Impl {
   FT_Library library = nullptr;
   FT_Face face = nullptr;
+  std::string loaded_path;
+  bool loaded_default = false;
   MeasureCache cache;
 
   ~Impl() {
@@ -153,6 +155,9 @@ struct FontMetrics::Impl {
   }
 
   auto LoadPath(const std::string& path) -> bool {
+    if (face != nullptr && loaded_path == path) {
+      return true;
+    }
     if (library == nullptr && FT_Init_FreeType(&library) != 0) {
       return false;
     }
@@ -162,8 +167,11 @@ struct FontMetrics::Impl {
     }
     if (FT_New_Face(library, path.c_str(), 0, &face) != 0) {
       face = nullptr;
+      loaded_path.clear();
       return false;
     }
+    loaded_path = path;
+    loaded_default = false;
     cache.clear();
     return true;
   }
@@ -182,9 +190,16 @@ auto FontMetrics::Load(std::string_view path) -> bool {
   if (!path.empty()) {
     return impl_->LoadPath(std::string{path});
   }
-  return std::ranges::any_of(kDefaultFontCandidates, [this](std::string_view candidate) {
-    return impl_->LoadPath(std::string{candidate});
-  });
+  if (impl_->face != nullptr && impl_->loaded_default) {
+    return true;
+  }
+  const bool loaded = std::ranges::any_of(
+      kDefaultFontCandidates,
+      [this](std::string_view candidate) { return impl_->LoadPath(std::string{candidate}); });
+  if (loaded) {
+    impl_->loaded_default = true;
+  }
+  return loaded;
 }
 
 auto FontMetrics::IsLoaded() const noexcept -> bool {

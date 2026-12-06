@@ -12,9 +12,10 @@ export namespace lume {
 class Text : public Widget {
  public:
   explicit Text(std::string text, float font_size = 18.0F,
-                Color color = Color::FromRgba8(235, 238, 245));
+                Color color = Color::FromRgba8(235, 238, 245), std::string font_path = {});
   auto SetText(std::string text) -> Text&;
   auto SetColor(const Color& color) -> Text&;
+  auto SetFontPath(std::string font_path) -> Text&;
 
   [[nodiscard]] auto Value() const noexcept -> const std::string& {
     return text_;
@@ -26,6 +27,7 @@ class Text : public Widget {
 
  private:
   std::string text_;
+  std::string font_path_;
   float font_size_;
   Color color_;
 };

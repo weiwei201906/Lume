@@ -12,6 +12,9 @@ All notable changes to Lume are documented here. The format follows
   sources, so a clean consumer can build the library without external
   `LUME_THIRDPARTY_DIR`/`LUME_INSTALL_DIR` setup.
 - Added a minimal namespaced consumer fixture to the mcpp-index test set.
+- `Text` accepts a per-widget font path; the embedder caches typefaces and
+  shaped text runs by path.
+- `target_fps` and `max_frames` are unsigned gflags and `uint32_t` fields.
 
 ## [0.1.3] - 2026-12-06
 

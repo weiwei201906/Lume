@@ -24,7 +24,8 @@ class NativeWindow {
   auto BeginFrame(const Color& clear_color) -> bool;
   void DrawRect(const Rect& rect, Rgba8 color);
   void DrawRRect(const Rect& rect, Rgba8 color, float radius);
-  void DrawTextRun(std::string_view text, const Point& origin, float font_size, Rgba8 color);
+  void DrawTextRun(std::string_view text, const Point& origin, float font_size, Rgba8 color,
+                   std::string_view font_path = {});
   void Save();
   void Restore();
   void ClipRect(const Rect& rect);

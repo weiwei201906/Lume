@@ -31,9 +31,12 @@ struct RenderCommand {
     float font_size;
   };
 
-  // Non-owning view into Frame::text_arena. The frame owns the bytes for the
+  // Non-owning views into Frame::text_arena. The frame owns the bytes for the
   // entire render-thread replay.
   std::string_view text;
+  // Empty means the embedder's default typeface; a non-empty value selects a
+  // per-Text user font.
+  std::string_view font_path;
 };
 
 struct Frame {
@@ -151,26 +154,46 @@ class PaintContext {
     Push(std::move(command));
   }
 
-  void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
-    if (frame_->text_used > frame_->text_arena.size() ||
-        text.size() > frame_->text_arena.size() - frame_->text_used) {
+  void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color,
+                std::string_view font_path = {}) {
+    const std::string_view stored_path = CopyToArena(font_path);
+    if (!font_path.empty() && stored_path.empty()) {
+      frame_->dropped_text_bytes += font_path.size();
+      return;
+    }
+    const std::string_view stored_text = CopyToArena(text);
+    if (!text.empty() && stored_text.empty()) {
       frame_->dropped_text_bytes += text.size();
       return;
     }
-    char* destination = frame_->text_arena.data() + frame_->text_used;
-    std::ranges::copy(text, destination);
     RenderCommand command;
     command.type = RenderCommandType::kText;
-    command.text = std::string_view{destination, text.size()};
+    command.text = stored_text;
+    command.font_path = stored_path;
     command.rect.left = origin.x;
     command.rect.top = origin.y;
     command.font_size = font_size;
     command.color = Rgba8::FromColor(color);
-    frame_->text_used += text.size();
     Push(std::move(command));
   }
 
  private:
+  // Copies a string into the frame arena and returns a view of the copy. An
+  // empty result means the arena is full (an empty source also returns empty).
+  auto CopyToArena(std::string_view source) -> std::string_view {
+    if (source.empty()) {
+      return {};
+    }
+    if (frame_->text_used > frame_->text_arena.size() ||
+        source.size() > frame_->text_arena.size() - frame_->text_used) {
+      return {};
+    }
+    char* destination = frame_->text_arena.data() + frame_->text_used;
+    std::ranges::copy(source, destination);
+    frame_->text_used += source.size();
+    return std::string_view{destination, source.size()};
+  }
+
   // Appends one fully initialized command, doubling the command buffer when it
   // is full until the configured budget is reached. Dropping past the budget
   // keeps the render thread's replay time bounded.

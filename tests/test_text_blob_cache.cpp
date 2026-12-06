@@ -26,8 +26,8 @@ auto TestHitMissAndClear() -> bool {
   lume::TextBlobCache<Blob> cache;
   CountingFactory factory;
 
-  const auto first = cache.GetOrCreate(12.0F, "hello", factory);
-  const auto second = cache.GetOrCreate(12.0F, "hello", factory);
+  const auto first = cache.GetOrCreate("font", 12.0F, "hello", factory);
+  const auto second = cache.GetOrCreate("font", 12.0F, "hello", factory);
   if (first == nullptr || second == nullptr || first != second || *first != "hello") {
     return false;
   }
@@ -36,8 +36,8 @@ auto TestHitMissAndClear() -> bool {
   }
 
   // Font size and text are both part of the key.
-  const auto other_size = cache.GetOrCreate(13.0F, "hello", factory);
-  const auto other_text = cache.GetOrCreate(12.0F, "world", factory);
+  const auto other_size = cache.GetOrCreate("font", 13.0F, "hello", factory);
+  const auto other_text = cache.GetOrCreate("font", 12.0F, "world", factory);
   if (other_size == first || other_text == first || factory.calls != 3 || cache.size() != 3) {
     return false;
   }
@@ -46,7 +46,7 @@ auto TestHitMissAndClear() -> bool {
   if (cache.size() != 0) {
     return false;
   }
-  const auto rebuilt = cache.GetOrCreate(12.0F, "hello", factory);
+  const auto rebuilt = cache.GetOrCreate("font", 12.0F, "hello", factory);
   return rebuilt != nullptr && rebuilt != first && factory.calls == 4;
 }
 
@@ -59,10 +59,10 @@ auto TestNullResultIsNotCached() -> bool {
     ++calls;
     return nullptr;
   };
-  if (cache.GetOrCreate(12.0F, "empty", factory) != nullptr) {
+  if (cache.GetOrCreate("font", 12.0F, "empty", factory) != nullptr) {
     return false;
   }
-  if (cache.GetOrCreate(12.0F, "empty", factory) != nullptr) {
+  if (cache.GetOrCreate("font", 12.0F, "empty", factory) != nullptr) {
     return false;
   }
   return cache.size() == 0 && calls == 2;
@@ -76,8 +76,8 @@ auto TestInvalidFontSizeBypassesCache() -> bool {
     ++calls;
     return std::make_shared<Blob>(text);
   };
-  (void)cache.GetOrCreate(0.0F, "zero", factory);
-  (void)cache.GetOrCreate(-1.0F, "negative", factory);
+  (void)cache.GetOrCreate("font", 0.0F, "zero", factory);
+  (void)cache.GetOrCreate("font", -1.0F, "negative", factory);
   return cache.size() == 0 && calls == 2;
 }
 
@@ -88,7 +88,7 @@ auto TestEntryBound() -> bool {
   CountingFactory factory;
   const std::size_t total = lume::TextBlobCache<Blob>::kMaxEntries + 44;
   for (std::size_t i = 0; i < total; ++i) {
-    (void)cache.GetOrCreate(12.0F, "run" + std::to_string(i), factory);
+    (void)cache.GetOrCreate("font", 12.0F, "run" + std::to_string(i), factory);
   }
   if (factory.calls != total || cache.size() > lume::TextBlobCache<Blob>::kMaxEntries) {
     return false;
@@ -96,11 +96,11 @@ auto TestEntryBound() -> bool {
 
   // The newest entry survived the clear; the oldest was evicted.
   const std::size_t before = factory.calls;
-  (void)cache.GetOrCreate(12.0F, "run" + std::to_string(total - 1), factory);
+  (void)cache.GetOrCreate("font", 12.0F, "run" + std::to_string(total - 1), factory);
   if (factory.calls != before) {
     return false;
   }
-  (void)cache.GetOrCreate(12.0F, "run0", factory);
+  (void)cache.GetOrCreate("font", 12.0F, "run0", factory);
   return factory.calls == before + 1;
 }
 
