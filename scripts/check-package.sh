@@ -85,6 +85,6 @@ EOF
 
 LUME_THIRDPARTY_DIR="$THIRDPARTY_DIR" \
 LUME_INSTALL_DIR="$INSTALL_DIR" \
-  bash -c 'cd "$1" && mcpp build' _ "$CONSUMER"
+  bash -c 'cd "$1" && mcpp build && mcpp run' _ "$CONSUMER"
 
 echo "package check: ok"
