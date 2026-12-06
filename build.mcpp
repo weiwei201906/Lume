@@ -61,7 +61,6 @@ auto main() -> int {
   }
 
   Emit("mcpp:include-dir=" + (install / "include").string());
-  Emit("mcpp:include-dir=" + (thirdparty / "taitank" / "src").string());
   Emit("mcpp:include-dir=" + (project_root / "platform").string());
 
   std::string backend = "opengl";
@@ -92,8 +91,15 @@ auto main() -> int {
 
   // Taitank is small and has no generated configuration; compile it directly
   // as part of the Lume library instead of keeping a second build target.
-  const std::filesystem::path taitank_src = thirdparty / "taitank" / "src";
-  if (std::filesystem::exists(taitank_src)) {
+  const std::filesystem::path taitank_src = [&] {
+    const std::filesystem::path nested = thirdparty / "taitank" / "src";
+    if (std::filesystem::exists(nested / "taitank.h")) {
+      return nested;
+    }
+    return project_root / "taitank-src";
+  }();
+  if (std::filesystem::exists(taitank_src / "taitank.h")) {
+    Emit("mcpp:include-dir=" + taitank_src.string());
     for (const auto& entry : std::filesystem::directory_iterator(taitank_src)) {
       if (entry.is_regular_file() && entry.path().extension() == ".cc") {
         Emit("mcpp:source=" + entry.path().string());

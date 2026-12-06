@@ -32,7 +32,13 @@ PACKAGE_ROOT="$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 mkdir -p "$PACKAGE_ROOT/thirdparty"
 cp -a thirdparty/_install "$PACKAGE_ROOT/thirdparty/_install"
 cp -a thirdparty/taitank "$PACKAGE_ROOT/thirdparty/taitank"
+cp -a thirdparty/taitank/src "$PACKAGE_ROOT/taitank-src"
 rm -rf "$PACKAGE_ROOT/thirdparty/taitank/.git"
+if [[ ! -f "$PACKAGE_ROOT/thirdparty/_install/lib/tgfx.a" ||
+      ! -f "$PACKAGE_ROOT/taitank-src/taitank.h" ]]; then
+  echo "repacked archive is missing its native payload" >&2
+  exit 1
+fi
 
 OUT="target/dist/weiwei201906.lume-${VERSION}.tar.gz"
 tar -czf "$OUT" -C "$TMP" "$(basename "$PACKAGE_ROOT")"
