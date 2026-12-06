@@ -66,6 +66,8 @@ jobs:
         run: ./scripts/build.sh
       - name: Run tests
         run: ./scripts/test.sh
+      - name: Check mcpp package descriptor and consumer
+        run: ./scripts/check-package.sh
 
   macos:
     # Temporarily disabled: the pinned Tgfx FreeType path fails Apple Clang's
