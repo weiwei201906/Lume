@@ -42,8 +42,10 @@ Widget::~Widget() {
   }
   // Destroy child layout nodes before this widget's node. Taitank keeps raw
   // child pointers, but it does not touch them during node destruction.
-  // Children kept alive elsewhere must not retain a dangling parent_raw_.
+  // Children kept alive elsewhere must not retain a dangling parent_raw_ or a
+  // cached LayoutNode parent, so detach them from this layout first.
   for (const auto& child : children_) {
+    layout_->RemoveChild(child->layout_);
     child->parent_.reset();
     child->parent_raw_ = nullptr;
   }

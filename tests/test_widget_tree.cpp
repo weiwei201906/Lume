@@ -69,14 +69,20 @@ auto TestChildOutlivesParent() -> bool {
   }
 
   owner.reset();
-  // The parent must clear the non-owning back-pointer, or the surviving child
-  // would propagate a layout change into freed memory.
+  // The parent must clear the non-owning back-pointer and the cached layout
+  // parent, or the surviving child would propagate into freed memory.
   if (survivor->Parent() != nullptr || survivor->ParentRaw() != nullptr) {
     return false;
   }
+
+  // A surviving child must also be safely reusable under a new parent.
+  auto next = std::make_shared<lume::Column>();
+  next->AddChild(survivor);
   survivor->SetWidth(10.0F);
-  survivor->Layout(10.0F, 10.0F);
-  return survivor->Bounds().Width() == 10.0F;
+  survivor->SetHeight(10.0F);
+  next->Layout(10.0F, 10.0F);
+  return survivor->Parent() == next && survivor->ParentRaw() == next.get() &&
+         survivor->Bounds().Width() == 10.0F;
 }
 
 }  // namespace
