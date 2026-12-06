@@ -7,8 +7,8 @@ module lume.config;
 
 import std;
 
-DEFINE_int32(target_fps, 60, "Target frame rate.");
-DEFINE_int32(max_frames, 0, "Stop after this many frames (0 = until the window closes).");
+DEFINE_uint32(target_fps, 60, "Target frame rate.");
+DEFINE_uint32(max_frames, 0, "Stop after this many frames (0 = until the window closes).");
 DEFINE_uint64(render_queue_capacity, 64, "Frames that may be queued for the render thread.");
 DEFINE_uint64(command_budget, 16384, "Render commands reserved per frame.");
 DEFINE_uint64(event_queue_capacity, 256, "Engine events that may be in flight.");
@@ -73,12 +73,12 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   gflags::ParseCommandLineFlags(argc, argv, true);
 
   auto config = std::make_shared<Config>();
-  if (FLAGS_target_fps < 0 || FLAGS_max_frames < 0) {
-    LOG(ERROR) << "fps and frame limits must not be negative";
+  if (FLAGS_target_fps == 0) {
+    LOG(ERROR) << "target fps must be positive";
     return nullptr;
   }
-  config->target_fps = static_cast<std::uint32_t>(FLAGS_target_fps);
-  config->max_frames = static_cast<std::uint32_t>(FLAGS_max_frames);
+  config->target_fps = FLAGS_target_fps;
+  config->max_frames = FLAGS_max_frames;
   config->command_capacity = FLAGS_render_queue_capacity;
   config->command_budget = FLAGS_command_budget;
   config->event_capacity = FLAGS_event_queue_capacity;
