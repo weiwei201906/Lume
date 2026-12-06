@@ -79,22 +79,30 @@ jobs:
           status=$?
           set -e
           cat publish.log
-          tarball="target/dist/lume-${VERSION}.tar.gz"
-          if [ ! -f "$tarball" ]; then
+          tarball="$(ls target/dist/*lume-${VERSION}.tar.gz 2>/dev/null | head -n 1 || true)"
+          if [ -z "$tarball" ]; then
             echo "package command failed with status $status and produced no tarball" >&2
             exit 1
           fi
-          test -f target/dist/lume.lua
+          asset="$(basename "$tarball")"
+          python3 scripts/emit-xpkg.py \
+            --manifest mcpp.toml \
+            --tarball "$tarball" \
+            --asset "$asset" \
+            --output target/dist/weiwei201906.lume.lua
+          mcpp xpkg parse --all-os target/dist/weiwei201906.lume.lua
           sha256sum "$tarball" > target/dist/SHA256SUMS
           cat target/dist/SHA256SUMS
+          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
           name: lume-package-${{ steps.tag.outputs.version }}
           path: |
-            target/dist/lume-${{ steps.tag.outputs.version }}.tar.gz
-            target/dist/lume.lua
+            ${{ env.TARBALL }}
+            target/dist/weiwei201906.lume.lua
             target/dist/SHA256SUMS
           if-no-files-found: error
 
@@ -114,8 +122,8 @@ jobs:
               --verify-tag
           fi
           gh release upload "$TAG" \
-            "target/dist/lume-${TAG#v}.tar.gz" \
-            target/dist/lume.lua \
+            "$TARBALL" \
+            target/dist/weiwei201906.lume.lua \
             target/dist/SHA256SUMS \
             --clobber
           gh release view "$TAG" --json url,assets --jq '{url, assets: [.assets[].name]}'
