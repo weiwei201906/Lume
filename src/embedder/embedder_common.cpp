@@ -18,9 +18,12 @@ module;
 #include "tgfx/core/RRect.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/core/TextBlob.h"
 #include "tgfx/core/Typeface.h"
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/Window.h"
+
+#include "text_blob_cache.h"
 
 module lume.embedder;
 
@@ -40,6 +43,12 @@ auto ToByte(float value) -> std::uint8_t {
 auto ToTgfxColor(const Color& color) -> tgfx::Color {
   return tgfx::Color::FromRGBA(ToByte(color.red), ToByte(color.green), ToByte(color.blue),
                                ToByte(color.alpha));
+}
+
+// Packed command colors are already 8-bit, so the backend color is built
+// straight from the bytes with no clamp and no rounding pass.
+auto ToTgfxColor(Rgba8 color) -> tgfx::Color {
+  return tgfx::Color::FromRGBA(color.red, color.green, color.blue, color.alpha);
 }
 
 auto ToTgfxRect(const Rect& rect) -> tgfx::Rect {
@@ -71,13 +80,21 @@ struct NativeWindow::Impl {
   tgfx::Canvas* canvas = nullptr;
   std::shared_ptr<tgfx::Typeface> typeface;
   // Input buffers are reused across polls so a frame with no events does not
-  // allocate. text_scratch backs the std::string that Tgfx text drawing needs.
+  // allocate. text_scratch backs the std::string that Tgfx text shaping needs
+  // on a cache miss; shaped runs are reused through text_blobs on every hit.
   std::vector<detail::RawPointerEvent> raw_pointer_events;
   std::vector<detail::RawKeyEvent> raw_key_events;
   std::string text_scratch;
+  TextBlobCache<tgfx::TextBlob> text_blobs;
   tgfx::Paint paint;
   int surface_width = 0;
   int surface_height = 0;
+
+  // Replacing the typeface invalidates every shaped blob.
+  void SetTypeface(std::shared_ptr<tgfx::Typeface> next) {
+    typeface = std::move(next);
+    text_blobs.Clear();
+  }
 };
 
 NativeWindow::NativeWindow() : impl_(std::make_unique<Impl>()) {}
@@ -111,7 +128,7 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
   }
   impl_->raw_pointer_events.reserve(32);
   impl_->raw_key_events.reserve(16);
-  impl_->typeface = LoadTypeface(std::string{font_path});
+  impl_->SetTypeface(LoadTypeface(std::string{font_path}));
   return true;
 }
 
@@ -156,6 +173,9 @@ void NativeWindow::Close() {
   }
   impl_->canvas = nullptr;
   impl_->surface.reset();
+  // Shaped blobs belong to the typeface and are released with the window.
+  impl_->text_blobs.Clear();
+  impl_->text_scratch.clear();
   // The context must be unlocked before the device is released; Tgfx keeps a
   // raw context pointer on the window while the surface is alive.
   impl_->context = nullptr;
@@ -190,14 +210,14 @@ auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
   return true;
 }
 
-void NativeWindow::DrawRect(const Rect& rect, const Color& color) {
+void NativeWindow::DrawRect(const Rect& rect, Rgba8 color) {
   if (impl_ != nullptr && impl_->canvas != nullptr) {
     impl_->paint.setColor(ToTgfxColor(color));
     impl_->canvas->drawRect(ToTgfxRect(rect), impl_->paint);
   }
 }
 
-void NativeWindow::DrawRRect(const Rect& rect, const Color& color, float radius) {
+void NativeWindow::DrawRRect(const Rect& rect, Rgba8 color, float radius) {
   if (impl_ != nullptr && impl_->canvas != nullptr) {
     impl_->paint.setColor(ToTgfxColor(color));
     impl_->canvas->drawRRect(tgfx::RRect::MakeRectXY(ToTgfxRect(rect), radius, radius),
@@ -206,16 +226,23 @@ void NativeWindow::DrawRRect(const Rect& rect, const Color& color, float radius)
 }
 
 void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float font_size,
-                               const Color& color) {
+                               Rgba8 color) {
   if (impl_ == nullptr || impl_->canvas == nullptr || impl_->typeface == nullptr) {
     return;
   }
   impl_->paint.setColor(ToTgfxColor(color));
-  const tgfx::Font font(impl_->typeface, font_size);
-  // Tgfx text APIs take std::string; reuse one buffer instead of allocating a
-  // copy (or retaining a cache entry) for every distinct string.
-  impl_->text_scratch.assign(text);
-  impl_->canvas->drawSimpleText(impl_->text_scratch, origin.x, origin.y, font, impl_->paint);
+  auto blob = impl_->text_blobs.GetOrCreate(
+      font_size, text, [this](std::string_view run, float size) -> std::shared_ptr<tgfx::TextBlob> {
+        // Misses are the only path that needs the scratch string; hits draw the
+        // cached TextBlob directly.
+        impl_->text_scratch.assign(run);
+        const tgfx::Font font(impl_->typeface, size);
+        return tgfx::TextBlob::MakeFrom(impl_->text_scratch, font);
+      });
+  if (blob == nullptr) {
+    return;
+  }
+  impl_->canvas->drawTextBlob(std::move(blob), origin.x, origin.y, impl_->paint);
 }
 
 void NativeWindow::Save() {

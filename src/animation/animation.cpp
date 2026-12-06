@@ -103,20 +103,24 @@ void AnimationScheduler::Add(std::shared_ptr<AnimationController> controller) {
   controllers_.push_back(std::move(controller));
 }
 
-void AnimationScheduler::Tick(std::chrono::nanoseconds delta) {
+auto AnimationScheduler::Tick(std::chrono::nanoseconds delta) -> bool {
   // A completion callback may add or clear controllers, so tick a snapshot.
   // Reusing the member buffer keeps the steady state free of allocations;
   // clearing it afterwards releases controllers removed by this tick.
   tick_snapshot_.assign(controllers_.begin(), controllers_.end());
+  bool advanced = false;
   for (const auto& controller : tick_snapshot_) {
     if (controller != nullptr) {
+      const bool was_running = controller->IsRunning();
       (void)controller->Advance(delta);
+      advanced = advanced || was_running;
     }
   }
   tick_snapshot_.clear();
   std::erase_if(controllers_, [](const std::shared_ptr<AnimationController>& controller) {
     return controller == nullptr || controller->IsFinished();
   });
+  return advanced;
 }
 
 void AnimationScheduler::Clear() {

@@ -1,38 +1,50 @@
+#include "bench_budget.h"
+
 import std;
 import lume;
 
 namespace {
 
-constexpr std::size_t kWidgets = 2'000;
-constexpr std::size_t kLayouts = 200;
+// A layout pass runs Taitank from the root; 100 passes keep the measurement
+// stable without making the benchmark itself slow.
+constexpr std::size_t kLayouts = 100;
+constexpr float kViewportWidth = 1'000.0F;
+constexpr float kViewportHeight = 8'000.0F;
 
 }  // namespace
 
 auto main() -> int {
   auto root = std::make_shared<lume::Column>();
-  root->SetWidth(1'000.0F);
+  root->SetWidth(kViewportWidth);
+  root->SetHeight(kViewportHeight);
   root->SetAlignItems(lume::AlignItems::kStretch);
-  for (std::size_t i = 0; i < kWidgets; ++i) {
+  for (std::size_t i = 0; i < lume::bench::kLayoutNodes; ++i) {
     auto child = std::make_shared<lume::Widget>();
     child->SetWidth(100.0F);
     child->SetHeight(4.0F);
     root->AddChild(child);
   }
 
+  // Warm up Taitank: the first passes build its internal layout state.
+  for (int i = 0; i < 8; ++i) {
+    root->SetWidth(kViewportWidth);
+    root->Layout(kViewportWidth, kViewportHeight);
+  }
+
   const auto start = std::chrono::steady_clock::now();
   for (std::size_t i = 0; i < kLayouts; ++i) {
-    root->Layout(1'000.0F, 8'000.0F);
+    // Widget::Layout skips a clean tree, so dirty the root to force a full
+    // Taitank pass on every iteration.
+    root->SetWidth(kViewportWidth);
+    root->Layout(kViewportWidth, kViewportHeight);
   }
   const auto elapsed = std::chrono::steady_clock::now() - start;
-  const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+  const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+  const double ns_per_layout = static_cast<double>(nanoseconds) / static_cast<double>(kLayouts);
 
-  if (root->Children().size() != kWidgets) {
-    return 1;
-  }
-  if (milliseconds > 10'000) {
-    return 1;
-  }
-
-  std::println("test_bench_layout: {} ms/layout", static_cast<double>(milliseconds) / kLayouts);
-  return 0;
+  bool passed = root->Children().size() == lume::bench::kLayoutNodes;
+  passed = lume::bench::PrintBudget("test_bench_layout", "taitank_layout_5k", "ns", ns_per_layout,
+                                    lume::bench::kLayoutBudgetNs) &&
+           passed;
+  return passed ? 0 : 1;
 }

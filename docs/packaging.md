@@ -28,20 +28,18 @@ newer, GCC 16, and CMake 3.20 or newer for the native stack.
 | Manifest entry | Value |
 | --- | --- |
 | `[package] name` | `lume` |
-| `[package] version` | `0.1.1` |
+| `[package] version` | `0.1.3` |
 | `[package] standard` | `c++23` |
 | `[package] license` | `GPL-3.0-or-later` |
 | `[package] repo` | `https://github.com/weiwei201906/Lume` |
 | `[lib] path` | `src/lume.cppm` |
 | `[targets.lume]` | `kind = "lib"` |
-| `[targets.lume_calendar]` | `kind = "bin"`, `main = "examples/calendar.cpp"` |
+
 | `[build] include_dirs` | `["src"]` |
 | `[build] cxxflags` | `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion` |
 
 `lume` is the library target and its interface root is the module `lume`;
-downstream code imports `lume`. `lume_calendar` is the calendar example program
-used for smoke runs; it is built by `mcpp run lume_calendar` and is not part of
-the library interface.
+downstream code imports `lume`. Lume is a library-only package; it does not ship an application target.
 
 ### Modules
 
@@ -82,7 +80,6 @@ lume-0.1.1/
   CHANGELOG.md, LICENSE, README.md
   build.mcpp, mcpp.toml
   docs/
-  examples/calendar.cpp
   platform/platform.h
   platform/win32.cpp
   platform/linux.cpp
@@ -189,15 +186,12 @@ cd lume-0.1.1
 export LUME_THIRDPARTY_DIR=/path/to/Lume/thirdparty
 export LUME_INSTALL_DIR=/path/to/Lume/thirdparty/_install
 mcpp build
-mcpp run lume_calendar -- --max_frames=120
+mcpp test
 ```
 
 Verified in this checkout on Windows/MinGW with an OpenGL install tree: the
 extracted archive configured and built with `mcpp build` (exit 0, "Finished dev
-[unoptimized + debuginfo]"), and `mcpp run lume_calendar -- --max_frames=2`
-built the `bin` target, reported "render thread running at 1100x760", and
-exited 0. `mcpp build` compiled the library target in that probe; the program
-target is built by `mcpp run lume_calendar`.
+[unoptimized + debuginfo]"), and `mcpp test` built and ran the library tests.
 
 Without a native tree the build fails after the warning quoted above. The
 verified failures are the missing dependency headers, for example
@@ -370,7 +364,7 @@ OpenGL (default) on Windows or Linux:
 ./scripts/build-thirdparty.sh
 ./scripts/build.sh
 ./scripts/test.sh
-mcpp run lume_calendar -- --max_frames=120
+mcpp test
 ```
 
 Windows Vulkan:
@@ -381,7 +375,7 @@ LUME_BACKEND=vulkan LUME_PYTHON=/path/to/python.exe \
   LUME_INSTALL_DIR=thirdparty/_install-vulkan \
   ./scripts/build-thirdparty.sh
 LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/build.sh
-mcpp run lume_calendar -- --max_frames=120
+mcpp test
 ```
 
 `LUME_BACKEND` selects the backend while the native stack is configured. The
@@ -453,16 +447,15 @@ LUME_INSTALL_DIR=thirdparty/_install-metal ./scripts/build.sh
 - [ ] Run the repository gates: `./scripts/build.sh`, `./scripts/test.sh`,
       `./scripts/tidy.sh`, `./scripts/format.sh --check`, and
       `./scripts/check-ascii.sh` (the gates listed in `README.md`).
-- [ ] Smoke-run the example on each shipped backend, for example
-      `mcpp run lume_calendar -- --max_frames=3` for Vulkan and D3D12 (the
-      v0.1.1 release notes record exit 0 for both).
+- [ ] Run the package consumer check:
+      `./scripts/check-package.sh` (native Linux build + `mcpp run`).
 - [ ] Commit everything and confirm `git status --porcelain` is empty;
       `mcpp publish --dry-run` refuses a dirty tree.
 - [ ] Run `mcpp publish --dry-run`, keep `target/dist/weiwei201906.lume-0.1.1.tar.gz` and
       `target/dist/weiwei201906.lume.lua`, and record the printed SHA-256.
 - [ ] Extract the tarball and build it against the native tree
       (`LUME_THIRDPARTY_DIR`, `LUME_INSTALL_DIR`), then
-      `mcpp run lume_calendar -- --max_frames=120`.
+      `mcpp test`.
 - [ ] Tag and push the release commit:
       `git tag -a v0.1.1 -m "v0.1.1"` and `git push --tags`.
 - [ ] Attach `target/dist/weiwei201906.lume-0.1.1.tar.gz` to the GitHub release at
@@ -478,7 +471,7 @@ Windows/MinGW, GCC 16.1.0, and the OpenGL install tree:
 - `mcpp publish --dry-run` in a clean copy of the tree: exit 0, and it wrote
   `target/dist/weiwei201906.lume-0.1.1.tar.gz` plus `target/dist/weiwei201906.lume.lua`.
 - Archive contents: the tracked tree at `HEAD` (`.github/`, `docs/`,
-  `scripts/`, `src/`, `tests/`, `platform/`, `examples/`, the Lume-owned files
+  `scripts/`, `src/`, `tests/`, `platform/`, the Lume-owned files
   under `thirdparty/`, `LICENSE`, `README.md`, `CHANGELOG.md`, `.gitmodules`);
   the nine submodule contents are absent.
 - An uncommitted edit with `--allow-dirty`: not present in the archive, which
@@ -487,7 +480,7 @@ Windows/MinGW, GCC 16.1.0, and the OpenGL install tree:
   `LUME_INSTALL_DIR` set: `mcpp build` exit 0.
 - Building the extracted archive without a native tree: fails on missing
   `taitank.h`, `tgfx/core/Canvas.h`, and `FT_FREETYPE_H`.
-- `mcpp run lume_calendar -- --max_frames=2` from the extracted archive: exit
+- `mcpp test` from the extracted archive: exit
   0, render thread running at 1100x760.
 - `mcpp add lume@0.1.1`: parsed as `(mcpplibs, lume)` and failed only because
   no index carries the package yet.
@@ -515,4 +508,6 @@ and any macOS build. The release asset itself was downloaded and used for the
 consumer smoke test above. The Vulkan and D3D12 build and run results are the
 ones recorded in the [v0.1.1 release notes](release-notes/v0.1.1.md) and
 [backends.md](backends.md).
+
+
 

@@ -16,6 +16,35 @@ import lume.render;
 
 export namespace lume {
 
+// Monotonic paint generation for the widget tree.
+//
+// Every mutation that can change painted output bumps the value. The
+// application compares the current value with the one it last submitted and
+// skips painting when neither input, animations, coroutines, nor the generation
+// changed. The type is a plain counter so it can be unit-tested on its own; the
+// process-wide instance below is owned by the UI thread.
+class SceneGeneration {
+ public:
+  void MarkDirty() noexcept {
+    ++generation_;
+  }
+
+  [[nodiscard]] auto Value() const noexcept -> std::uint64_t {
+    return generation_;
+  }
+
+ private:
+  std::uint64_t generation_ = 0;
+};
+
+// Process-wide scene generation used by widgets and the application loop.
+// UI-thread only, like the widget tree itself.
+[[nodiscard]] auto GlobalSceneGeneration() -> SceneGeneration&;
+
+// Marks the painted scene dirty. Equivalent to
+// GlobalSceneGeneration().MarkDirty().
+void MarkPaintDirty() noexcept;
+
 class Widget : public std::enable_shared_from_this<Widget> {
  public:
   Widget();

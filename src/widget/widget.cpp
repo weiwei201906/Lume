@@ -27,7 +27,20 @@ auto ClickTargetSlot() -> Widget*& {
   return target;
 }
 
+auto SceneGenerationSlot() -> SceneGeneration& {
+  static SceneGeneration generation;
+  return generation;
+}
+
 }  // namespace
+
+auto GlobalSceneGeneration() -> SceneGeneration& {
+  return SceneGenerationSlot();
+}
+
+void MarkPaintDirty() noexcept {
+  SceneGenerationSlot().MarkDirty();
+}
 
 Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
 
@@ -85,12 +98,19 @@ auto Widget::RemoveChild(const std::shared_ptr<Widget>& child) -> Widget& {
 }
 
 auto Widget::SetBackground(const Color& color) -> Widget& {
+  if (color != background_) {
+    MarkPaintDirty();
+  }
   background_ = color;
   return *this;
 }
 
 auto Widget::SetOpacity(float opacity) -> Widget& {
-  opacity_ = std::clamp(opacity, 0.0F, 1.0F);
+  const float clamped = std::clamp(opacity, 0.0F, 1.0F);
+  if (clamped != opacity_) {
+    MarkPaintDirty();
+  }
+  opacity_ = clamped;
   return *this;
 }
 
@@ -191,6 +211,9 @@ auto Widget::SetAlignSelf(AlignItems align) -> Widget& {
 }
 
 auto Widget::SetVisible(bool visible) -> Widget& {
+  if (visible_ == visible) {
+    return *this;
+  }
   visible_ = visible;
   layout_->SetVisible(visible);
   MarkNeedsLayout();
@@ -211,14 +234,19 @@ auto Widget::SetFocusable(bool focusable) -> Widget& {
 }
 
 void Widget::RequestFocus() {
-  if (!focusable_) {
+  if (!focusable_ || FocusRawSlot() == this) {
     return;
   }
+  MarkPaintDirty();
   FocusSlot() = weak_from_this();
   FocusRawSlot() = this;
 }
 
 void Widget::ClearFocus() {
+  if (FocusRawSlot() == nullptr) {
+    return;
+  }
+  MarkPaintDirty();
   FocusSlot().reset();
   FocusRawSlot() = nullptr;
 }
@@ -290,6 +318,9 @@ void Widget::OnPointerCancel() {
 }
 
 void Widget::MarkNeedsLayout() {
+  // A layout-affecting change can also change painted output, so the paint
+  // generation advances even when the layout flag is already set.
+  MarkPaintDirty();
   if (layout_dirty_) {
     return;
   }

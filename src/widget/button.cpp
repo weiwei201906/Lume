@@ -26,12 +26,19 @@ auto Button::SetLabel(std::string label) -> Button& {
 }
 
 auto Button::SetTextColor(const Color& color) -> Button& {
+  if (color != text_color_) {
+    MarkPaintDirty();
+  }
   text_color_ = color;
   return *this;
 }
 
 auto Button::SetCornerRadius(float radius) -> Button& {
-  corner_radius_ = std::max(0.0F, radius);
+  const float clamped = std::max(0.0F, radius);
+  if (clamped != corner_radius_) {
+    MarkPaintDirty();
+  }
+  corner_radius_ = clamped;
   return *this;
 }
 
@@ -39,12 +46,18 @@ auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
   const Point point{event.x, event.y};
   const bool inside = Bounds().Contains(point);
   if (event.action == PointerAction::kDown && inside) {
-    visual_pressed_ = true;
+    if (!visual_pressed_) {
+      visual_pressed_ = true;
+      MarkPaintDirty();
+    }
     (void)Widget::OnPointerEvent(event);
     return true;
   }
   if (event.action == PointerAction::kUp) {
-    visual_pressed_ = false;
+    if (visual_pressed_) {
+      visual_pressed_ = false;
+      MarkPaintDirty();
+    }
     (void)Widget::OnPointerEvent(event);
     return true;
   }
@@ -52,7 +65,10 @@ auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
 }
 
 void Button::OnPointerCancel() {
-  visual_pressed_ = false;
+  if (visual_pressed_) {
+    visual_pressed_ = false;
+    MarkPaintDirty();
+  }
   Widget::OnPointerCancel();
 }
 

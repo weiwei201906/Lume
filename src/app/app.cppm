@@ -12,6 +12,61 @@ import lume.widget;
 
 export namespace lume {
 
+// Decides whether the UI loop must paint a frame on the current tick.
+//
+// The loop forces a frame for the first tick, for input, and for resize. It
+// also paints when an animation advanced, when a coroutine resumed, or when a
+// widget bumped the scene generation, because any of those can change painted
+// output. Otherwise the scene is unchanged and the loop sleeps until the next
+// frame deadline instead of encoding and presenting a duplicate frame.
+//
+// The type is independent of the native window and render thread, so tests can
+// drive it directly and read the submitted/skipped frame counters.
+class FrameGovernor {
+ public:
+  // Forces the next ShouldPaint call to return true.
+  void RequestFrame() noexcept {
+    force_frame_ = true;
+  }
+
+  [[nodiscard]] auto ShouldPaint(std::uint64_t scene_generation, bool animation_advanced,
+                                 std::size_t coroutines_resumed) const noexcept -> bool {
+    return force_frame_ || first_frame_ || animation_advanced || coroutines_resumed > 0 ||
+           scene_generation != painted_generation_;
+  }
+
+  // Records a frame that was painted and handed to the render thread.
+  void RecordPainted(std::uint64_t scene_generation) noexcept {
+    first_frame_ = false;
+    force_frame_ = false;
+    painted_generation_ = scene_generation;
+    ++submitted_frames_;
+  }
+
+  void RecordSkipped() noexcept {
+    ++skipped_frames_;
+  }
+
+  [[nodiscard]] auto SubmittedFrames() const noexcept -> std::uint64_t {
+    return submitted_frames_;
+  }
+
+  [[nodiscard]] auto SkippedFrames() const noexcept -> std::uint64_t {
+    return skipped_frames_;
+  }
+
+  [[nodiscard]] auto FirstFramePending() const noexcept -> bool {
+    return first_frame_;
+  }
+
+ private:
+  std::uint64_t painted_generation_ = 0;
+  std::uint64_t submitted_frames_ = 0;
+  std::uint64_t skipped_frames_ = 0;
+  bool first_frame_ = true;
+  bool force_frame_ = false;
+};
+
 class Application {
  public:
   explicit Application(std::shared_ptr<const Config> config = nullptr);
@@ -28,10 +83,21 @@ class Application {
   void Schedule(Task<void> task);
   void Stop();
 
+  // Frames painted and handed to the render thread, and frames that were
+  // skipped because the scene was unchanged. Exposed for tests and telemetry.
+  [[nodiscard]] auto SubmittedFrames() const noexcept -> std::uint64_t {
+    return frame_governor_.SubmittedFrames();
+  }
+
+  [[nodiscard]] auto SkippedFrames() const noexcept -> std::uint64_t {
+    return frame_governor_.SkippedFrames();
+  }
+
  private:
   std::shared_ptr<const Config> config_;
   AnimationScheduler animations_;
   CoroutineScheduler coroutines_;
+  FrameGovernor frame_governor_;
   std::atomic<bool> stop_{false};
   bool running_ = false;
 };

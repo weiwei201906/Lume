@@ -6,6 +6,29 @@
 # sources, strips module/import directives, and lets clang-tidy analyze the
 # same bodies with the .clang-tidy policy. The real module build remains the
 # authority for module semantics.
+#
+# Source discovery uses git ls-files, so a new tracked source cannot be skipped
+# silently. Every tracked *.cpp/*.cppm is classified as linted or excluded:
+#
+#   src/*.cppm, src/*.cpp      library sources; concatenated into one unity TU
+#                              (the interfaces are topologically sorted from
+#                              their imports, so new modules need no list edit)
+#   tests/*.cpp                one translation unit each
+#   #   platform/stub.cpp          portable adapter; one translation unit
+#   platform/macos_bridge.cpp  portable adapter; one translation unit
+#
+# Documented exclusions:
+#
+#   - platform/macos.mm is Objective-C++; the C++ tidy pass does not cover it.
+#   - platform/win32.cpp and platform/linux.cpp are the host-specific native
+#     adapters. They include the Windows SDK / X11 + EGL SDK headers, are
+#     compiled and exercised by the platform build, and are not portable enough
+#     for this host-agnostic gate.
+#   - thirdparty/** is vendored or checked out as submodules; each project owns
+#     its own lint configuration.
+#
+# A tracked *.cpp/*.cppm that is neither linted nor matched by one of these
+# documented exclusions fails the gate, so a new source must be classified.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,6 +88,97 @@ cat > "${TIDY_DIR}/std.hpp" <<'EOF'
 #include <vector>
 EOF
 
+# src/embedder/embedder_common.cpp includes the tgfx headers. Fail with an
+# actionable message instead of a wall of missing-header errors when the
+# submodules are absent.
+TGFX_INCLUDE=""
+for candidate in "${ROOT}/thirdparty/_install/include" "${ROOT}/thirdparty/tgfx/include"; do
+  if [[ -f "${candidate}/tgfx/core/Canvas.h" ]]; then
+    TGFX_INCLUDE="${candidate}"
+    break
+  fi
+done
+if [[ -z "${TGFX_INCLUDE}" ]]; then
+  echo "tidy: tgfx headers not found; initialize the thirdparty submodules and build them" >&2
+  exit 1
+fi
+
+# --- Source discovery -------------------------------------------------------
+
+SOURCE_FILES=()
+while IFS= read -r file; do
+  SOURCE_FILES+=("${file}")
+done < <(git ls-files '*.cpp' '*.cppm')
+
+LIBRARY_INTERFACES=()
+LIBRARY_IMPLEMENTATIONS=()
+PROGRAM_SOURCES=()
+ADAPTER_SOURCES=()
+
+# Adapters that only need the portable tgfx headers. The host-specific win32
+# and Linux adapters stay in the documented exclusion list above.
+PORTABLE_ADAPTERS=(platform/stub.cpp platform/macos_bridge.cpp)
+
+for file in "${SOURCE_FILES[@]}"; do
+  case "${file}" in
+    src/*.cppm) LIBRARY_INTERFACES+=("${file}") ;;
+    src/*.cpp) LIBRARY_IMPLEMENTATIONS+=("${file}") ;;
+    tests/*.cpp) PROGRAM_SOURCES+=("${file}") ;;
+    platform/*.cpp)
+      if [[ " ${PORTABLE_ADAPTERS[*]} " == *" ${file} "* ]]; then
+        ADAPTER_SOURCES+=("${file}")
+      fi
+      ;;
+    thirdparty/*) ;;
+    *) ;;
+  esac
+done
+
+LINTED_SOURCES=(
+  "${LIBRARY_INTERFACES[@]}"
+  "${LIBRARY_IMPLEMENTATIONS[@]}"
+  "${PROGRAM_SOURCES[@]}"
+  "${ADAPTER_SOURCES[@]}"
+)
+
+# Every tracked C++ source must be linted or matched by a documented exclusion.
+# The patterns mirror the list at the top of this file; anything else means a
+# new source was committed without being classified.
+EXCLUDED_SOURCES=()
+UNCOVERED_SOURCES=()
+for file in "${SOURCE_FILES[@]}"; do
+  if [[ " ${LINTED_SOURCES[*]} " == *" ${file} "* ]]; then
+    continue
+  fi
+  case "${file}" in
+    platform/*.cpp) EXCLUDED_SOURCES+=("${file}") ;;
+    thirdparty/*) EXCLUDED_SOURCES+=("${file}") ;;
+    *) UNCOVERED_SOURCES+=("${file}") ;;
+  esac
+done
+if (( ${#UNCOVERED_SOURCES[@]} > 0 )); then
+  echo "tidy: tracked sources are neither linted nor documented as excluded:" >&2
+  printf '  %s\n' "${UNCOVERED_SOURCES[@]}" >&2
+  echo "Add them to the discovery rules or to the documented exclusion list." >&2
+  exit 1
+fi
+
+# The unity TU lives in .tidy, so quoted project includes (for example
+# src/embedder/text_blob_cache.h) no longer resolve relative to their original
+# directory. Add every linted source directory to the include path.
+PROJECT_INCLUDE_ARGS=()
+while IFS= read -r dir; do
+  [[ -n "${dir}" ]] && PROJECT_INCLUDE_ARGS+=(-I"${ROOT}/${dir}")
+done < <(printf '%s\n' "${LINTED_SOURCES[@]}" | xargs -n 1 dirname | sort -u)
+
+# Generates one .tidy translation unit path from a repository-relative source.
+tu_path() {
+  local name="${1%.*}"
+  printf '%s/%s.cpp' "${TIDY_DIR}" "${name//\//_}"
+}
+
+# Print a source with module and import directives stripped. The remaining
+# bodies are what clang-tidy analyzes.
 strip_source() {
   sed -E \
     -e '/^[[:space:]]*module[[:space:]]*;/d' \
@@ -75,55 +189,53 @@ strip_source() {
     "$1"
 }
 
-MODULES=(
-  src/core/types.cppm
-  src/config/config.cppm
-  src/foundation/task.cppm
-  src/foundation/scheduler.cppm
-  src/foundation/ring_queue.cppm
-  src/foundation/semaphore.cppm
-  src/render/render.cppm
-  src/layout/layout.cppm
-  src/text/font_metrics.cppm
-  src/widget/widget.cppm
-  src/widget/row.cppm
-  src/widget/column.cppm
-  src/widget/text.cppm
-  src/widget/button.cppm
-  src/widget/text_field.cppm
-  src/widget/spacer.cppm
-  src/widget/defaults.cppm
-  src/animation/animation.cppm
-  src/gesture/gesture.cppm
-  src/engine/state.cppm
-  src/embedder/embedder.cppm
-  src/engine/render_thread.cppm
-  src/app/app.cppm
-)
+# The unity TU is order sensitive: an interface concatenated before the
+# interfaces it imports fails to parse once the imports are stripped.
+# Topologically sort the interfaces from their import directives so a new
+# module is placed correctly without a hand-maintained list. tsort consumes
+# "before after" pairs and is part of coreutils (POSIX).
+module_name() {
+  sed -nE 's/^[[:space:]]*(export[[:space:]]+)?module[[:space:]]+([A-Za-z0-9_.:]+)[[:space:]]*;.*/\2/p' \
+    "$1" | head -n 1
+}
 
-IMPLEMENTATIONS=(
-  src/config/config.cpp
-  src/layout/layout.cpp
-  src/text/font_metrics.cpp
-  src/widget/widget.cpp
-  src/widget/text.cpp
-  src/widget/button.cpp
-  src/widget/text_field.cpp
-  src/widget/defaults.cpp
-  src/animation/animation.cpp
-  src/gesture/gesture.cpp
-  src/engine/render_thread.cpp
-  src/app/app.cpp
-)
+module_imports() {
+  sed -nE 's/^[[:space:]]*(export[[:space:]]+)?import[[:space:]]+([A-Za-z0-9_.:]+)[[:space:]]*;.*/\2/p' \
+    "$1"
+}
+
+declare -A MODULE_FILE=()
+for file in "${LIBRARY_INTERFACES[@]}"; do
+  module="$(module_name "${file}")"
+  if [[ -n "${module}" ]]; then
+    MODULE_FILE["${module}"]="${file}"
+  fi
+done
+
+ORDER_FILE="${TIDY_DIR}/interface-order.txt"
+if ! {
+  for file in "${LIBRARY_INTERFACES[@]}"; do
+    echo ".root ${file}"
+    while IFS= read -r imported; do
+      dependency="${MODULE_FILE[${imported}]:-}"
+      if [[ -n "${dependency}" && "${dependency}" != "${file}" ]]; then
+        echo "${dependency} ${file}"
+      fi
+    done < <(module_imports "${file}")
+  done
+} | sort -u | tsort | grep -vx '.root' > "${ORDER_FILE}"; then
+  echo "tidy: could not order the module interfaces; check for an import cycle" >&2
+  exit 1
+fi
+ORDERED_INTERFACES=()
+while IFS= read -r file; do
+  ORDERED_INTERFACES+=("${file}")
+done < "${ORDER_FILE}"
 
 {
   echo '#pragma once'
   echo '#include "std.hpp"'
-  for file in "${MODULES[@]}"; do
-    echo "// ---- ${file} ----"
-    strip_source "${file}"
-  done
-  for file in "${IMPLEMENTATIONS[@]}"; do
+  for file in "${ORDERED_INTERFACES[@]}" "${LIBRARY_IMPLEMENTATIONS[@]}"; do
     echo "// ---- ${file} ----"
     strip_source "${file}"
   done
@@ -148,7 +260,9 @@ COMMON_ARGS=(
   -std=c++23
   -x c++
   -I"${ROOT}/src"
+  -I"${ROOT}/platform"
   -I"${ROOT}/thirdparty/_install/include"
+  -I"${ROOT}/thirdparty/tgfx/include"
   -I"${ROOT}/thirdparty/_build/gflags/include"
   -I"${ROOT}/thirdparty/gflags/src"
   -I"${ROOT}/thirdparty/glog/src"
@@ -156,6 +270,7 @@ COMMON_ARGS=(
   -I"${ROOT}/thirdparty/freetype/include"
   -I"${ROOT}/thirdparty/taitank/src"
   -DGLOG_USE_GLOG_EXPORT
+  "${PROJECT_INCLUDE_ARGS[@]}"
   "${INCLUDES[@]}"
 )
 
@@ -168,11 +283,22 @@ run_tidy() {
   fi
 }
 
+# 1. Library sources: one unity TU, in interface dependency order.
 run_tidy "${TIDY_DIR}/library.cpp"
 
-for file in tests/*.cpp examples/*.cpp; do
-  [[ -e "${file}" ]] || continue
-  target="${TIDY_DIR}/$(basename "${file}" .cpp).cpp"
+# 2. Portable native adapters: one TU each, after the std declarations.
+for file in "${ADAPTER_SOURCES[@]}"; do
+  target="$(tu_path "${file}")"
+  {
+    echo '#include "std.hpp"'
+    strip_source "${file}"
+  } > "${target}"
+  run_tidy "${target}"
+done
+
+# 3. Tests: one TU each, after the library declarations.
+for file in "${PROGRAM_SOURCES[@]}"; do
+  target="$(tu_path "${file}")"
   {
     echo '#include "library.hpp"'
     strip_source "${file}"
@@ -184,5 +310,10 @@ if [[ "${status}" -ne 0 ]]; then
   exit 1
 fi
 
+TU_COUNT=$((1 + ${#ADAPTER_SOURCES[@]} + ${#PROGRAM_SOURCES[@]}))
+echo "clang-tidy: linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
+if (( ${#EXCLUDED_SOURCES[@]} > 0 )); then
+  echo "clang-tidy: excluded ${#EXCLUDED_SOURCES[@]} tracked source files: ${EXCLUDED_SOURCES[*]}"
+fi
 echo "clang-tidy: ok"
 

@@ -414,6 +414,37 @@ Lume headers.
 - Layout results are written into `LayoutResult` (rect, baseline, overflow) and
   are read by paint and hit testing. No allocation per node in steady state.
 
+### Coordinate units and DPI
+
+Widget, layout, pointer, and font-size units are **physical device pixels**.
+There is no logical/DIP unit and no implicit scale factor in v0.1:
+
+- `Application` sets the root layout size from `Config::window_width/height` and
+  from `kResize` event dimensions verbatim. `Widget::Layout`, Taitank,
+  `Bounds()`, paint commands, and hit testing all use those numbers as device
+  pixels.
+- Pointer events reach `HitTest` in device-pixel coordinates. The Win32 adapter
+  forwards `WM_*` client coordinates, X11 forwards X event coordinates, and the
+  macOS adapter multiplies Cocoa points by the backing scale factor so all
+  three agree with the surface size.
+- `FontMetrics::Measure` interprets `font_size` as a pixel size
+  (`FT_Set_Pixel_Sizes`) and the embedder constructs `tgfx::Font` with the same
+  number, so text is measured and drawn in device pixels.
+- The Windows adapter opts into per-monitor DPI awareness v2, so the OS does
+  not bitmap-stretch the window. That is not DPI scaling: Lume has no
+  `WM_DPICHANGED` handling and does not re-layout when a window moves to a
+  display with a different scale factor. The macOS adapter reports backing
+  pixels for the same reason.
+- The contract is checked by `tests/test_coordinate_units.cpp`: a 1280x720
+  device-pixel viewport produces exactly 1280x720 layout bounds and pointer
+  coordinates hit-test in that same space.
+
+Consequence and limitation: on a 150% or 200% display the UI is physically
+smaller than a DIP-based toolkit would render, and applications that want DPI
+scaling must apply their own scale factor to widget dimensions and font sizes.
+A future embedder-level logical-DIP layer can add scaling without changing the
+widget API, but it is not implemented and is tracked in section 20.
+
 ## 12. Coroutines
 
 The full model is in [coroutines.md](coroutines.md). The invariants:
@@ -543,8 +574,28 @@ Measured on a 4-core desktop, release build, 1280x720, 60 Hz:
 | Command ring overflow | 0 in stress tests |
 | UI thread wake-to-frame | <= 1.0 ms p99 |
 
-Budgets are enforced by `tests/bench_*.cpp` with generous CI margins. A budget
-regression fails the benchmark binary, not just the report.
+The budget constants live in `tests/bench_budget.h`; the table above is the
+promise and the header restates each row. The frame encode, Taitank layout, and
+coroutine resume rows are enforced by `tests/test_bench_frame.cpp`,
+`tests/test_bench_layout.cpp`, and `tests/test_bench_coroutine.cpp`. Each
+benchmark prints a stable `name=value` line with the measured value, the
+documented budget, the gated budget, the CI margin (5x, the top of the allowed
+2-5x window), and a pass/fail status.
+
+The table is a release-build claim, so `scripts/bench.sh` runs the benchmark
+binaries with the mcpp release profile and fails when a measurement exceeds the
+gated budget. A plain `mcpp test` builds the unoptimized dev profile: it still
+runs and reports the benchmarks, but prints `status=unoptimized` instead of
+failing, because -O0 timings are not comparable with release numbers. CI runs
+both: `scripts/test.sh` for correctness and `scripts/bench.sh` for the gate.
+
+`tests/bench_alloc.h` replaces the global allocation functions and asserts zero
+steady-state allocations on the frame encode/replay path and on the coroutine
+warm path, matching the "steady-state frame allocations | 0" row. Allocation
+counts are comparable in both profiles, so that check always applies. The SPSC
+and wake-to-frame rows stay design targets measured on demand because they need
+real hardware drivers; stress tests remain correctness checks and do not assert
+timing.
 
 ## 18. Testing
 
@@ -558,8 +609,9 @@ regression fails the benchmark binary, not just the report.
 - **Visual smoke:** offscreen 64x64 Tgfx surface; draw a known pattern; compare
   a small checksum, not a golden image, to stay backend-neutral.
 
-Tests are mcpp test binaries under `tests/`. Benchmarks live beside them and
-print a machine-readable line in addition to asserting.
+Tests are mcpp test binaries under `tests/`. Benchmarks live beside them, print
+a machine-readable line, and fail with a non-zero exit when the release-profile
+measurement exceeds the gated budget.
 
 ## 19. Roadmap
 
@@ -591,4 +643,8 @@ These are intentionally unresolved and will be settled with measurements:
 4. **Task error model.** `Task<T>` currently cannot carry an error. Callers can
    return `Result<T>` from a task. A future `Task<T, E>` is possible but not
    planned until a real use case appears.
+5. **DPI scaling.** v0.1 coordinates are physical device pixels (section 11).
+   Whether to introduce a logical-DIP layer at the embedder boundary, and how
+   to react to a DPI change at runtime, is deferred until the platform adapters
+   expose a scale factor.
 

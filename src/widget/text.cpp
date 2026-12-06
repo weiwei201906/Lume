@@ -22,12 +22,17 @@ Text::Text(std::string text, float font_size, Color color)
 }
 
 auto Text::SetText(std::string text) -> Text& {
+  // MarkNeedsLayout also bumps the scene generation, so the new string is
+  // painted on the next frame.
   text_ = std::move(text);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Text::SetColor(const Color& color) -> Text& {
+  if (color != color_) {
+    MarkPaintDirty();
+  }
   color_ = color;
   return *this;
 }

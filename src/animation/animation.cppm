@@ -106,7 +106,10 @@ inline auto AnimationController::Wait() -> AnimationAwaiter {
 class AnimationScheduler {
  public:
   void Add(std::shared_ptr<AnimationController> controller);
-  void Tick(std::chrono::nanoseconds delta);
+
+  // Returns true when at least one running controller advanced, which is the
+  // signal the UI loop uses to paint a frame for an active animation.
+  [[nodiscard]] auto Tick(std::chrono::nanoseconds delta) -> bool;
   void Clear();
 
   [[nodiscard]] auto Size() const noexcept -> std::size_t {

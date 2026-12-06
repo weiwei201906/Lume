@@ -11,7 +11,12 @@ struct Point {
   float x = 0.0F;
   float y = 0.0F;
 
-  friend constexpr auto operator==(const Point&, const Point&) -> bool = default;
+  // Written out instead of defaulted: GCC 16.2 can crash while importing a
+  // module that exports a defaulted comparison operator and a consumer TU
+  // actually uses it. See the note on Color::operator==.
+  friend constexpr auto operator==(const Point& left, const Point& right) -> bool {
+    return left.x == right.x && left.y == right.y;
+  }
 };
 
 enum class PointerAction : std::uint8_t {
@@ -63,7 +68,10 @@ struct Size {
   float width = 0.0F;
   float height = 0.0F;
 
-  friend constexpr auto operator==(const Size&, const Size&) -> bool = default;
+  // Same GCC 16.2 module-import workaround as Point.
+  friend constexpr auto operator==(const Size& left, const Size& right) -> bool {
+    return left.width == right.width && left.height == right.height;
+  }
 };
 
 struct Rect {
@@ -93,7 +101,11 @@ struct Rect {
     return point.x >= left && point.x < right && point.y >= top && point.y < bottom;
   }
 
-  friend constexpr auto operator==(const Rect&, const Rect&) -> bool = default;
+  // Same GCC 16.2 module-import workaround as Point.
+  friend constexpr auto operator==(const Rect& left, const Rect& right) -> bool {
+    return left.left == right.left && left.top == right.top && left.right == right.right &&
+           left.bottom == right.bottom;
+  }
 };
 
 struct Color {
@@ -118,7 +130,52 @@ struct Color {
     return Color{0.0F, 0.0F, 0.0F, 0.0F};
   }
 
-  friend constexpr auto operator==(const Color&, const Color&) -> bool = default;
+  // Written out instead of defaulted: GCC 16.2 can crash while importing a
+  // module that exports a defaulted comparison operator and a consumer TU
+  // actually uses it.
+  friend constexpr auto operator==(const Color& left, const Color& right) -> bool {
+    return left.red == right.red && left.green == right.green && left.blue == right.blue &&
+           left.alpha == right.alpha;
+  }
+};
+
+// An 8-bit-per-channel sRGB color packed into four bytes. Render commands store
+// this form instead of Color: the command stream stays small and the embedder
+// can build a backend color from the bytes directly, without clamping or
+// rounding the floats a second time. Widgets keep using Color; conversion
+// happens once when a command is recorded.
+struct Rgba8 {
+  std::uint8_t red = 0;
+  std::uint8_t green = 0;
+  std::uint8_t blue = 0;
+  std::uint8_t alpha = 255;
+
+  [[nodiscard]] static constexpr auto FromColor(const Color& color) noexcept -> Rgba8 {
+    return Rgba8{ToByte(color.red), ToByte(color.green), ToByte(color.blue), ToByte(color.alpha)};
+  }
+
+  [[nodiscard]] constexpr auto ToColor() const noexcept -> Color {
+    constexpr float kScale = 1.0F / 255.0F;
+    return Color{
+        static_cast<float>(red) * kScale,
+        static_cast<float>(green) * kScale,
+        static_cast<float>(blue) * kScale,
+        static_cast<float>(alpha) * kScale,
+    };
+  }
+
+  friend constexpr auto operator==(const Rgba8& left, const Rgba8& right) -> bool {
+    return left.red == right.red && left.green == right.green && left.blue == right.blue &&
+           left.alpha == right.alpha;
+  }
+
+ private:
+  // Rounds to the nearest 8-bit value; real-valued colors may exceed [0, 1]
+  // (tgfx allows HDR values), so clamp before quantizing.
+  [[nodiscard]] static constexpr auto ToByte(float value) noexcept -> std::uint8_t {
+    const float clamped = value < 0.0F ? 0.0F : (value > 1.0F ? 1.0F : value);
+    return static_cast<std::uint8_t>((clamped * 255.0F) + 0.5F);
+  }
 };
 
 }  // namespace lume

@@ -76,6 +76,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   auto next_frame = std::chrono::steady_clock::now();
   auto last_tick = next_frame;
   std::uint64_t frame_number = 0;
+  std::uint64_t frame_ticks = 0;
   auto viewport_width = static_cast<float>(config_->window_width);
   auto viewport_height = static_cast<float>(config_->window_height);
   stop_.store(false);
@@ -83,7 +84,6 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   // One frame is in flight at a time, so the command buffer and its capacity
   // are reused after the render thread presents the previous frame.
   auto frame = std::make_shared<Frame>();
-  frame->commands.reserve(config_->command_budget);
 
   std::shared_ptr<Widget> pointer_target;
   auto cancel_pointer = [](const std::shared_ptr<Widget>& target) {
@@ -131,6 +131,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     };
     while (render_thread.TryPopEvent(event)) {
       if (event.type == EngineEventType::kPointer) {
+        frame_governor_.RequestFrame();
         if (event.pointer.action == PointerAction::kMove) {
           // Coalesce consecutive moves inside one drain; down/up flush first
           // so their ordering relative to the move is preserved.
@@ -140,11 +141,13 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
         flush_move();
         dispatch_pointer(event.pointer);
       } else if (event.type == EngineEventType::kKey) {
+        frame_governor_.RequestFrame();
         flush_move();
         if (auto focused = Widget::Focused()) {
           (void)focused->OnKeyEvent(event.key);
         }
       } else if (event.type == EngineEventType::kResize) {
+        frame_governor_.RequestFrame();
         flush_move();
         viewport_width = static_cast<float>(event.width);
         viewport_height = static_cast<float>(event.height);
@@ -162,27 +165,51 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     flush_move();
   };
 
+  auto wait_for_next_frame = [&] {
+    next_frame += frame_interval;
+    const auto now = std::chrono::steady_clock::now();
+    if (next_frame > now) {
+      std::this_thread::sleep_until(next_frame);
+    } else {
+      next_frame = now;
+    }
+  };
+
+  // Run may be entered after a previous run of this instance; always present
+  // the initial scene once.
+  frame_governor_.RequestFrame();
+
   while (render_thread.Running() && !stop_.load()) {
     drain_events();
     NativeWindow::PumpMainThread();
-    if (config_->max_frames > 0 &&
-        frame_number >= static_cast<std::uint64_t>(config_->max_frames)) {
+    // Count ticks, not just painted frames, so a bounded run still terminates
+    // when an idle scene skips every frame.
+    if (config_->max_frames > 0 && frame_ticks >= static_cast<std::uint64_t>(config_->max_frames)) {
       break;
     }
+    ++frame_ticks;
 
     const auto tick_time = std::chrono::steady_clock::now();
-    animations_.Tick(std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time - last_tick));
+    const bool animation_advanced = animations_.Tick(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time - last_tick));
     last_tick = tick_time;
 
     coroutines_.BeginFrame(
         std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time.time_since_epoch()));
-    (void)coroutines_.RunReady(256);
+    const std::size_t coroutines_resumed = coroutines_.RunReady(256);
+    const std::uint64_t scene_generation = GlobalSceneGeneration().Value();
+
+    if (!frame_governor_.ShouldPaint(scene_generation, animation_advanced, coroutines_resumed)) {
+      // Nothing that affects the painted frame changed. Keep the loop paced but
+      // skip encoding, submitting, and blocking on a redundant frame.
+      frame_governor_.RecordSkipped();
+      wait_for_next_frame();
+      continue;
+    }
+
     root->Layout(viewport_width, viewport_height);
 
-    frame->commands.clear();
-    frame->text_used = 0;
-    frame->dropped_commands = 0;
-    frame->dropped_text_bytes = 0;
+    frame->BeginPass(config_->command_budget);
     frame->viewport = {viewport_width, viewport_height};
     frame->number = frame_number++;
     if (frame->number == 0) {
@@ -200,6 +227,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       std::this_thread::yield();
       continue;
     }
+    frame_governor_.RecordPainted(scene_generation);
 
     // Frame synchronization: do not build frame N+1 until frame N has been
     // presented by the render thread. Pump the platform main thread while
@@ -229,21 +257,16 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     }
 
     drain_events();
-
-    next_frame += frame_interval;
-    const auto now = std::chrono::steady_clock::now();
-    if (next_frame > now) {
-      std::this_thread::sleep_until(next_frame);
-    } else {
-      next_frame = now;
-    }
+    wait_for_next_frame();
   }
 
   render_thread.Stop();
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
   if (render_thread.DroppedEvents() > 0) {
+    // Only droppable events (pointer moves and frame notices) are counted here;
+    // control events either arrive or fail the engine.
     LOG(WARNING) << "engine dropped " << render_thread.DroppedEvents()
-                 << " events because the IPC event ring was full";
+                 << " droppable events because the event channel was full";
   }
   return 0;
 }

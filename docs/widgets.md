@@ -93,9 +93,32 @@ before painting. `Widget::Layout` skips a Taitank pass when no style changed and
 the viewport size is unchanged; a dirty child propagates through weak parent
 links to the root.
 
-The calendar example uses a 6 by 7 grid. Each row and cell sets
-`SetFlexBasis(0.0F)` so Taitank distributes equal widths independently of the
-day text, which keeps the columns aligned.
+A row of equal-width cells can use `SetFlexBasis(0.0F)` on every child so
+Taitank distributes widths independently of the text content.
+
+## Coordinates and high-DPI displays
+
+Widget geometry is expressed in **physical device pixels**. `SetWidth`,
+`SetHeight`, `SetMinWidth`, `SetMaxWidth`, `SetMinHeight`, `SetMaxHeight`,
+`SetPadding`, `SetMargin`, `SetFlexBasis`, and `font_size` values are device
+pixels; `Bounds()` and pointer event coordinates use the same space. There is
+no logical (DIP) unit in v0.1 and no implicit scale factor anywhere in the
+widget, layout, or paint path.
+
+The platform adapters agree on device pixels. On Windows the process is
+per-monitor DPI aware, so the OS sends raw client-area coordinates and does not
+bitmap-stretch the window. On macOS the embedder multiplies Cocoa points by the
+backing scale factor. X11 event coordinates are already device pixels. In all
+three cases a 1280x720 (device-pixel) window lays out at exactly 1280x720 widget
+pixels, which is what `tests/test_coordinate_units.cpp` checks.
+
+Known gap: Lume has no DPI scaling policy. It does not handle `WM_DPICHANGED`,
+does not relayout when the window moves to a display with a different scale
+factor, and does not expose a scale factor to applications. On a 150% display
+the UI is therefore physically smaller than a DIP-based UI. An application that
+needs scaling must multiply its own dimensions and font sizes for now; a future
+embedder-level logical-DIP layer can add scaling without changing the widget
+API.
 
 ## Painting
 
@@ -113,15 +136,5 @@ pointer leaves its bounds.
 
 Keyboard events are delivered only to the focused widget. A widget becomes
 focusable with `SetFocusable(true)` and requests focus with `RequestFocus()`.
-
-## Example
-
-`examples/calendar.cpp` is a calendar application with:
-
-- previous/next month buttons;
-- a Taitank 6 by 7 month grid;
-- today and selected-day highlighting;
-- a year text field with submit handling;
-- resize-aware layout and a dark title bar.
 
 

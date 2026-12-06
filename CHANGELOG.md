@@ -4,6 +4,21 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-06
+
+### Changed
+
+- Removed `examples/` and the `lume_calendar` binary; Lume is library-only.
+- Camera/units: widget, layout, pointer, and font-size values are physical
+  device pixels; high-DPI scaling remains a documented open decision.
+- Added embedder TextBlob cache, high-water frame buffers/arena, packed RGBA8
+  render commands, paint-dirty frame skipping, lossless control-event channel,
+  pointer-move coalescing, overflow counters, shared text baselines, and a
+  cache-line-separated SPSC ring.
+- clang-tidy now discovers all tracked sources; release benchmarks enforce the
+  documented budgets with a 5x margin and count steady-state allocations.
+- CD publishes namespaced mcpp assets and a normalized Form A descriptor.
+
 ## [0.1.2] - 2026-12-06
 
 ### Fixed

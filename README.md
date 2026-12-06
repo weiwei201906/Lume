@@ -17,7 +17,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.1.2](docs/release-notes/v0.1.2.md); the review backlog is tracked in
+[v0.1.3](docs/release-notes/v0.1.3.md); the review backlog is tracked in
 [docs/audit-2026-12-05.md](docs/audit-2026-12-05.md), backend build
 instructions are in [docs/backends.md](docs/backends.md), and package/consumer
 instructions are in [docs/packaging.md](docs/packaging.md).
@@ -43,7 +43,6 @@ The vertical slice is functional:
 - [x] UI coroutine scheduler with awaitable animation completion
 - [x] Tap/drag gesture detector with pointer capture
 - [x] Single-line text field with focus and keyboard editing
-- [x] Calendar example with a Taitank month grid
 - [x] Stress benchmarks for queues, frame encoding, coroutines, layout
 - [ ] Gesture arena and multi-pointer gestures
 - [ ] Offscreen render tests and frame-slot allocation
@@ -69,17 +68,19 @@ On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 ./scripts/tidy.sh               # clang-tidy gate
 ./scripts/format.sh --check     # formatting gate
 ./scripts/check-ascii.sh        # ASCII-only gate
+./scripts/bench.sh              # performance budget gate (release profile)
 ```
 
-Run the example for 120 frames:
+Run the package consumer check (builds the library, publishes a descriptor, and
+builds and runs a downstream consumer):
 
 ```bash
-mcpp run lume_calendar -- --max_frames=120
+./scripts/check-package.sh
 ```
 
-The example is a calendar: previous/next month, a Taitank month grid, today
-highlighting, and a year text field. See [docs/widgets.md](docs/widgets.md) for
-the widget API and [CHANGELOG.md](CHANGELOG.md) for the release history.
+Lume is a library package: applications import `lume` and own their window and
+widget tree. See [docs/widgets.md](docs/widgets.md) for the widget API and
+[CHANGELOG.md](CHANGELOG.md) for the release history.
 
 Runtime gflags are `target_fps`, `max_frames`, `render_queue_capacity`,
 `command_budget`, `event_queue_capacity`, and `font_path`. Window title and size
@@ -115,7 +116,6 @@ src/
   embedder/   native window and Tgfx integration
   app/        Application and run()
   lume.cppm   public root
-examples/     runnable calendar example
 tests/        smoke, correctness, stress, benchmark binaries
 docs/         architecture and design notes
 thirdparty/   git submodules and native build output
@@ -139,8 +139,9 @@ LUME_BACKEND=vulkan ./scripts/build-thirdparty.sh
 LUME_BACKEND=vulkan ./scripts/build.sh
 ```
 
-Both backends built and ran the calendar example locally on Windows with the
-MinGW toolchain. D3D12 needs the `dcomp` and `d3dcompiler` import libraries.
+Both backends were built and smoke-tested locally on Windows with the MinGW
+toolchain; the package consumer check exercises the library on native Linux.
+D3D12 needs the `dcomp` and `d3dcompiler` import libraries.
 The macOS Objective-C++ shell is in `platform/macos.mm` and remains
 experimental; see [docs/backends.md](docs/backends.md).
 
@@ -166,6 +167,7 @@ them to the GitHub release, and records a SHA-256 checksum. The generated
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
 
 
 

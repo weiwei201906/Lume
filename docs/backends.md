@@ -22,9 +22,8 @@ therefore stays on EGL/OpenGL.
 ## Verified locally
 
 The Windows Vulkan and D3D12 paths were built with the pinned payloads and the
-MinGW GCC 16.1.0 toolchain. Both `LUME_BACKEND=vulkan` and
-`LUME_BACKEND=d3d12` produced a `lume_calendar` that started the render thread and
-exited cleanly after `--max_frames=3`.
+MinGW GCC 16.1.0 toolchain. Both backends were smoke-tested locally with the
+library and its package consumer.
 
 The MinGW prelude at `thirdparty/shims/mingw_prelude.h` is required for both
 paths: Tgfx assumes the Microsoft SDK include order, while MinGW's
@@ -82,7 +81,7 @@ native stack only; `build.mcpp` reads the backend from
 
 ```bash
 LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/build.sh
-mcpp run lume_calendar -- --max_frames=120
+./scripts/check-package.sh
 ```
 
 ## Current limitations

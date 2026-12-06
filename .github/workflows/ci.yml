@@ -66,6 +66,8 @@ jobs:
         run: ./scripts/build.sh
       - name: Run tests
         run: ./scripts/test.sh
+      - name: Enforce performance budgets
+        run: ./scripts/bench.sh
       - name: Check mcpp package descriptor and consumer
         run: ./scripts/check-package.sh
 

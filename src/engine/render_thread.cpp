@@ -47,17 +47,95 @@ void RenderFrame(NativeWindow& window, const Frame& frame) {
   window.EndFrame();
 }
 
+constexpr std::size_t kDroppableEventCapacity = 32;
+
 }  // namespace
+
+EngineEventChannel::EngineEventChannel(std::size_t control_capacity, std::size_t droppable_capacity)
+    : controls_(control_capacity), droppables_(droppable_capacity) {}
+
+auto EngineEventChannel::IsMove(const EngineEvent& event) noexcept -> bool {
+  return event.type == EngineEventType::kPointer && event.pointer.action == PointerAction::kMove;
+}
+
+auto EngineEventChannel::PushDroppable(SequencedDroppable event) -> bool {
+  if (!droppables_.TryPush(event)) {
+    // Droppable events (pointer moves and frame notices) never displace a
+    // control event; the newest one is lost when the small ring is full.
+    dropped_events_.fetch_add(1, std::memory_order_relaxed);
+  }
+  return true;
+}
+
+auto EngineEventChannel::Push(EngineEvent event) -> bool {
+  const std::uint64_t sequence = next_sequence_++;
+  if (IsMove(event)) {
+    return PushDroppable(SequencedDroppable{sequence, EngineEventType::kPointer, event.pointer});
+  }
+  if (event.type == EngineEventType::kFramePresented) {
+    // Advisory notice: the frame semaphore already signals presentation.
+    return PushDroppable(SequencedDroppable{sequence, EngineEventType::kFramePresented, {}});
+  }
+
+  SequencedEvent sequenced;
+  sequenced.sequence = sequence;
+  sequenced.event = std::move(event);
+  if (controls_.TryPush(std::move(sequenced))) {
+    return true;
+  }
+  overflowed_.store(true, std::memory_order_release);
+  return false;
+}
+
+auto EngineEventChannel::Pop(EngineEvent& event) -> bool {
+  if (!has_staged_control_) {
+    has_staged_control_ = controls_.TryPop(staged_control_);
+  }
+  if (!has_staged_droppable_) {
+    has_staged_droppable_ = droppables_.TryPop(staged_droppable_);
+  }
+
+  if (has_staged_control_ &&
+      (!has_staged_droppable_ || staged_control_.sequence < staged_droppable_.sequence)) {
+    event = std::move(staged_control_.event);
+    has_staged_control_ = false;
+    return true;
+  }
+  if (has_staged_droppable_) {
+    event = EngineEvent{};
+    event.type = staged_droppable_.type;
+    event.pointer = staged_droppable_.pointer;
+    has_staged_droppable_ = false;
+    return true;
+  }
+  if (overflowed_.load(std::memory_order_acquire) && !overflow_reported_) {
+    overflow_reported_ = true;
+    event = EngineEvent{};
+    event.type = EngineEventType::kError;
+    event.message.assign(OverflowMessage());
+    return true;
+  }
+  return false;
+}
+
+auto EngineEventChannel::DroppedEvents() const noexcept -> std::uint64_t {
+  return dropped_events_.load(std::memory_order_relaxed);
+}
+
+auto EngineEventChannel::Overflowed() const noexcept -> bool {
+  return overflowed_.load(std::memory_order_acquire);
+}
 
 struct RenderThread::Impl {
   explicit Impl(std::shared_ptr<const Config> config)
       : config(config == nullptr ? std::make_shared<const Config>() : std::move(config)),
         frames(this->config->command_capacity),
-        events(this->config->event_capacity) {}
+        events(this->config->event_capacity, kDroppableEventCapacity) {}
 
   void Run(std::promise<bool> ready);
   auto Apply(EngineCommand command) -> bool;
   void PushEvent(EngineEvent event);
+  void FailOnEventOverflow();
   void Publish(EngineEventType type, std::uint64_t frame_number);
   void PublishError(std::string message);
   void PublishPointer(const PointerEvent& pointer);
@@ -67,7 +145,7 @@ struct RenderThread::Impl {
   std::shared_ptr<const Config> config;
   NativeWindow window;
   SpscRingQueue<std::shared_ptr<Frame>> frames;
-  SpscRingQueue<EngineEvent> events;
+  EngineEventChannel events;
   Semaphore frame_submitted;
   Semaphore frame_presented;
   EngineStateMachine state_machine;
@@ -75,8 +153,8 @@ struct RenderThread::Impl {
   std::atomic<EngineState> state{EngineState::kCreated};
   std::atomic<bool> running{false};
   std::atomic<bool> stop{false};
+  std::atomic<bool> event_overflow{false};
   std::atomic<std::uint64_t> frames_presented{0};
-  std::atomic<std::uint64_t> dropped_events{0};
   int last_width = 0;
   int last_height = 0;
 };
@@ -92,9 +170,26 @@ auto RenderThread::Impl::Apply(EngineCommand command) -> bool {
 }
 
 void RenderThread::Impl::PushEvent(EngineEvent event) {
-  if (!events.TryPush(std::move(event))) {
-    dropped_events.fetch_add(1, std::memory_order_relaxed);
+  if (!events.Push(std::move(event))) {
+    FailOnEventOverflow();
   }
+}
+
+void RenderThread::Impl::FailOnEventOverflow() {
+  if (event_overflow.exchange(true)) {
+    return;
+  }
+  // Do not silently drop a control event: the event channel cannot deliver it,
+  // so the engine fails closed and the UI thread is told through the channel's
+  // synthesized kError.
+  LOG(ERROR) << "engine control event queue is full; failing the engine instead of dropping a "
+                "control event";
+  (void)Apply(EngineCommand::kFault);
+  stop.store(true);
+  // Wake the UI thread if it is blocked on a frame this thread will no longer
+  // present.
+  frame_presented.Release();
+  frame_submitted.Release();
 }
 
 void RenderThread::Impl::Publish(EngineEventType type, std::uint64_t frame_number) {
@@ -216,9 +311,10 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
   if (state_machine.State() == EngineState::kStopping) {
     (void)Apply(EngineCommand::kFinish);
   }
-  const std::uint64_t dropped = dropped_events.load(std::memory_order_relaxed);
+  const std::uint64_t dropped = events.DroppedEvents();
   if (dropped > 0) {
-    LOG(WARNING) << "render thread dropped " << dropped << " engine events";
+    LOG(WARNING) << "render thread dropped " << dropped
+                 << " droppable engine events (pointer moves or frame notices)";
   }
   running.store(false);
   Publish(EngineEventType::kStopped, frames_presented.load());
@@ -276,7 +372,7 @@ auto RenderThread::WaitFrame(std::chrono::milliseconds timeout) -> bool {
 }
 
 auto RenderThread::TryPopEvent(EngineEvent& event) -> bool {
-  return impl_->events.TryPop(event);
+  return impl_->events.Pop(event);
 }
 
 auto RenderThread::Running() const noexcept -> bool {
@@ -284,7 +380,7 @@ auto RenderThread::Running() const noexcept -> bool {
 }
 
 auto RenderThread::DroppedEvents() const noexcept -> std::uint64_t {
-  return impl_->dropped_events.load(std::memory_order_relaxed);
+  return impl_->events.DroppedEvents();
 }
 
 }  // namespace lume

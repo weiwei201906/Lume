@@ -22,7 +22,9 @@ enum class RenderCommandType : std::uint8_t {
 struct RenderCommand {
   RenderCommandType type = RenderCommandType::kRect;
   Rect rect;
-  Color color;
+  // Packed 8-bit sRGB. Widgets convert once when recording the command and the
+  // embedder builds its backend color from these bytes directly.
+  Rgba8 color;
 
   union {
     float radius;
@@ -40,18 +42,81 @@ struct Frame {
   Size viewport;
   std::vector<RenderCommand> commands;
 
+  // The command buffer and the text arena start at a small floor and grow to
+  // the high-water mark the frame actually reaches, so an idle frame does not
+  // reserve the full Config::command_budget or a fixed 64 KiB text arena.
+  // Reusing one Frame after warm-up keeps steady-state painting allocation-free.
+  static constexpr std::size_t kCommandFloor = 1024;
+  static constexpr std::size_t kTextArenaFloor = 4 * 1024;
+  // Old fixed arena size; the arena may grow up to this cap but starts small.
+  static constexpr std::size_t kTextArenaCap = 64 * 1024;
+  // Matches Config::command_budget; BeginPass replaces it with the configured
+  // budget before painting.
+  static constexpr std::size_t kCommandBudgetDefault = 16 * 1024;
+
   // Text is copied into a per-frame arena; no per-command heap allocation and
-  // no dependency on widget string lifetime across threads.
-  static constexpr std::size_t kTextArenaSize = 64 * 1024;
-  std::array<char, kTextArenaSize> text_arena{};
+  // no dependency on widget string lifetime across threads. Render commands
+  // point into this buffer, so it may only grow between paint passes.
+  std::vector<char> text_arena = std::vector<char>(kTextArenaFloor);
   std::size_t text_used = 0;
+  std::size_t text_high_water = 0;
+  std::size_t command_budget = kCommandBudgetDefault;
   std::size_t dropped_commands = 0;
   std::size_t dropped_text_bytes = 0;
+
+  // Starts a paint pass. The caller must not invoke this while the frame is in
+  // flight: growing the arena would invalidate the previous frame's text views.
+  // Reserves the command floor within the budget and grows the arena to the
+  // high-water mark recorded by the previous EndPass.
+  void BeginPass(std::size_t budget) {
+    command_budget = budget;
+    commands.clear();
+    text_used = 0;
+    dropped_commands = 0;
+    dropped_text_bytes = 0;
+    const std::size_t command_target = std::min(command_budget, kCommandFloor);
+    if (commands.capacity() < command_target) {
+      commands.reserve(command_target);
+    }
+    PrepareArena();
+  }
+
+  // Records the high-water marks of the pass that just finished. Dropped text
+  // is included so a frame that overflowed the arena sizes it for next time.
+  void EndPass() noexcept {
+    const std::size_t requested = text_used + dropped_text_bytes;
+    if (requested > text_high_water) {
+      text_high_water = requested;
+    }
+  }
+
+  // Grows the arena to the last pass's high-water mark, capped by
+  // kTextArenaCap. Called by BeginPass and by PaintContext construction so a
+  // frame reused through the public painting API still adapts.
+  void PrepareArena() {
+    if (text_high_water <= text_arena.size()) {
+      return;
+    }
+    text_arena.resize(std::min(text_high_water, kTextArenaCap));
+  }
 };
 
 class PaintContext {
  public:
-  explicit PaintContext(Frame& frame) noexcept : frame_(&frame) {}
+  explicit PaintContext(Frame& frame) : frame_(&frame) {
+    // Grow between passes only; commands recorded by the caller for this pass
+    // are never invalidated because the arena only changes here.
+    frame_->PrepareArena();
+  }
+
+  ~PaintContext() {
+    frame_->EndPass();
+  }
+
+  PaintContext(const PaintContext&) = delete;
+  PaintContext& operator=(const PaintContext&) = delete;
+  PaintContext(PaintContext&&) = delete;
+  PaintContext& operator=(PaintContext&&) = delete;
 
   [[nodiscard]] auto Visible(const Rect& rect) const noexcept -> bool {
     return rect.right > 0.0F && rect.bottom > 0.0F && rect.left < frame_->viewport.width &&
@@ -59,13 +124,7 @@ class PaintContext {
   }
 
   void DrawRect(const Rect& rect, const Color& color) {
-    // Rects dominate the command stream, so this append stays on the direct
-    // push_back path instead of going through the Push helper below.
-    if (frame_->commands.size() >= frame_->commands.capacity()) {
-      ++frame_->dropped_commands;
-      return;
-    }
-    frame_->commands.push_back(RenderCommand{RenderCommandType::kRect, rect, color});
+    Push(RenderCommand{RenderCommandType::kRect, rect, Rgba8::FromColor(color)});
   }
 
   void Save() {
@@ -87,13 +146,14 @@ class PaintContext {
     RenderCommand command;
     command.type = RenderCommandType::kRRect;
     command.rect = rect;
-    command.color = color;
+    command.color = Rgba8::FromColor(color);
     command.radius = radius;
     Push(std::move(command));
   }
 
   void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
-    if (frame_->text_used + text.size() > Frame::kTextArenaSize) {
+    if (frame_->text_used > frame_->text_arena.size() ||
+        text.size() > frame_->text_arena.size() - frame_->text_used) {
       frame_->dropped_text_bytes += text.size();
       return;
     }
@@ -105,18 +165,25 @@ class PaintContext {
     command.rect.left = origin.x;
     command.rect.top = origin.y;
     command.font_size = font_size;
-    command.color = color;
+    command.color = Rgba8::FromColor(color);
     frame_->text_used += text.size();
     Push(std::move(command));
   }
 
  private:
-  // Appends one fully initialized command. The command vector must keep its
-  // reserved capacity for the whole frame, which the caller guarantees.
+  // Appends one fully initialized command, doubling the command buffer when it
+  // is full until the configured budget is reached. Dropping past the budget
+  // keeps the render thread's replay time bounded.
   void Push(RenderCommand&& command) {
     if (frame_->commands.size() >= frame_->commands.capacity()) {
-      ++frame_->dropped_commands;
-      return;
+      const std::size_t capacity = frame_->commands.capacity();
+      if (capacity >= frame_->command_budget) {
+        ++frame_->dropped_commands;
+        return;
+      }
+      std::size_t next = capacity == 0 ? Frame::kCommandFloor : capacity * 2;
+      next = std::min(next, frame_->command_budget);
+      frame_->commands.reserve(next);
     }
     frame_->commands.push_back(std::move(command));
   }

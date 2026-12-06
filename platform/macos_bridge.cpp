@@ -14,6 +14,9 @@ module lume.embedder;
 
 #include "platform.h"
 
+// The factory symbol is a C ABI name shared with platform/macos.mm, so the
+// Google-style function naming policy does not apply to it.
+// NOLINTBEGIN(readability-identifier-naming)
 extern "C" auto lume_create_macos_window() -> void*;
 
 namespace lume::detail {
@@ -23,3 +26,5 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
 }
 
 }  // namespace lume::detail
+
+// NOLINTEND(readability-identifier-naming)

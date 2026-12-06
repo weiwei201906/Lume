@@ -95,7 +95,10 @@ auto TextField::OnPointerEvent(const PointerEvent& event) -> bool {
   const Point point{event.x, event.y};
   if (event.action == PointerAction::kDown && Bounds().Contains(point)) {
     RequestFocus();
-    cursor_ = text_.size();
+    if (cursor_ != text_.size()) {
+      cursor_ = text_.size();
+      MarkPaintDirty();
+    }
     return true;
   }
   if (event.action == PointerAction::kUp) {
@@ -136,12 +139,22 @@ auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
         NotifyChanged();
       }
       return true;
-    case KeyCode::kLeft:
-      cursor_ = PreviousBoundary(text_, cursor_);
+    case KeyCode::kLeft: {
+      const std::size_t previous = PreviousBoundary(text_, cursor_);
+      if (previous != cursor_) {
+        cursor_ = previous;
+        MarkPaintDirty();
+      }
       return true;
-    case KeyCode::kRight:
-      cursor_ = NextBoundary(text_, cursor_);
+    }
+    case KeyCode::kRight: {
+      const std::size_t next = NextBoundary(text_, cursor_);
+      if (next != cursor_) {
+        cursor_ = next;
+        MarkPaintDirty();
+      }
       return true;
+    }
     case KeyCode::kEnter:
       if (on_submit_) {
         on_submit_(text_);
