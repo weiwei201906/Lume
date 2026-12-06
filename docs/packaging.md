@@ -499,8 +499,15 @@ Windows/MinGW, GCC 16.1.0, and the OpenGL install tree:
   cloned and configured.
 - Backend marker files in the local trees: `thirdparty/_install` is
   `opengl`, `_install-vulkan` is `vulkan`, `_install-d3d12` is `d3d12`.
+- Fresh consumer smoke test: `mcpp new calendar`, a `[dependencies] lume =
+  { path = ... }` entry pointing at the **v0.1.1 release tarball**, then
+  `mcpp build`: exit 0. Running `calendar.exe --max_frames=3` against the
+  D3D12 install tree: exit 0 and the render thread started at 1100x760. The
+  native tree was supplied through `LUME_THIRDPARTY_DIR` and
+  `LUME_INSTALL_DIR`.
 
-Not verified here: publishing to an index, downloading the GitHub release
-asset, fetching the public GitHub git URL, and any macOS or Vulkan/D3D12 build.
-The Vulkan and D3D12 build and run results are the ones recorded in the
-[v0.1.1 release notes](release-notes/v0.1.1.md) and [backends.md](backends.md).
+Not verified here: publishing to an index, fetching the public GitHub git URL,
+and any macOS build. The release asset itself was downloaded and used for the
+consumer smoke test above. The Vulkan and D3D12 build and run results are the
+ones recorded in the [v0.1.1 release notes](release-notes/v0.1.1.md) and
+[backends.md](backends.md).
