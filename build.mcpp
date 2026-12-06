@@ -13,7 +13,6 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <vector>
 
 namespace {
 
@@ -28,7 +27,7 @@ auto FindThirdpartyRoot(const std::filesystem::path& project_root) -> std::files
     return std::filesystem::path{override_dir};
   }
 
-  const std::filesystem::path parent = project_root.parent_path();
+  std::filesystem::path parent = project_root.parent_path();
   if (parent.filename() == "thirdparty" &&
       std::filesystem::exists(parent / "tgfx" / "include")) {
     return parent;
@@ -93,7 +92,7 @@ auto main() -> int {
   // Taitank is small and has no generated configuration; compile it directly
   // as part of the Lume library instead of keeping a second build target.
   const std::filesystem::path taitank_src = [&] {
-    const std::filesystem::path nested = thirdparty / "taitank" / "src";
+    std::filesystem::path nested = thirdparty / "taitank" / "src";
     if (std::filesystem::exists(nested / "taitank.h")) {
       return nested;
     }
@@ -112,7 +111,7 @@ auto main() -> int {
   std::filesystem::path platform_source = project_root / "platform" / "stub.cpp";
 #ifdef _WIN32
   platform_source = project_root / "platform" / "win32.cpp";
-#elif defined(__linux__)
+#elifdef __linux__
   platform_source = project_root / "platform" / "linux.cpp";
 #elif defined(__APPLE__)
   platform_source = project_root / "platform" / "macos_bridge.cpp";
