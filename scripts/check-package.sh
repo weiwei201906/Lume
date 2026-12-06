@@ -5,6 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON="${PYTHON:-python3}"
 cd "$ROOT"
 
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -13,7 +14,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
   exit 1
 fi
 
-VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"))["package"]["version"])')"
+VERSION="$("$PYTHON" -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"))["package"]["version"])')"
 INSTALL_DIR="${LUME_INSTALL_DIR:-$ROOT/thirdparty/_install}"
 THIRDPARTY_DIR="${LUME_THIRDPARTY_DIR:-$ROOT/thirdparty}"
 
@@ -41,7 +42,7 @@ if [[ ! -f "$TARBALL" ]]; then
 fi
 
 echo "== package: Form A descriptor =="
-python3 "$ROOT/scripts/emit-xpkg.py" \
+"$PYTHON" "$ROOT/scripts/emit-xpkg.py" \
   --manifest "$ROOT/mcpp.toml" \
   --tarball "$TARBALL" \
   --output "$TMP/weiwei201906.lume.lua"
