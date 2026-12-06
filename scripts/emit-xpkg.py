@@ -25,6 +25,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--tarball", type=Path, required=True)
+    parser.add_argument("--asset", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -36,8 +37,9 @@ def main() -> int:
     description = package["description"]
     license_id = package["license"]
 
-    asset = f"{namespace}.{name}-{version}.tar.gz"
+    asset = args.asset
     url = f"{repo}/releases/download/v{version}/{asset}"
+    autoupdate_asset = asset.replace(version, "${version}")
     digest = sha256(args.tarball)
 
     text = f"""-- Form A: the release archive contains the native Lume manifest.
@@ -53,7 +55,7 @@ package = {{
     extensions = {{
         autoupdate = {{
             tag = "v${{version}}",
-            url = "{repo}/releases/download/v${{version}}/{namespace}.{name}-${{version}}.tar.gz",
+            url = "{repo}/releases/download/v${{version}}/{autoupdate_asset}",
         }},
     }},
 
