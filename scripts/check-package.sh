@@ -53,6 +53,10 @@ mcpp xpkg parse --all-os "$TMP/weiwei201906.lume.lua"
 
 echo "== package: downstream consumer =="
 CONSUMER="$TMP/consumer"
+DEP_PATH="$ROOT"
+if command -v cygpath >/dev/null 2>&1; then
+  DEP_PATH="$(cygpath -m "$ROOT")"
+fi
 mkdir -p "$CONSUMER/src"
 cat >"$CONSUMER/mcpp.toml" <<EOF
 [package]
@@ -61,7 +65,7 @@ version = "0.0.0"
 standard = "c++23"
 
 [dependencies]
-weiwei201906.lume = { path = "$ROOT" }
+weiwei201906.lume = { path = "$DEP_PATH" }
 EOF
 cat >"$CONSUMER/src/main.cpp" <<'EOF'
 import std;
