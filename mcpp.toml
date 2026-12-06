@@ -1,5 +1,6 @@
 [package]
 name        = "lume"
+namespace   = "weiwei201906"
 version     = "0.1.1"
 description = "A modular C++23 UI framework with a Flutter-like layered architecture"
 license     = "GPL-3.0-or-later"
