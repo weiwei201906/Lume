@@ -17,7 +17,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.1.4](docs/release-notes/v0.1.4.md); the review backlog is tracked in
+[v0.1.5](docs/release-notes/v0.1.5.md); the review backlog is tracked in
 [docs/audit-2026-12-05.md](docs/audit-2026-12-05.md), backend build
 instructions are in [docs/backends.md](docs/backends.md), and package/consumer
 instructions are in [docs/packaging.md](docs/packaging.md).
@@ -167,6 +167,7 @@ them to the GitHub release, and records a SHA-256 checksum. The generated
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
 
 
 

@@ -4,6 +4,15 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-12-06
+
+### Changed
+
+- Remaining `#elif defined(...)` branches use C++23 `#elifdef`.
+- `build.mcpp` drops an unused include and keeps mutable filesystem paths
+  where `filename()` requires them.
+- No API, behavior, or module-list change.
+
 ## [0.1.4] - 2026-12-06
 
 ### Changed
