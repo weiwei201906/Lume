@@ -154,7 +154,7 @@ With mcpp 2026.10.24.1 this command was verified to:
 - require a clean git working tree; `--allow-dirty` skips that check;
 - archive the committed `HEAD` tree with `git archive`. Uncommitted changes are
   not included even with `--allow-dirty`, so commit the version bump first;
-- write `target/dist/lume-0.1.1.tar.gz` and `target/dist/lume.lua`;
+- write `target/dist/weiwei201906.lume-0.1.1.tar.gz` and `target/dist/weiwei201906.lume.lua`;
 - print the archive's SHA-256 and the next steps (tag the commit, upload the
   tarball to a GitHub release, open a `mcpp-index` pull request);
 - exit 0 without uploading anything.
@@ -168,7 +168,7 @@ The emitted descriptor maps all three platforms (`linux`, `macosx`, `windows`)
 to the same source archive:
 
 ```text
-https://github.com/weiwei201906/Lume/releases/download/v0.1.1/lume-0.1.1.tar.gz
+https://github.com/weiwei201906/Lume/releases/download/v0.1.1/weiwei201906.lume-0.1.1.tar.gz
 ```
 
 The descriptor's `sha256` is the hash of the archive built from the committed
@@ -184,7 +184,7 @@ archive alone. Take the native tree from a git checkout or point at a prebuilt
 install tree (see [Backend builds](#backend-builds)):
 
 ```bash
-tar -xzf lume-0.1.1.tar.gz
+tar -xzf weiwei201906.lume-0.1.1.tar.gz
 cd lume-0.1.1
 export LUME_THIRDPARTY_DIR=/path/to/Lume/thirdparty
 export LUME_INSTALL_DIR=/path/to/Lume/thirdparty/_install
@@ -223,7 +223,7 @@ illustrative here and is not used by this release.
 
 `mcpp.toml` declares no namespace, so the package resolves under mcpp's default
 namespace `mcpplibs`. `mcpp add` looks the package up as `(mcpplibs, lume)`, and
-the index descriptor the dry run emits is the file `pkgs/l/lume.lua` of
+the index descriptor the dry run emits is the file `pkgs/w/weiwei201906.lume.lua` of
 `mcpp-index`, which matches that identity.
 
 ### From a package index
@@ -458,17 +458,17 @@ LUME_INSTALL_DIR=thirdparty/_install-metal ./scripts/build.sh
       v0.1.1 release notes record exit 0 for both).
 - [ ] Commit everything and confirm `git status --porcelain` is empty;
       `mcpp publish --dry-run` refuses a dirty tree.
-- [ ] Run `mcpp publish --dry-run`, keep `target/dist/lume-0.1.1.tar.gz` and
-      `target/dist/lume.lua`, and record the printed SHA-256.
+- [ ] Run `mcpp publish --dry-run`, keep `target/dist/weiwei201906.lume-0.1.1.tar.gz` and
+      `target/dist/weiwei201906.lume.lua`, and record the printed SHA-256.
 - [ ] Extract the tarball and build it against the native tree
       (`LUME_THIRDPARTY_DIR`, `LUME_INSTALL_DIR`), then
       `mcpp run lume_calendar -- --max_frames=120`.
 - [ ] Tag and push the release commit:
       `git tag -a v0.1.1 -m "v0.1.1"` and `git push --tags`.
-- [ ] Attach `target/dist/lume-0.1.1.tar.gz` to the GitHub release at
+- [ ] Attach `target/dist/weiwei201906.lume-0.1.1.tar.gz` to the GitHub release at
       `https://github.com/weiwei201906/Lume/releases/new?tag=v0.1.1`.
-- [ ] Open a pull request to `mcpp-index` adding `pkgs/l/lume.lua` with the
-      contents of `target/dist/lume.lua`.
+- [ ] Open a pull request to `mcpp-index` adding `pkgs/w/weiwei201906.lume.lua` with the
+      contents of `target/dist/weiwei201906.lume.lua`.
 
 ## Verification status
 
@@ -476,7 +476,7 @@ The verified commands in this page were exercised with mcpp 2026.10.24.1 on
 Windows/MinGW, GCC 16.1.0, and the OpenGL install tree:
 
 - `mcpp publish --dry-run` in a clean copy of the tree: exit 0, and it wrote
-  `target/dist/lume-0.1.1.tar.gz` plus `target/dist/lume.lua`.
+  `target/dist/weiwei201906.lume-0.1.1.tar.gz` plus `target/dist/weiwei201906.lume.lua`.
 - Archive contents: the tracked tree at `HEAD` (`.github/`, `docs/`,
   `scripts/`, `src/`, `tests/`, `platform/`, `examples/`, the Lume-owned files
   under `thirdparty/`, `LICENSE`, `README.md`, `CHANGELOG.md`, `.gitmodules`);
@@ -515,3 +515,4 @@ and any macOS build. The release asset itself was downloaded and used for the
 consumer smoke test above. The Vulkan and D3D12 build and run results are the
 ones recorded in the [v0.1.1 release notes](release-notes/v0.1.1.md) and
 [backends.md](backends.md).
+
