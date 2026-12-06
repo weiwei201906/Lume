@@ -40,4 +40,3 @@ inline constexpr std::array<std::string_view, 6> kDefaultFontCandidates = {
 auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config>;
 
 }  // namespace lume
-
