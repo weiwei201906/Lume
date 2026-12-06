@@ -17,10 +17,10 @@ VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"
 INSTALL_DIR="${LUME_INSTALL_DIR:-$ROOT/thirdparty/_install}"
 THIRDPARTY_DIR="${LUME_THIRDPARTY_DIR:-$ROOT/thirdparty}"
 
-if [[ ! -f "$INSTALL_DIR/lib/libtgfx.a" ]]; then
-  TGFX_LIB="$(find "$INSTALL_DIR" -name 'libtgfx.a' -print -quit 2>/dev/null || true)"
+if [[ ! -f "$INSTALL_DIR/lib/tgfx.a" ]]; then
+  TGFX_LIB="$(find "$INSTALL_DIR" -name 'tgfx.a' -print -quit 2>/dev/null || true)"
   if [[ -z "$TGFX_LIB" ]]; then
-    echo "native install tree is missing libtgfx.a under: $INSTALL_DIR" >&2
+    echo "native install tree is missing tgfx.a under: $INSTALL_DIR" >&2
     exit 1
   fi
 fi
