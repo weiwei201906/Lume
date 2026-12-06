@@ -12,6 +12,22 @@ struct TextMetrics {
   float ascent = 0.0F;
 };
 
+// Top-aligned text uses the font ascent as its baseline. Centered text places
+// the measured line box in the middle of the available height first, then adds
+// the ascent. All widgets use these helpers so baseline placement has one
+// definition.
+[[nodiscard]] inline auto TopTextBaseline(const TextMetrics& metrics) noexcept -> float {
+  return metrics.ascent;
+}
+
+[[nodiscard]] inline auto CenteredTextBaseline(const TextMetrics& metrics,
+                                               float box_height) noexcept -> float {
+  if (box_height <= 0.0F) {
+    return metrics.ascent;
+  }
+  return (box_height - metrics.height) * 0.5F + metrics.ascent;
+}
+
 class FontMetrics {
  public:
   static auto Instance() -> FontMetrics&;

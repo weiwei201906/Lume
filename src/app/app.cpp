@@ -122,26 +122,44 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
 
   auto drain_events = [&] {
     EngineEvent event;
+    std::optional<PointerEvent> pending_move;
+    auto flush_move = [&] {
+      if (pending_move.has_value()) {
+        dispatch_pointer(*pending_move);
+        pending_move.reset();
+      }
+    };
     while (render_thread.TryPopEvent(event)) {
       if (event.type == EngineEventType::kPointer) {
+        if (event.pointer.action == PointerAction::kMove) {
+          // Coalesce consecutive moves inside one drain; down/up flush first
+          // so their ordering relative to the move is preserved.
+          pending_move = event.pointer;
+          continue;
+        }
+        flush_move();
         dispatch_pointer(event.pointer);
       } else if (event.type == EngineEventType::kKey) {
+        flush_move();
         if (auto focused = Widget::Focused()) {
           (void)focused->OnKeyEvent(event.key);
         }
       } else if (event.type == EngineEventType::kResize) {
+        flush_move();
         viewport_width = static_cast<float>(event.width);
         viewport_height = static_cast<float>(event.height);
         root->SetWidth(viewport_width);
         root->SetHeight(viewport_height);
         root->Layout(viewport_width, viewport_height);
       } else if (event.type == EngineEventType::kStopped || event.type == EngineEventType::kError) {
+        flush_move();
         if (event.type == EngineEventType::kError) {
           LOG(ERROR) << "engine error: " << event.message;
         }
         stop_.store(true);
       }
     }
+    flush_move();
   };
 
   while (render_thread.Running() && !stop_.load()) {
@@ -163,6 +181,8 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
 
     frame->commands.clear();
     frame->text_used = 0;
+    frame->dropped_commands = 0;
+    frame->dropped_text_bytes = 0;
     frame->viewport = {viewport_width, viewport_height};
     frame->number = frame_number++;
     if (frame->number == 0) {
@@ -170,6 +190,10 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     }
     PaintContext context(*frame);
     root->PaintTree(context);
+    if (frame->dropped_commands > 0 || frame->dropped_text_bytes > 0) {
+      LOG(WARNING) << "frame " << frame->number << " dropped " << frame->dropped_commands
+                   << " commands and " << frame->dropped_text_bytes << " text bytes";
+    }
 
     if (!render_thread.Submit(frame)) {
       NativeWindow::PumpMainThread();
@@ -195,11 +219,13 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       if (!render_thread.Running()) {
         break;
       }
-      // The render thread still owns the submitted frame. Retire it and build
-      // the next frame in a fresh buffer instead of mutating in-flight data.
-      frame = std::make_shared<Frame>();
-      frame->commands.reserve(config_->command_budget);
-      continue;
+      // The render thread still owns the submitted frame. Do not allocate a
+      // replacement frame: that breaks the one-frame-in-flight invariant and
+      // lets a stalled renderer balloon queued frames. Treat the miss as a
+      // fatal presentation timeout so the caller sees a bounded failure.
+      LOG(ERROR) << "render thread missed the frame presentation deadline";
+      stop_.store(true);
+      break;
     }
 
     drain_events();

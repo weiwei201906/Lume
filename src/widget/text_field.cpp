@@ -182,8 +182,9 @@ void TextField::Paint(PaintContext& context) const {
   }
 
   const float text_x = Bounds().left + 12.0F;
-  const float text_y = Bounds().top + (Bounds().Height() + font_size_ * 0.7F) * 0.5F;
   const std::string_view shown = text_.empty() ? std::string_view{placeholder_} : text_;
+  const TextMetrics text_metrics = FontMetrics::Instance().Measure(shown, font_size_);
+  const float text_y = Bounds().top + CenteredTextBaseline(text_metrics, Bounds().Height());
   const Color color =
       text_.empty() ? Color::FromRgba8(110, 118, 132) : Color::FromRgba8(235, 238, 245);
   context.DrawText(shown, {text_x, text_y}, font_size_, color);

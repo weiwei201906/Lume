@@ -95,6 +95,12 @@ class SpscRingQueue {
  private:
   static constexpr std::size_t kCacheLine = 64;
 
+  // Read-only after construction. Keep these off both the producer and
+  // consumer index cache lines.
+  alignas(kCacheLine) std::size_t capacity_ = 0;
+  alignas(kCacheLine) std::size_t mask_ = 0;
+  alignas(kCacheLine) T* slots_ = nullptr;
+
   // Producer-owned cache line.
   alignas(kCacheLine) std::atomic<std::size_t> head_{0};
   alignas(kCacheLine) std::size_t cached_tail_{0};
@@ -102,10 +108,6 @@ class SpscRingQueue {
   // Consumer-owned cache line.
   alignas(kCacheLine) std::atomic<std::size_t> tail_{0};
   alignas(kCacheLine) std::size_t cached_head_{0};
-
-  std::size_t capacity_ = 0;
-  std::size_t mask_ = 0;
-  T* slots_ = nullptr;
 };
 
 }  // namespace lume

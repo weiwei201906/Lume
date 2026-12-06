@@ -17,7 +17,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.1.1](docs/release-notes/v0.1.1.md); the review backlog is tracked in
+[v0.1.2](docs/release-notes/v0.1.2.md); the review backlog is tracked in
 [docs/audit-2026-12-05.md](docs/audit-2026-12-05.md), backend build
 instructions are in [docs/backends.md](docs/backends.md), and package/consumer
 instructions are in [docs/packaging.md](docs/packaging.md).
@@ -130,7 +130,7 @@ The backend is selected when the native thirdparty is configured:
 LUME_BACKEND=opengl ./scripts/build-thirdparty.sh
 ```
 
-`opengl` is the CI-verified default on Windows (WGL) and Linux (EGL/X11).
+`opengl` is the default backend; Linux (EGL/X11) is CI-tested, while Windows (WGL) is verified locally.
 Windows Vulkan and D3D12 are available through the pinned payload bootstrap:
 
 ```bash
@@ -166,5 +166,7 @@ them to the GitHub release, and records a SHA-256 checksum. The generated
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+
 
 

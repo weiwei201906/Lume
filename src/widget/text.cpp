@@ -35,9 +35,10 @@ auto Text::SetColor(const Color& color) -> Text& {
 void Text::Paint(PaintContext& context) const {
   Widget::Paint(context);
   const Rect& bounds = Bounds();
+  const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
   Color color = color_;
   color.alpha *= Opacity();
-  context.DrawText(text_, {bounds.left, bounds.top + font_size_}, font_size_, color);
+  context.DrawText(text_, {bounds.left, bounds.top + TopTextBaseline(metrics)}, font_size_, color);
 }
 
 auto Text::Measure(float /*max_width*/, float /*max_height*/) const -> Size {

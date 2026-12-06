@@ -1,7 +1,7 @@
 [package]
 name        = "lume"
 namespace   = "weiwei201906"
-version     = "0.1.1"
+version     = "0.1.2"
 description = "A modular C++23 UI framework with a Flutter-like layered architecture"
 license     = "GPL-3.0-or-later"
 repo        = "https://github.com/weiwei201906/Lume"
@@ -21,3 +21,4 @@ main = "examples/calendar.cpp"
 [build]
 include_dirs = ["src"]
 cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wsign-conversion"]
+

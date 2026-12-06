@@ -8,7 +8,7 @@ The backend is recorded in `thirdparty/_install/lume_backend.txt`, which
 
 | Platform | Backend | Status |
 | --- | --- | --- |
-| Windows | OpenGL / WGL | default, CI-tested |
+| Windows | OpenGL / WGL | default, verified locally |
 | Linux | OpenGL ES / EGL + X11 | default, CI-tested |
 | Windows | Vulkan | builds and runs with the pinned payloads |
 | Windows | D3D12 | builds and runs with the pinned payloads |
@@ -99,4 +99,5 @@ mcpp run lume_calendar -- --max_frames=120
   upstream report are tracked separately; re-enable CI once a fixed Tgfx
   revision lands.
 - OpenGL remains the release-verified backend.
+
 

@@ -45,6 +45,8 @@ struct Frame {
   static constexpr std::size_t kTextArenaSize = 64 * 1024;
   std::array<char, kTextArenaSize> text_arena{};
   std::size_t text_used = 0;
+  std::size_t dropped_commands = 0;
+  std::size_t dropped_text_bytes = 0;
 };
 
 class PaintContext {
@@ -59,8 +61,10 @@ class PaintContext {
   void DrawRect(const Rect& rect, const Color& color) {
     // Rects dominate the command stream, so this append stays on the direct
     // push_back path instead of going through the Push helper below.
-    assert(frame_->commands.size() < frame_->commands.capacity() &&
-           "frame command budget exhausted");
+    if (frame_->commands.size() >= frame_->commands.capacity()) {
+      ++frame_->dropped_commands;
+      return;
+    }
     frame_->commands.push_back(RenderCommand{RenderCommandType::kRect, rect, color});
   }
 
@@ -90,6 +94,7 @@ class PaintContext {
 
   void DrawText(std::string_view text, const Point& origin, float font_size, const Color& color) {
     if (frame_->text_used + text.size() > Frame::kTextArenaSize) {
+      frame_->dropped_text_bytes += text.size();
       return;
     }
     char* destination = frame_->text_arena.data() + frame_->text_used;
@@ -109,8 +114,10 @@ class PaintContext {
   // Appends one fully initialized command. The command vector must keep its
   // reserved capacity for the whole frame, which the caller guarantees.
   void Push(RenderCommand&& command) {
-    assert(frame_->commands.size() < frame_->commands.capacity() &&
-           "frame command budget exhausted");
+    if (frame_->commands.size() >= frame_->commands.capacity()) {
+      ++frame_->dropped_commands;
+      return;
+    }
     frame_->commands.push_back(std::move(command));
   }
 

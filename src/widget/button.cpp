@@ -70,7 +70,7 @@ void Button::Paint(PaintContext& context) const {
 
   const TextMetrics metrics = FontMetrics::Instance().Measure(label_, font_size_);
   const float x = Bounds().left + (Bounds().Width() - metrics.width) * 0.5F;
-  const float y = Bounds().top + (Bounds().Height() + font_size_ * 0.7F) * 0.5F;
+  const float y = Bounds().top + CenteredTextBaseline(metrics, Bounds().Height());
   Color text_color = text_color_;
   text_color.alpha *= Opacity();
   context.DrawText(label_, {x, y}, font_size_, text_color);

@@ -4,6 +4,18 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-06
+
+### Fixed
+
+- Detach surviving children from a destroyed layout parent.
+- Bound a missed frame presentation to a fatal error instead of queuing frames.
+- Count and log command/text-budget overflow.
+- Share one text baseline rule across Text, Button, and TextField.
+- Coalesce pointer moves inside one UI drain.
+- Separate immutable SPSC ring fields from the consumer cache line.
+- Publish namespaced mcpp assets and a Form A descriptor from CD.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added
