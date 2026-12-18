@@ -49,6 +49,17 @@ auto OuterFrame(int* frames) -> lume::Task<void> {
   co_await InnerFrame(frames);
 }
 
+// The same nested shape for a timer wake-up: the child is parked in the timer
+// heap while the detached root is suspended on the parent's Task::Awaiter.
+auto InnerSleep(int* woke) -> lume::Task<void> {
+  co_await lume::Sleep(16ms);
+  ++*woke;
+}
+
+auto OuterSleep(int* woke) -> lume::Task<void> {
+  co_await InnerSleep(woke);
+}
+
 }  // namespace
 
 auto main() -> int {
@@ -111,6 +122,21 @@ auto main() -> int {
   scheduler.BeginFrame(220ms);
   scheduler.RunReady(64);
   if (nested_frames != 1) {
+    return 1;
+  }
+
+  int nested_woke = 0;
+  scheduler.Schedule(OuterSleep(&nested_woke));
+  scheduler.BeginFrame(230ms);
+  scheduler.RunReady(64);
+  scheduler.BeginFrame(240ms);
+  scheduler.RunReady(64);
+  if (nested_woke != 0) {
+    return 1;
+  }
+  scheduler.BeginFrame(250ms);
+  scheduler.RunReady(64);
+  if (nested_woke != 1) {
     return 1;
   }
 

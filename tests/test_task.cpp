@@ -20,7 +20,7 @@ auto AwaitDefaults(int* from_default, int* from_moved_task, int* from_value, boo
   *from_default = co_await std::move(empty);
 
   lume::Task<int> live = ValueTask(42);
-  lume::Task<int> owner = std::move(live);
+  [[maybe_unused]] lume::Task<int> owner = std::move(live);
   // `live` is moved-from; awaiting it must not touch the frame `owner` retains.
   *from_moved_task = co_await std::move(live);
 
@@ -31,7 +31,7 @@ auto AwaitDefaults(int* from_default, int* from_moved_task, int* from_value, boo
   co_await std::move(empty_void);
 
   lume::Task<void> live_void = VoidTask();
-  lume::Task<void> void_owner = std::move(live_void);
+  [[maybe_unused]] lume::Task<void> void_owner = std::move(live_void);
   co_await std::move(live_void);
   *void_ok = true;
 }
