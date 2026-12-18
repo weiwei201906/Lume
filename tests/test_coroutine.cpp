@@ -36,6 +36,19 @@ auto Parent(lume::CoroutineScheduler* scheduler, int* runs) -> lume::Task<void> 
   co_return;
 }
 
+// A nested task that suspends on a frame: the child is woken by the scheduler
+// while its detached root is suspended on the parent's Task::Awaiter. The
+// scheduler must destroy the root when the chain completes without touching the
+// child handle after the parent's Awaiter has released it.
+auto InnerFrame(int* frames) -> lume::Task<void> {
+  co_await lume::NextFrame();
+  ++*frames;
+}
+
+auto OuterFrame(int* frames) -> lume::Task<void> {
+  co_await InnerFrame(frames);
+}
+
 }  // namespace
 
 auto main() -> int {
@@ -82,6 +95,22 @@ auto main() -> int {
   scheduler.BeginFrame(200ms);
   scheduler.RunReady(64);
   if (nested_runs != 1) {
+    return 1;
+  }
+
+  // A detached root awaits a child that itself awaits a frame. The frame waiter
+  // is the non-detached child; completing the chain must not leave the root or
+  // the child behind.
+  int nested_frames = 0;
+  scheduler.Schedule(OuterFrame(&nested_frames));
+  scheduler.BeginFrame(210ms);
+  scheduler.RunReady(64);
+  if (nested_frames != 0) {
+    return 1;
+  }
+  scheduler.BeginFrame(220ms);
+  scheduler.RunReady(64);
+  if (nested_frames != 1) {
     return 1;
   }
 

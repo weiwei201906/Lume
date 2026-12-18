@@ -107,15 +107,27 @@ class PromiseBase {
     kReady,
     kFrame,
     kTimer,
+    // Parked by a non-scheduler awaitable (for example an animation). The
+    // scheduler keeps these nodes in its external-waiter list so destruction
+    // can drop the owner's record and destroy the awaiting chain.
+    kExternal,
   };
+
+  // Invoked when a scheduler is destroyed while a waiter is still parked. The
+  // callback detaches the waiter record from its owner before any frame is
+  // destroyed; it must not resume or destroy the frame itself.
+  using WaiterCleanup = void (*)(void* context, PromiseBase& promise) noexcept;
 
   struct SchedulerNode {
     SchedulerNode* next = nullptr;
+    SchedulerNode* prev = nullptr;
     std::coroutine_handle<> handle{};
     PromiseBase* owner = nullptr;
     std::chrono::nanoseconds deadline{0};
     std::uint64_t sequence = 0;
     WaitState state = WaitState::kNone;
+    WaiterCleanup cleanup = nullptr;
+    void* cleanup_context = nullptr;
   };
 
   PromiseBase() = default;
@@ -141,6 +153,17 @@ class PromiseBase {
 
   [[nodiscard]] auto Continuation() const noexcept -> std::coroutine_handle<> {
     return continuation_;
+  }
+
+  // The promise of the coroutine that awaited this task, or nullptr for a task
+  // scheduled directly by the scheduler. The chain from a suspended waiter to
+  // its detached root lets scheduler destruction tear the whole chain down.
+  void SetParent(PromiseBase* parent) noexcept {
+    parent_ = parent;
+  }
+
+  [[nodiscard]] auto Parent() const noexcept -> PromiseBase* {
+    return parent_;
   }
 
   void MarkDetached() noexcept {
@@ -171,6 +194,7 @@ class PromiseBase {
 
  private:
   std::coroutine_handle<> continuation_{};
+  PromiseBase* parent_ = nullptr;
   SchedulerNode node_{};
   bool detached_ = false;
 };
@@ -206,6 +230,21 @@ class Task {
       return handle_ == nullptr || handle_.done();
     }
 
+    // Lume coroutines pass their typed handle so the child can record its
+    // parent promise. A non-Lume coroutine awaiting a Task still works through
+    // the erased-handle overload, without parent tracking.
+    template <typename CallerPromise>
+      requires std::is_base_of_v<PromiseBase, CallerPromise>
+    auto await_suspend(std::coroutine_handle<CallerPromise> caller) noexcept
+        -> std::coroutine_handle<> {
+      if (handle_ == nullptr) {
+        return caller;
+      }
+      handle_.promise().SetContinuation(caller);
+      handle_.promise().SetParent(&caller.promise());
+      return handle_;
+    }
+
     auto await_suspend(std::coroutine_handle<> caller) noexcept -> std::coroutine_handle<> {
       if (handle_ == nullptr) {
         return caller;
@@ -214,7 +253,14 @@ class Task {
       return handle_;
     }
 
+    // A default-constructed or moved-from Task has no frame. Awaiting it
+    // completes immediately with a default-constructed value instead of
+    // dereferencing a null handle.
     [[nodiscard]] auto await_resume() -> T {
+      if (handle_ == nullptr) {
+        return T{};
+      }
+      assert(handle_.done() && "Task::Awaiter::await_resume called before completion");
       return std::move(handle_.promise().value_);
     }
 
@@ -328,6 +374,18 @@ class Task<void> {
 
     [[nodiscard]] auto await_ready() const noexcept -> bool {
       return handle_ == nullptr || handle_.done();
+    }
+
+    template <typename CallerPromise>
+      requires std::is_base_of_v<PromiseBase, CallerPromise>
+    auto await_suspend(std::coroutine_handle<CallerPromise> caller) noexcept
+        -> std::coroutine_handle<> {
+      if (handle_ == nullptr) {
+        return caller;
+      }
+      handle_.promise().SetContinuation(caller);
+      handle_.promise().SetParent(&caller.promise());
+      return handle_;
     }
 
     auto await_suspend(std::coroutine_handle<> caller) noexcept -> std::coroutine_handle<> {

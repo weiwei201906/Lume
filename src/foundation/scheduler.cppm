@@ -20,6 +20,19 @@ struct FrameTiming {
   std::chrono::nanoseconds delta{0};
 };
 
+// Opaque liveness token owned by a CoroutineScheduler. Awaiters parked outside
+// the scheduler's own lists (for example animation waiters) keep a weak
+// reference so a retained controller can check that its scheduler is still
+// alive before it resumes a promise pointer.
+class SchedulerLifetime {
+ public:
+  SchedulerLifetime() = default;
+  SchedulerLifetime(const SchedulerLifetime&) = delete;
+  SchedulerLifetime& operator=(const SchedulerLifetime&) = delete;
+  SchedulerLifetime(SchedulerLifetime&&) = delete;
+  SchedulerLifetime& operator=(SchedulerLifetime&&) = delete;
+};
+
 class CoroutineScheduler {
  public:
   CoroutineScheduler() = default;
@@ -27,11 +40,19 @@ class CoroutineScheduler {
   CoroutineScheduler& operator=(const CoroutineScheduler&) = delete;
 
   ~CoroutineScheduler() {
+    // Expire first: a controller destroyed while pending frames are torn down
+    // must see a dead token and stay away from this scheduler.
+    lifetime_.reset();
     DestroyPending();
   }
 
   [[nodiscard]] static auto Current() noexcept -> CoroutineScheduler* {
     return current_;
+  }
+
+  // A weak reference that expires when this scheduler is destroyed.
+  [[nodiscard]] auto Lifetime() const noexcept -> std::weak_ptr<SchedulerLifetime> {
+    return lifetime_;
   }
 
   [[nodiscard]] auto Timing() const noexcept -> const FrameTiming& {
@@ -99,19 +120,19 @@ class CoroutineScheduler {
       if (handle == nullptr) {
         continue;
       }
+      // Resolve the detached root before resuming: for a non-detached child the
+      // handle and node may be destroyed by the parent's Task::Awaiter during
+      // resume, but the detached root stays alive until the scheduler destroys
+      // it. Only the scheduler may destroy that root.
+      PromiseBase* root = RootPromise(node->owner);
       if (handle.done()) {
-        if (node->owner->IsDetached()) {
-          handle.destroy();
-        }
+        DestroyIfDone(root);
         continue;
       }
 
       handle.resume();
       ++resumed;
-
-      if (handle.done() && node->owner->IsDetached()) {
-        handle.destroy();
-      }
+      DestroyIfDone(root);
     }
 
     current_ = previous;
@@ -121,10 +142,17 @@ class CoroutineScheduler {
 
   // Wakes a coroutine that was parked by a non-scheduler awaitable, such as an
   // animation completion. The handle and owner must already be set on the
-  // promise's scheduler node.
+  // promise's scheduler node. External waiters are unlinked from the waiter
+  // registry before they are queued so a later scheduler teardown cannot touch
+  // a controller record that is already being resumed.
   void Resume(PromiseBase& promise) {
     assert(current_ == nullptr || current_ == this);
     PromiseBase::SchedulerNode& node = promise.Node();
+    if (node.state == PromiseBase::WaitState::kExternal) {
+      UnlinkExternal(node);
+      EnqueueReady(node);
+      return;
+    }
     // kReady means another producer already queued the coroutine; the wake-up
     // is coalesced. Any waiting state means the caller used the wrong wake-up
     // path (for example, resuming a timer before its deadline).
@@ -161,6 +189,44 @@ class CoroutineScheduler {
     std::push_heap(timers_.begin(), timers_.end(), TimerLater{});
   }
 
+  // Registers a coroutine parked by a non-scheduler awaitable (for example an
+  // animation). `cleanup` is called with `context` when the scheduler is
+  // destroyed so the owner can drop its waiter record. Unlike ready, frame,
+  // and timer waiters, external waiters are not moved by BeginFrame; their
+  // owner wakes them through Resume().
+  template <typename Promise>
+  void AddExternalWaiter(std::coroutine_handle<Promise> handle, PromiseBase::WaiterCleanup cleanup,
+                         void* context) {
+    static_assert(std::is_base_of_v<PromiseBase, Promise>);
+    PromiseBase& promise = handle.promise();
+    PromiseBase::SchedulerNode& node = promise.Node();
+    assert(node.state == PromiseBase::WaitState::kNone);
+    node.handle = handle;
+    node.owner = &promise;
+    node.prev = external_tail_;
+    node.next = nullptr;
+    node.cleanup = cleanup;
+    node.cleanup_context = context;
+    node.state = PromiseBase::WaitState::kExternal;
+    if (external_tail_ != nullptr) {
+      external_tail_->next = &node;
+    } else {
+      external_head_ = &node;
+    }
+    external_tail_ = &node;
+  }
+
+  // Unregisters an external waiter without resuming it. A detached root frame
+  // is destroyed; a frame still owned by a parent Task is left to its owner.
+  void CancelExternalWaiter(PromiseBase& promise) noexcept {
+    PromiseBase::SchedulerNode& node = promise.Node();
+    if (node.state != PromiseBase::WaitState::kExternal) {
+      return;
+    }
+    UnlinkExternal(node);
+    DestroyDetachedRoot(&promise);
+  }
+
  private:
   struct TimerLater {
     auto operator()(const PromiseBase::SchedulerNode* lhs,
@@ -195,15 +261,96 @@ class CoroutineScheduler {
     return node;
   }
 
+  // Unlinks an external waiter node and clears its registration fields. The
+  // frame itself is not touched.
+  void UnlinkExternal(PromiseBase::SchedulerNode& node) noexcept {
+    if (node.prev != nullptr) {
+      node.prev->next = node.next;
+    } else {
+      external_head_ = node.next;
+    }
+    if (node.next != nullptr) {
+      node.next->prev = node.prev;
+    } else {
+      external_tail_ = node.prev;
+    }
+    node.prev = nullptr;
+    node.next = nullptr;
+    node.cleanup = nullptr;
+    node.cleanup_context = nullptr;
+    node.state = PromiseBase::WaitState::kNone;
+  }
+
+  // Walks the await chain from a suspended frame to the task the scheduler
+  // scheduled. A detached root has no parent and returns itself.
+  [[nodiscard]] static auto RootPromise(PromiseBase* promise) noexcept -> PromiseBase* {
+    if (promise == nullptr) {
+      return nullptr;
+    }
+    PromiseBase* root = promise;
+    while (root->Parent() != nullptr) {
+      root = root->Parent();
+    }
+    return root;
+  }
+
+  // Destroys the detached root that owns `promise`. A frame still owned by a
+  // parent Task (not detached) is left for its owner to destroy.
+  static void DestroyDetachedRoot(PromiseBase* promise) noexcept {
+    PromiseBase* root = RootPromise(promise);
+    if (root == nullptr || !root->IsDetached()) {
+      return;
+    }
+    std::coroutine_handle<> handle = root->Node().handle;
+    if (handle != nullptr) {
+      handle.destroy();
+    }
+  }
+
+  // Destroys a detached root only when it has reached its final suspend. Used
+  // after resuming a ready frame: the root may have suspended again on another
+  // awaitable instead of completing, and must stay alive in that case.
+  static void DestroyIfDone(PromiseBase* root) noexcept {
+    if (root == nullptr || !root->IsDetached()) {
+      return;
+    }
+    std::coroutine_handle<> handle = root->Node().handle;
+    if (handle != nullptr && handle.done()) {
+      handle.destroy();
+    }
+  }
+
   void DestroyPending() noexcept {
+    // External waiters are detached from their owners before any frame is
+    // destroyed. A controller destructor would otherwise unregister its
+    // remaining waiters and mutate the external list while it is being torn
+    // down.
+    for (PromiseBase::SchedulerNode* node = external_head_; node != nullptr;) {
+      PromiseBase::SchedulerNode* next = node->next;
+      if (node->cleanup != nullptr && node->owner != nullptr) {
+        PromiseBase::WaiterCleanup cleanup = node->cleanup;
+        void* context = node->cleanup_context;
+        node->cleanup = nullptr;
+        node->cleanup_context = nullptr;
+        cleanup(context, *node->owner);
+      }
+      node = next;
+    }
+    for (PromiseBase::SchedulerNode* node = external_head_; node != nullptr;) {
+      PromiseBase::SchedulerNode* next = node->next;
+      DestroyDetachedRoot(node->owner);
+      node = next;
+    }
+    external_head_ = nullptr;
+    external_tail_ = nullptr;
+
     // Ready and waiting detached tasks are owned by the scheduler. Non-detached
-    // tasks are owned by their Task objects and must not be destroyed here.
+    // tasks are owned by their Task objects and must not be destroyed directly;
+    // destroying their detached root tears down the whole chain.
     PromiseBase::SchedulerNode* node = ready_head_;
     while (node != nullptr) {
       PromiseBase::SchedulerNode* next = node->next;
-      if (node->handle != nullptr && node->owner->IsDetached()) {
-        node->handle.destroy();
-      }
+      DestroyDetachedRoot(node->owner);
       node = next;
     }
     ready_head_ = nullptr;
@@ -212,17 +359,13 @@ class CoroutineScheduler {
     node = frame_waiters_head_;
     while (node != nullptr) {
       PromiseBase::SchedulerNode* next = node->next;
-      if (node->handle != nullptr && node->owner->IsDetached()) {
-        node->handle.destroy();
-      }
+      DestroyDetachedRoot(node->owner);
       node = next;
     }
     frame_waiters_head_ = nullptr;
 
     for (PromiseBase::SchedulerNode* timer : timers_) {
-      if (timer->handle != nullptr && timer->owner->IsDetached()) {
-        timer->handle.destroy();
-      }
+      DestroyDetachedRoot(timer->owner);
     }
     timers_.clear();
   }
@@ -235,7 +378,10 @@ class CoroutineScheduler {
   PromiseBase::SchedulerNode* ready_head_ = nullptr;
   PromiseBase::SchedulerNode* ready_tail_ = nullptr;
   PromiseBase::SchedulerNode* frame_waiters_head_ = nullptr;
+  PromiseBase::SchedulerNode* external_head_ = nullptr;
+  PromiseBase::SchedulerNode* external_tail_ = nullptr;
   std::vector<PromiseBase::SchedulerNode*> timers_;
+  std::shared_ptr<SchedulerLifetime> lifetime_ = std::make_shared<SchedulerLifetime>();
   std::uint64_t next_sequence_ = 0;
 };
 
