@@ -143,6 +143,14 @@ auto TestTwoAvailableFonts() -> bool {
   if (default_a.width != explicit_b.width && default_b.width == default_a.width) {
     return false;
   }
+  // Load("") must keep the selected default instead of switching back to the
+  // first platform candidate. Text used to call Load("") on every paint, which
+  // made the default (and Button/TextField metrics) depend on paint order.
+  const std::size_t loads_before_empty = metrics.FaceLoadCount();
+  if (!metrics.Load("") || metrics.FaceLoadCount() != loads_before_empty ||
+      !SameMetrics(metrics.Measure(kProbe, 32.0F), explicit_b)) {
+    return false;
+  }
   return metrics.Load(fonts[1]) && metrics.FaceLoadCount() == loads_before_switch;
 }
 
