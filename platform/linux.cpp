@@ -79,6 +79,11 @@ class LinuxWindow final : public PlatformWindow {
           }
           break;
         case DestroyNotify:
+          // The window was destroyed outside Close(); forget the XID so the
+          // teardown path does not destroy it a second time.
+          if (event.xdestroywindow.window == window_) {
+            window_ = 0;
+          }
           closed_ = true;
           break;
         case MotionNotify:

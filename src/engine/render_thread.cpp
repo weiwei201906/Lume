@@ -15,6 +15,19 @@ import lume.render;
 namespace lume {
 namespace {
 
+// Guarantees the native window is closed on the render thread on every exit
+// path from RenderThread::Impl::Run. Close is idempotent, so the explicit
+// closes before the ready promise and before kFinish coexist with this guard.
+struct WindowCloser {
+  NativeWindow* window = nullptr;
+
+  ~WindowCloser() {
+    if (window != nullptr) {
+      window->Close();
+    }
+  }
+};
+
 void RenderFrame(NativeWindow& window, const Frame& frame) {
   if (!window.BeginFrame(frame.clear_color)) {
     return;
@@ -229,12 +242,20 @@ void RenderThread::Impl::PublishResize(int width, int height) {
 }
 
 void RenderThread::Impl::Run(std::promise<bool> ready) {
+  // The render thread owns the native window and must close it on this thread
+  // on every return path. The guard covers unexpected exits; the explicit
+  // closes below also run before the ready promise is fulfilled so Start()
+  // returns only after the window has been torn down (macOS teardown marshals
+  // to the main thread, which Start() pumps while it waits).
+  WindowCloser close_on_exit{&window};
+
   if (!Apply(EngineCommand::kStart) || !window.Create(static_cast<int>(config->window_width),
                                                       static_cast<int>(config->window_height),
                                                       config->window_title, config->font_path)) {
     LOG(ERROR) << "native window creation failed";
     (void)Apply(EngineCommand::kFault);
     PublishError("native window creation failed");
+    window.Close();
     ready.set_value(false);
     return;
   }
@@ -242,6 +263,7 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
   if (!Apply(EngineCommand::kSurfaceReady)) {
     (void)Apply(EngineCommand::kFault);
     PublishError("engine surface initialization failed");
+    window.Close();
     ready.set_value(false);
     return;
   }
@@ -324,10 +346,19 @@ RenderThread::RenderThread(std::shared_ptr<const Config> config)
     : impl_(std::make_unique<Impl>(std::move(config))) {}
 
 RenderThread::~RenderThread() {
-  Stop();
-  if (impl_ != nullptr && impl_->thread.joinable()) {
-    impl_->thread.join();
+  if (impl_ == nullptr || !impl_->thread.joinable()) {
+    return;
   }
+  Stop();
+  // The render thread releases the native window before it clears Running().
+  // On macOS that release marshals to the main thread, so the joining thread
+  // keeps pumping the platform main queue instead of blocking in join(). The
+  // loop ends when the render thread has finished its teardown.
+  while (impl_->running.load(std::memory_order_acquire)) {
+    NativeWindow::PumpMainThread();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  impl_->thread.join();
 }
 
 auto RenderThread::Start() -> bool {

@@ -4,13 +4,13 @@
 // NSWindow with a custom NSView that Tgfx presents into: the CGL OpenGL path by
 // default, or a CAMetalLayer-backed view when LUME_BACKEND_METAL is defined.
 //
-// Threading: AppKit requires the main thread for windows, views, and event
-// dispatch. Lume's embedder currently creates and polls the platform window on
-// its render thread (src/engine/render_thread.cpp), which AppKit does not
-// allow. Every entry point below checks the calling thread and fails with a
-// diagnostic instead of calling AppKit from a background thread. Supporting
-// macOS therefore needs the embedder to create and pump the window on the main
-// thread first; that change is outside this file.
+// Threading: AppKit requires the main thread for windows, views, event
+// dispatch, and teardown, while Lume's embedder creates, polls, and closes the
+// platform window on its render thread. Every Cocoa entry point below checks
+// the calling thread and marshals to the main queue. Threads other than the
+// main thread block with dispatch_sync, so the main thread must keep pumping
+// the main queue while it waits: Application::Run, RenderThread::Start, and the
+// RenderThread join loop do that through NativeWindow::PumpMainThread.
 //
 // Ownership: this file is normally compiled without ARC, matching Tgfx's
 // Objective-C++ sources. Cocoa pointers are stored as __unsafe_unretained and
@@ -194,9 +194,10 @@ class MacWindow final : public PlatformWindow {
  private:
   auto SetupOnMainThread(int width, int height, const std::string& title) -> bool;
   void PumpEventsOnMainThread();
+  void CloseOnMainThread();
   void TeardownOnMainThread();
   void ReleaseCocoaObjects();
-  void AbandonCocoaObjects();
+  [[nodiscard]] auto HasCocoaObjects() const noexcept -> bool;
   auto PushCharacter(NSEvent* event) -> bool;
   void PushPointer(int action, int button, float x, float y);
   void PushKey(int action, int code, char32_t character);
@@ -215,6 +216,10 @@ class MacWindow final : public PlatformWindow {
   std::atomic<int> width_{0};
   std::atomic<int> height_{0};
   std::atomic<bool> closed_{false};
+  // Set once TeardownOnMainThread has released every Cocoa reference. Close()
+  // and ReleaseCocoaObjects() check it before marshalling, so an already torn
+  // down adapter never blocks on a main-thread round trip.
+  std::atomic<bool> torn_down_{false};
 };
 
 auto MacWindow::Create(int width, int height, std::string_view title) -> bool {
@@ -232,6 +237,7 @@ auto MacWindow::Create(int width, int height, std::string_view title) -> bool {
     LOG(ERROR) << "platform/macos.mm: invalid window size " << width << "x" << height;
     return false;
   }
+  torn_down_.store(false, std::memory_order_release);
   const std::string title_text(title);
   bool created = false;
   @autoreleasepool {
@@ -366,17 +372,30 @@ void MacWindow::PumpEventsOnMainThread() {
 
 void MacWindow::Close() {
   closed_.store(true);
-  if (window_ == nil) {
+  if (torn_down_.load(std::memory_order_acquire)) {
     return;
   }
-  if (![NSThread isMainThread]) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      Close();
-    });
+  if (!HasCocoaObjects()) {
+    torn_down_.store(true, std::memory_order_release);
     return;
   }
+  if ([NSThread isMainThread]) {
+    CloseOnMainThread();
+    return;
+  }
+  // AppKit teardown must run on the main thread. dispatch_sync keeps this
+  // MacWindow alive until the block finishes, so no queued block can capture a
+  // destroyed adapter, and Close returns only after the Cocoa window, view, and
+  // delegate have been released. The main thread must be pumping its queue
+  // while the render thread closes the window.
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    CloseOnMainThread();
+  });
+}
+
+void MacWindow::CloseOnMainThread() {
   @autoreleasepool {
-    [window_ orderOut:nil];
+    TeardownOnMainThread();
   }
 }
 
@@ -434,31 +453,43 @@ void MacWindow::TeardownOnMainThread() {
   view_ = nil;
   ReleaseCocoaObject(window_);
   window_ = nil;
+  torn_down_.store(true, std::memory_order_release);
+}
+
+auto MacWindow::HasCocoaObjects() const noexcept -> bool {
+  if (window_ != nil || view_ != nil || delegate_ != nil) {
+    return true;
+  }
+#if defined(LUME_BACKEND_METAL)
+  return layer_ != nil;
+#else
+  return false;
+#endif
 }
 
 void MacWindow::ReleaseCocoaObjects() {
-  if (window_ == nil && view_ == nil && delegate_ == nil) {
+  if (torn_down_.load(std::memory_order_acquire)) {
     return;
   }
-  if (![NSThread isMainThread]) {
-    LOG(WARNING) << "platform/macos.mm: Cocoa objects can only be released on the AppKit main "
-                    "thread; leaking them because the adapter is destroyed on another thread.";
-    AbandonCocoaObjects();
+  if (!HasCocoaObjects()) {
+    torn_down_.store(true, std::memory_order_release);
     return;
   }
-  @autoreleasepool {
-    TeardownOnMainThread();
+  if ([NSThread isMainThread]) {
+    @autoreleasepool {
+      TeardownOnMainThread();
+    }
+    return;
   }
-}
-
-void MacWindow::AbandonCocoaObjects() {
-  // Intentionally drop the only references without releasing them.
-  window_ = nil;
-  view_ = nil;
-  delegate_ = nil;
-#if defined(LUME_BACKEND_METAL)
-  layer_ = nil;
-#endif
+  // The adapter may be destroyed on another thread after Close(). Cocoa
+  // references still have to be released on the main thread, and the destructor
+  // cannot finish before that happens, so block until teardown completes. This
+  // path only runs when an object survived Close (for example a failed Create).
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    @autoreleasepool {
+      TeardownOnMainThread();
+    }
+  });
 }
 
 void MacWindow::HandlePointerEvent(NSEvent* event, int action, int button) {
@@ -710,7 +741,10 @@ using MacWindowHandle = MacWindow;
 - (BOOL)windowShouldClose:(NSWindow*)sender {
   (void)sender;
   [self notifyOwnerClosed];
-  return YES;
+  // Do not let AppKit tear the window down while Tgfx still owns GPU resources
+  // for it. The render thread notices the closed flag, releases Tgfx, and calls
+  // MacWindow::Close, which tears the window down on the main thread.
+  return NO;
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {

@@ -6,7 +6,6 @@ module;
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,7 +23,11 @@ module;
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/Window.h"
 
+#include "native_window_teardown.h"
+#include "platform_window_test_seam.h"
+#include "text/font_size.h"
 #include "text_blob_cache.h"
+#include "typeface_cache.h"
 
 module lume.embedder;
 
@@ -56,19 +59,43 @@ auto ToTgfxRect(const Rect& rect) -> tgfx::Rect {
   return tgfx::Rect::MakeXYWH(rect.left, rect.top, rect.Width(), rect.Height());
 }
 
-auto LoadTypeface(const std::string& requested_path) -> std::shared_ptr<tgfx::Typeface> {
-  if (!requested_path.empty()) {
-    if (auto typeface = tgfx::Typeface::MakeFromPath(requested_path)) {
-      return typeface;
+// Adapts the test seam to the private platform interface. A fake window never
+// gets a Tgfx window, so tests exercise Create failure and Close cleanup.
+class TestPlatformWindowAdapter final : public detail::PlatformWindow {
+ public:
+  explicit TestPlatformWindowAdapter(std::unique_ptr<detail::TestPlatformWindow> window)
+      : window_(std::move(window)) {}
+
+  auto Create(int width, int height, std::string_view title) -> bool override {
+    return window_ != nullptr && window_->Create(width, height, title);
+  }
+
+  auto PollEvents(std::vector<detail::RawPointerEvent>& /*events*/,
+                  std::vector<detail::RawKeyEvent>& /*keys*/) -> bool override {
+    return false;
+  }
+
+  void Close() override {
+    if (window_ != nullptr) {
+      window_->Close();
     }
   }
-  for (const std::string_view candidate : kDefaultFontCandidates) {
-    if (auto typeface = tgfx::Typeface::MakeFromPath(std::string{candidate})) {
-      return typeface;
-    }
+
+  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
+    return nullptr;
   }
-  return nullptr;
-}
+
+  [[nodiscard]] auto Width() const -> int override {
+    return window_ == nullptr ? 0 : window_->Width();
+  }
+
+  [[nodiscard]] auto Height() const -> int override {
+    return window_ == nullptr ? 0 : window_->Height();
+  }
+
+ private:
+  std::unique_ptr<detail::TestPlatformWindow> window_;
+};
 
 }  // namespace
 
@@ -77,11 +104,16 @@ struct NativeWindow::Impl {
   std::shared_ptr<tgfx::Window> tgfx_window;
   std::shared_ptr<tgfx::Device> device;
   tgfx::Context* context = nullptr;
+  // True only while this window holds the device's context lock. A failed
+  // lockContext() leaves the device unlocked, so Close must not unlock it.
+  bool context_locked = false;
   std::shared_ptr<tgfx::Surface> surface;
   tgfx::Canvas* canvas = nullptr;
-  std::shared_ptr<tgfx::Typeface> typeface;
-  // User-selected fonts are loaded once and kept for the window lifetime.
-  std::unordered_map<std::string, std::shared_ptr<tgfx::Typeface>> typefaces;
+  // Resolves the default and per-Text typefaces. The loader runs only on a
+  // cache miss; failed paths are negative-cached so an invalid font is not
+  // reopened on every text command.
+  TypefaceCache<tgfx::Typeface> typefaces{
+      [](const std::string& path) { return tgfx::Typeface::MakeFromPath(path); }};
   // Input buffers are reused across polls so a frame with no events does not
   // allocate. text_scratch backs the std::string that Tgfx text shaping needs
   // on a cache miss; shaped runs are reused through text_blobs on every hit.
@@ -93,27 +125,59 @@ struct NativeWindow::Impl {
   int surface_width = 0;
   int surface_height = 0;
 
-  // Replacing the typeface invalidates every shaped blob.
-  void SetTypeface(std::shared_ptr<tgfx::Typeface> next) {
-    typeface = std::move(next);
-    typefaces.clear();
-    text_blobs.Clear();
+  // Release steps used by detail::CloseNativeWindowInOrder. Each step is
+  // idempotent so Close() can run on a failed or already closed window.
+  void ClearCanvas() {
+    canvas = nullptr;
   }
 
-  auto GetTypeface(std::string_view requested_path) -> std::shared_ptr<tgfx::Typeface> {
-    if (requested_path.empty()) {
-      return typeface;
+  void ReleaseSurface() {
+    surface.reset();
+    surface_width = 0;
+    surface_height = 0;
+  }
+
+  void ClearTextBlobs() {
+    text_blobs.Clear();
+    text_scratch.clear();
+  }
+
+  void ReleaseTypefaces() {
+    typefaces.Clear();
+  }
+
+  void ReleaseContext() {
+    context = nullptr;
+    if (device != nullptr && context_locked) {
+      device->unlock();
     }
-    const std::string key{requested_path};
-    if (const auto cached = typefaces.find(key); cached != typefaces.end()) {
-      return cached->second;
-    }
-    auto loaded = tgfx::Typeface::MakeFromPath(key);
-    if (loaded == nullptr) {
-      return typeface;
-    }
-    typefaces.emplace(key, loaded);
-    return loaded;
+    context_locked = false;
+  }
+
+  void ReleaseDevice() {
+    device.reset();
+  }
+
+  void ReleaseTgfxWindow() {
+    tgfx_window.reset();
+  }
+
+  // Closes the platform window only after every Tgfx object that references
+  // its native handle has been released.
+  void CloseResources() {
+    struct PlatformCloser {
+      Impl* self = nullptr;
+
+      void ClosePlatform() {
+        if (self->platform != nullptr) {
+          self->platform->Close();
+          self->platform.reset();
+        }
+      }
+    };
+
+    PlatformCloser closer{this};
+    detail::CloseNativeWindowInOrder(*this, closer);
   }
 };
 
@@ -125,30 +189,46 @@ NativeWindow::~NativeWindow() {
 
 auto NativeWindow::Create(int width, int height, std::string_view title, std::string_view font_path)
     -> bool {
-  impl_->platform = detail::CreatePlatformWindow();
+  // A second Create replaces the previous window. Release its Tgfx resources
+  // before touching the platform.
+  Close();
+
+  const auto test_factory = detail::GetTestPlatformWindowFactory();
+  if (test_factory != nullptr) {
+    impl_->platform = std::make_unique<TestPlatformWindowAdapter>(test_factory());
+  } else {
+    impl_->platform = detail::CreatePlatformWindow();
+  }
   if (impl_->platform == nullptr || !impl_->platform->Create(width, height, title)) {
     LOG(ERROR) << "platform window creation failed";
+    Close();
     return false;
   }
 
   impl_->tgfx_window = impl_->platform->CreateTgfxWindow();
   if (impl_->tgfx_window == nullptr) {
     LOG(ERROR) << "tgfx could not create a window for the native handle";
+    Close();
     return false;
   }
   impl_->device = impl_->tgfx_window->getDevice();
   if (impl_->device == nullptr) {
     LOG(ERROR) << "tgfx window returned no device";
+    Close();
     return false;
   }
   impl_->context = impl_->device->lockContext();
   if (impl_->context == nullptr) {
     LOG(ERROR) << "tgfx device could not lock a rendering context";
+    Close();
     return false;
   }
+  impl_->context_locked = true;
   impl_->raw_pointer_events.reserve(32);
   impl_->raw_key_events.reserve(16);
-  impl_->SetTypeface(LoadTypeface(std::string{font_path}));
+  // A missing default face is not fatal: a valid per-Text path can still draw,
+  // and DrawTextRun resolves the typeface on demand.
+  (void)impl_->typefaces.SetDefault(font_path, kDefaultFontCandidates);
   return true;
 }
 
@@ -188,23 +268,9 @@ void NativeWindow::Close() {
   if (impl_ == nullptr) {
     return;
   }
-  if (impl_->platform != nullptr) {
-    impl_->platform->Close();
-  }
-  impl_->canvas = nullptr;
-  impl_->surface.reset();
-  // Shaped blobs belong to the typeface and are released with the window.
-  impl_->text_blobs.Clear();
-  impl_->text_scratch.clear();
-  // The context must be unlocked before the device is released; Tgfx keeps a
-  // raw context pointer on the window while the surface is alive.
-  impl_->context = nullptr;
-  if (impl_->device != nullptr) {
-    impl_->device->unlock();
-  }
-  impl_->device.reset();
-  impl_->tgfx_window.reset();
-  impl_->platform.reset();
+  // Tgfx first, platform last. See native_window_teardown.h for the ordering
+  // contract; Close is idempotent and safe before Create or after a failure.
+  impl_->CloseResources();
 }
 
 auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
@@ -247,17 +313,26 @@ void NativeWindow::DrawRRect(const Rect& rect, Rgba8 color, float radius) {
 
 void NativeWindow::DrawTextRun(std::string_view text, const Point& origin, float font_size,
                                Rgba8 color, std::string_view font_path) {
-  if (impl_ == nullptr || impl_->canvas == nullptr || impl_->typeface == nullptr) {
+  if (impl_ == nullptr || impl_->canvas == nullptr) {
     return;
   }
-  const auto typeface = impl_->GetTypeface(font_path);
-  if (typeface == nullptr) {
+  // Reject sizes that cannot be shaped before they reach Tgfx or the cache. The
+  // CPU metrics path applies the same bounds and falls back deterministically.
+  if (!IsValidFontSize(font_size)) {
+    return;
+  }
+  // Resolve the typeface before checking the default: a valid per-Text path must
+  // draw even when the window has no default face. The resolved key, not the
+  // requested path, keys the blob cache so a fallback shares the default blobs.
+  const auto resolved = impl_->typefaces.Resolve(font_path);
+  if (resolved.typeface == nullptr) {
     return;
   }
   impl_->paint.setColor(ToTgfxColor(color));
   auto blob = impl_->text_blobs.GetOrCreate(
-      font_path, font_size, text,
-      [this, typeface](std::string_view run, float size) -> std::shared_ptr<tgfx::TextBlob> {
+      resolved.key, font_size, text,
+      [this, typeface = resolved.typeface](std::string_view run,
+                                           float size) -> std::shared_ptr<tgfx::TextBlob> {
         // Misses are the only path that needs the scratch string; hits draw the
         // cached TextBlob directly.
         impl_->text_scratch.assign(run);

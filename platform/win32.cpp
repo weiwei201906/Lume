@@ -103,11 +103,14 @@ class Win32Window final : public PlatformWindow {
   }
 
   void Close() override {
-    if (hwnd_ != nullptr) {
-      DestroyWindow(hwnd_);
-      hwnd_ = nullptr;
-    }
     closed_ = true;
+    if (hwnd_ != nullptr) {
+      // Clear the handle before DestroyWindow so re-entrant messages or a
+      // second Close cannot act on a stale HWND.
+      const HWND window = hwnd_;
+      hwnd_ = nullptr;
+      DestroyWindow(window);
+    }
   }
 
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
@@ -151,10 +154,13 @@ class Win32Window final : public PlatformWindow {
         return TRUE;
       }
       case WM_CLOSE:
+        // Defer destruction until NativeWindow::Close has released the Tgfx
+        // surface and device that reference this HWND. PollEvents reports the
+        // closed state, so the render thread tears down in the required order
+        // and only then calls Close(), which destroys the window.
         if (self != nullptr) {
           self->closed_ = true;
         }
-        DestroyWindow(hwnd);
         return 0;
       case WM_DESTROY:
         PostQuitMessage(0);
