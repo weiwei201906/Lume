@@ -9,7 +9,7 @@ import std;
 
 export namespace lume {
 
-inline constexpr std::string_view kLumeVersion = "0.1.5";
+inline constexpr std::string_view kLumeVersion = "0.1.6";
 
 struct Config {
   std::string window_title{"Lume"};

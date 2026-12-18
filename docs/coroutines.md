@@ -1,7 +1,9 @@
 # Lume Coroutine Runtime
 
-Status: design baseline for v0.1. This document defines how coroutines are
-used, how they are scheduled, and what they must never do.
+Status: current runtime notes for v0.1.6. Items marked "planned" are not
+implemented in this revision. This document defines how coroutines are used,
+how they are scheduled, and what they must never do; section 12 of
+[architecture.md](architecture.md) summarizes the same invariants.
 
 ## 1. Why coroutines
 
@@ -21,7 +23,8 @@ Coroutines are not used for:
 - per-pointer-move handling,
 - per-node layout or paint,
 - the render thread,
-- anything that must run at a fixed rate with no suspension (that is a ticker),
+- anything that must run at a fixed rate with no suspension (that is an
+  `AnimationController` ticked by `AnimationScheduler`),
 - anything that blocks.
 
 ## 2. Execution model
@@ -32,19 +35,21 @@ pipeline, in the `Resume` phase. It is not thread-safe and does not need to be.
 ```
 Frame N:
   drain events
-  run tickers          (animation math, O(number of active tickers))
-  resume coroutines    (bounded budget)
-  build -> layout -> paint -> submit
-  wait for wake or deadline
+  tick animations      (AnimationScheduler::Tick; O(active controllers))
+  resume coroutines    (CoroutineScheduler::RunReady, bounded budget)
+  build                (WidgetTree::Build, before scene sampling)
+  sample scene generation; skip paint when nothing changed
+  layout -> paint -> submit -> wait for presentation
+  wait for the next frame deadline
 ```
 
 A coroutine may run only during `resume`. It may:
 
 - update application state,
-- mark elements dirty,
-- start or stop tickers,
+- mark widgets dirty or call `SetState`,
+- start or stop animation controllers,
 - schedule another coroutine,
-- suspend on a frame, timer, signal, or animation.
+- suspend on a frame, timer, or animation.
 
 It may not:
 
@@ -78,11 +83,15 @@ Properties:
   growing the C++ stack. Completing the child transfers control back to the
   parent.
 - Single ownership: exactly one `Task` object owns the coroutine frame. A
-  scheduled (detached) task transfers ownership to the scheduler.
-- Non-throwing: `unhandled_exception` terminates. Fallible work returns
-  `Result<T>` as the task value.
-- Cancellation-aware: every suspension point is allowed to observe a cancelled
-  token and return early.
+  scheduled (detached) task transfers ownership to the scheduler. A
+  default-constructed or moved-from `Task` has no frame; awaiting it completes
+  immediately with a default value.
+- Non-throwing: `unhandled_exception` terminates. Fallible work returns a
+  status value or error type as the task value; there is no built-in
+  `Result<T>` alias in this revision.
+- No cancellation token: there is no per-task cancel API. Destroying a caller
+  `Task` destroys its frame; destroying the scheduler tears down pending
+  detached roots. See section 7.
 
 `Task<void>` is a specialization because C++ requires exactly one of
 `return_void` and `return_value`.
@@ -101,6 +110,17 @@ Properties:
 5. Destroying a pending task cancels it; the frame destructor runs, releasing
    captured values. It does not run user cleanup code unless the user wrote a
    destructor or a scope guard.
+6. A detached root owns its await chain: a child task records its parent
+   promise, and the scheduler destroys the detached root when the chain
+   completes. Resuming a frame that suspended on another awaitable follows the
+   chain rather than resuming the child handle out of band.
+7. Destroying a `CoroutineScheduler` detaches external waiters (for example
+   animation waiters), then destroys pending detached roots before any frame is
+   destroyed. A retained `AnimationController` checks a weak scheduler lifetime
+   token before resuming a waiter.
+8. Destroying an `AnimationController` cancels waiters parked on it. Destroying
+   an `AnimationScheduler` (or calling `Clear`) stops every retained controller,
+   which wakes its waiters; completion callbacks do not run for a cancel.
 
 ## 4. Scheduler
 
@@ -111,24 +131,27 @@ Data structures:
 - **Ready queue:** an intrusive singly linked list. The link node lives inside
   the coroutine promise, so scheduling allocates nothing.
 - **Frame waiters:** an intrusive list of coroutines waiting for the next frame.
-  The whole list is spliced into the ready queue at `BeginFrame`.
-- **Timer heap:** a `std::vector<TimerNode>` min-heap ordered by deadline and
-  sequence number. `reserve` is sized at startup; growth is measured and is not
-  expected in steady state.
-- **Signal waiters:** an intrusive list per signal, or a single list for global
-  events. A signal wakes all waiters or one waiter, depending on the awaiter.
+  Frame waiters move to the ready queue at `BeginFrame`.
+- **Timer heap:** a min-heap of intrusive scheduler nodes ordered by deadline
+  and sequence number. Adding a timer may grow the vector; the ready and
+  frame-waiter paths stay allocation-free.
+- **External waiters:** an intrusive list of coroutines parked by a
+  non-scheduler awaitable. Animation controllers use it; `CoroutineScheduler`
+  calls the owner's cleanup hook during teardown. Signal waiters are planned
+  (section 5.3) and have no list yet.
 
-The scheduler keeps a budget per frame (default 4096 resumes). When the budget
-is exhausted, remaining ready coroutines stay queued for the next frame. This
-prevents a coroutine that reschedules itself from starving layout and paint.
+The scheduler takes a per-frame resume budget from the caller. The
+`Application` loop calls `RunReady(256)`; benchmarks use larger budgets. When
+the budget is exhausted, remaining ready coroutines stay queued for the next
+frame. This prevents a coroutine that reschedules itself from starving layout
+and paint.
 
-`BeginFrame(timing)`:
+`BeginFrame(timestamp)`:
 
-1. Move expired timers to the ready queue.
+1. Update the current `FrameTiming` (frame number, timestamp, delta) so
+   `NextFrame()` awaiters resume with the new timestamp.
 2. Move frame waiters to the ready queue.
-3. Set the current `FrameTiming` so `NextFrame()` awaiters resume with the new
-   timestamp.
-4. Return the number of ready coroutines for metrics.
+3. Move expired timers to the ready queue.
 
 `RunReady(budget)`:
 
@@ -173,20 +196,21 @@ auto Sleep(std::chrono::nanoseconds duration) -> SleepAwaiter;
 ```
 
 Suspends until the first frame boundary at or after the deadline. It does not
-wake the UI thread by itself; the frame deadline is part of the UI loop's
-`wake_semaphore.try_acquire_until` calculation. A sleep of zero or less is a
-no-op.
+wake the UI thread by itself; the coroutine resumes at the first `BeginFrame`
+at or after the deadline, on the UI loop's frame cadence. A sleep of zero or
+less is a no-op.
 
-### 5.3 Signal
+### 5.3 Signal (planned)
+
+A signal awaiter is not implemented in v0.1.6. The planned shape is:
 
 ```cpp
 template <typename T>
 auto Wait(Signal<T>& signal) -> SignalAwaiter<T>;
 ```
 
-Suspends until the signal is emitted. A signal may wake one or all waiters. A
-signal emitted before the wait is not latched unless the signal type says so;
-this keeps the semantics explicit.
+A signal would wake one or all waiters and would not latch an emission that
+happened before the wait.
 
 ### 5.4 Animation
 
@@ -194,62 +218,67 @@ this keeps the semantics explicit.
 auto controller.Wait() -> AnimationAwaiter;
 ```
 
-Suspends the calling UI coroutine until the controller reaches its end value.
-The controller itself is ticked by `AnimationScheduler`; the coroutine is
-resumed once, at completion, by `CoroutineScheduler::Resume`. This keeps the
-per-frame math in the ticker and the sequencing in a coroutine.
+Suspends the calling UI coroutine until the controller reaches its end value or
+is cancelled. The controller itself is ticked by `AnimationScheduler`; the
+coroutine is resumed by `CoroutineScheduler::Resume` at completion or
+cancellation. This keeps the per-frame math in the controller and the
+sequencing in a coroutine.
 
-`Wait()` returns no value; read `controller.Value()` after the await. A
-controller that is already finished completes immediately. The controller must
-outlive the coroutine (the animation scheduler or the application owns it).
+`Wait()` returns no value; read `controller.Value()` and `IsCancelled()` after
+the await. A controller that is already terminal completes immediately.
+`AnimationScheduler::Add` starts the controller, and `Application::AddAnimation`
+forwards to it. Keep the controller alive for the wait; destroying it cancels
+the waiting coroutines. A terminal `Stop()` wakes waiters without running the
+completion callback.
 
-### 5.5 Gesture
+### 5.5 Gesture (planned)
+
+A gesture awaiter is not implemented in v0.1.6. The planned shape is:
 
 ```cpp
 auto NextGestureEvent(GestureArena& arena) -> GestureAwaiter;
 ```
 
-Used by high-level sequences such as long-press-then-drag. The gesture
-recognizer itself is a state machine updated by input events; the awaiter is
-only a bridge for application code that wants to write the sequence linearly.
+It would bridge high-level sequences such as long-press-then-drag while the
+gesture recognizer remains a state machine updated by input events.
 
-## 6. Tickers versus coroutines
+## 6. Animation controllers versus coroutines
 
-| Need | Mechanism | Reason |
-|---|---|---|
-| Opacity changes every frame for 200 ms | `AnimationController` + ticker | O(1) per frame, no coroutine resume per frame |
-| Run animation A, then B, then C | coroutine awaiting each controller | readable sequencing, three resumes total |
-| Wait for a font, then rebuild | coroutine awaiting a signal | natural async shape |
-| Track pointer movement | gesture state machine | events are high frequency; no allocation per move |
-| Long press, then drag, then fling | recognizer state machine + coroutine for the app-level sequence | hot path stays allocation-free |
-| Debounce a text field | timer + coroutine | simple and rare |
+- **Opacity changes every frame for 200 ms:** `AnimationController` ticked by
+  `AnimationScheduler`; O(1) per frame, no coroutine resume per frame.
+- **Run animation A, then B, then C:** a coroutine awaits each controller;
+  readable sequencing with three resumes total.
+- **Wait for a font, then rebuild:** a coroutine awaiting a signal (planned;
+  see section 5.3).
+- **Track pointer movement:** gesture state machine; events are high frequency
+  and must not allocate per move.
+- **Long press, then drag, then fling:** recognizer state machine plus a
+  coroutine for the application-level sequence.
+- **Debounce a text field:** timer (`Sleep`) plus a coroutine; simple and rare.
 
-A ticker is an object with:
-
-```cpp
-class Ticker {
- public:
-  virtual auto Tick(std::chrono::nanoseconds delta) -> bool = 0;  // true = keep
-  virtual void Cancel() = 0;
-};
-```
-
-Tickers are stored in an intrusive list and ticked in insertion order. A ticker
-that returns false is removed and its completion continuation is scheduled.
-Tickers mark elements dirty only when a value actually changes.
+There is no public `Ticker` class in v0.1.6. The per-frame math lives in
+`AnimationController`, and `AnimationScheduler` retains active controllers,
+ticks them in insertion order, and removes finished or cancelled controllers at
+the end of a tick. `AnimationScheduler::Tick(delta)` returns true when at least
+one running controller advanced, which is the signal `Application` uses to paint
+a frame. `AnimationController` exposes `Start`, `Stop`, `Advance`, `Wait`,
+`Value`, `IsRunning`, `IsFinished`, `IsCancelled`, `SetOnUpdate`, and
+`SetOnComplete`. A generic ticker abstraction can be added later if
+non-animation per-frame objects need the same treatment.
 
 ## 7. Cancellation
 
-v0.1 has no cancellation token. A task is cancelled by destroying it: the
-frame destructor runs and releases captured objects. The scheduler does not
-resume a destroyed frame, so a caller that destroys a scheduled task must first
-remove it from the scheduler (this is not exposed yet).
+v0.1.6 still has no user-facing cancellation token. A task is cancelled by
+destroying it: the frame destructor runs and releases captured objects. The
+scheduler does not resume a destroyed frame. Destroying a `CoroutineScheduler`
+tears down pending detached roots and detaches external waiters. A scheduled
+detached task is owned by the scheduler until it completes; there is no API to
+remove one particular scheduled task without destroying the scheduler.
 
 This is deliberately deferred. A cancellation API needs an intrusive waiter
-handle and a defined cleanup point; adding it before animations exist would
-only add unused state. When it lands, every long-running awaitable will check
-the token in `await_resume`, and the scheduler will remove cancelled waiters
-lazily.
+handle and a defined cleanup point. When it lands, every long-running awaitable
+will check the token in `await_resume`, and the scheduler will remove cancelled
+waiters lazily.
 
 ## 8. Allocation
 
@@ -262,8 +291,8 @@ every animation start.
   (64, 128, 256, 512 bytes; larger frames go to the global allocator).
 - `promise_type::operator delete(ptr, size)` returns the block to the pool.
 - The pool is destroyed at thread exit. Frames must not outlive the UI thread.
-- No other coroutine machinery allocates: ready links live in the promise,
-  frame waiters are intrusive, and signal waiters are intrusive.
+- No other coroutine machinery allocates: ready links live in the promise, and
+  frame, timer, and external (animation) waiters are intrusive.
 
 ## 9. Composition
 
@@ -276,9 +305,11 @@ countdown, and they are not part of the current runtime.
 For a coroutine started in frame N:
 
 - `co_await NextFrame()` resumes in frame N+1 at the earliest.
-- An animation started during frame N gets its first tick in frame N+1.
-- A coroutine that marks elements dirty during `Resume` is included in the
-  build phase of the same frame N.
+- An animation started from a coroutine during `Resume` gets its first tick in
+  frame N+1, because `AnimationScheduler::Tick` runs before `Resume`.
+- A coroutine that calls `SetState` or marks widgets dirty during `Resume` is
+  included in the build pass of the same frame N, and the build pass runs
+  before scene sampling.
 - A coroutine that calls `Application::Stop()` takes effect after the current
   frame's submit; the shutdown path does not run user code reentrantly.
 
@@ -298,11 +329,11 @@ Task<void> Animate() {
 }
 ```
 
-Use a controller and a ticker instead.
+Use an `AnimationController` ticked by the scheduler instead.
 
 ```cpp
-// Wrong: touches the element tree from a render-thread callback.
-OnPresented([this] { element_->MarkDirty(); });
+// Wrong: touches the widget tree from a render-thread callback.
+OnPresented([this] { widget_->SetOpacity(0.5F); });
 ```
 
 Post an event; the UI thread applies it.
@@ -325,14 +356,18 @@ std::this_thread::sleep_for(16ms);  // blocks the UI thread
 
 Use `Sleep`, which yields to the frame loop.
 
-## 12. Test plan
+## 12. Test coverage
 
-- A task that awaits `NextFrame` ten times resumes exactly once per frame.
-- A task scheduled during `RunReady` runs in the same frame if budget remains.
-- A task that exhausts the budget leaves the remainder for the next frame.
-- `WhenAny` cancels the losers and does not resume them.
-- A cancelled animation resumes once with a cancelled result and does not tick
-  again.
-- Frame allocation count is zero after the first ten animations (pool warm).
-- 1M resumes complete within the budget in `tests/bench_coroutine.cpp`.
-- A task destroyed while suspended releases its captured `shared_ptr`.
+The runtime behavior is covered by `tests/test_task.cpp`,
+`tests/test_coroutine.cpp`, `tests/test_animation.cpp`,
+`tests/test_animation_lifetime.cpp`, and `tests/test_bench_coroutine.cpp`.
+Pinned cases include:
+
+- `NextFrame` resumes once per frame; a task scheduled during `RunReady` runs in
+  the same drain if budget remains; the budget defers the remainder.
+- Timer and frame wake-ups for nested tasks; default and moved-from `Task`
+  values; scheduler destruction and animation waiter pruning.
+- Animation completion, `Stop`, `Clear`, multiple waiters, and controller
+  destruction.
+- Warm-path resume allocation count is zero; the resume budget is enforced in
+  the release profile by `test_bench_coroutine`.

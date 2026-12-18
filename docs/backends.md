@@ -3,31 +3,56 @@
 Lume selects one Tgfx backend when the native thirdparty stack is configured.
 The backend is recorded in `thirdparty/_install/lume_backend.txt`, which
 `build.mcpp` reads to define `LUME_BACKEND_*` and link the matching libraries.
+`LUME_BACKEND` configures the native stack; it does not configure the Lume
+module build.
 
 ## Support matrix
 
 | Platform | Backend | Status |
 | --- | --- | --- |
-| Windows | OpenGL / WGL | default, verified locally |
 | Linux | OpenGL ES / EGL + X11 | default, CI-tested |
-| Windows | Vulkan | builds and runs with the pinned payloads |
-| Windows | D3D12 | builds and runs with the pinned payloads |
-| macOS | OpenGL / CGL | adapter shell under `platform/macos.mm` |
-| macOS | Metal | explicit opt-in; needs the shader payload |
+| Windows | OpenGL / WGL | default, CI-tested (MinGW) and locally verified |
+| Windows | Vulkan | builds and runs with the pinned payloads; local runs only |
+| Windows | D3D12 | builds and runs with the pinned payloads; local runs only |
+| macOS | OpenGL / CGL | adapter shell under `platform/macos.mm`; not built in CI |
+| macOS | Metal | explicit opt-in; needs the shader payload; not built in CI |
 
 Linux Vulkan is not available in the current Tgfx revision: `VulkanWindow` has
 Win32, Android, and OHOS constructors but no X11 surface constructor. Linux
 therefore stays on EGL/OpenGL.
 
+## Continuous integration
+
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) covers the OpenGL paths
+on two platforms:
+
+- **Linux:** lint (`scripts/check-version.sh`, `scripts/check-ascii.sh`,
+  `scripts/format.sh --check`), clang-tidy, native thirdparty build, Lume build,
+  tests, release benchmark budgets, and `scripts/check-package.sh`.
+- **Windows/MinGW:** the `windows` job runs under MSYS2 MINGW64, builds the
+  native stack with the default OpenGL backend (MinGW Makefiles), builds Lume,
+  runs the tests, and enforces the release benchmark budgets headlessly. The
+  Windows job does not run the lint, tidy, or package-consumer steps.
+
+There is no macOS CI job. The macOS job was removed because the pinned Tgfx
+revision trips Apple Clang's `-Werror` on FreeType pointer signedness, and the
+adapter shell in `platform/macos.mm` has not been exercised on a real macOS
+host. `platform/macos.mm` is still format-checked on Linux by
+`scripts/format.sh`. Re-enable a macOS job once a fixed Tgfx revision lands and
+the adapter has been verified. `platform/macos.mm` is not part of the tidy pass
+(Objective-C++ is a documented tidy exclusion).
+
 ## Verified locally
 
 The Windows Vulkan and D3D12 paths were built with the pinned payloads and the
 MinGW GCC 16.1.0 toolchain. Both backends were smoke-tested locally with the
-library and its package consumer.
+library and its package consumer. These backends are not part of CI; only the
+OpenGL paths are automated.
 
-The MinGW prelude at `thirdparty/shims/mingw_prelude.h` is required for both
-paths: Tgfx assumes the Microsoft SDK include order, while MinGW's
-`<basetyps.h>`/`<rpc.h>` define macros that collide with Tgfx identifiers.
+The MinGW prelude at `thirdparty/shims/mingw_prelude.h` is required for the
+Vulkan and D3D12 paths: Tgfx assumes the Microsoft SDK include order, while
+MinGW's `<basetyps.h>`/`<rpc.h>` define macros that collide with Tgfx
+identifiers. The OpenGL MinGW build does not use the prelude.
 
 ## Why extra payloads are needed
 
@@ -81,22 +106,36 @@ native stack only; `build.mcpp` reads the backend from
 
 ```bash
 LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/build.sh
-./scripts/check-package.sh
+LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/check-package.sh
 ```
+
+`scripts/check-package.sh` requires a clean working tree and fails closed. The
+environment variables apply to the package check just as they do to `build.sh`;
+for example, to exercise a non-default install tree:
+
+```bash
+# Use the Vulkan tree built above; the consumer check still needs tgfx.a.
+LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/check-package.sh
+```
+
+Set `LUME_THIRDPARTY_DIR` as well when the thirdparty root itself is not
+`<repo>/thirdparty`. Without the variables the check uses `thirdparty/_install`,
+which is the Linux OpenGL tree that CI builds.
 
 ## Current limitations
 
-- Vulkan and D3D12 are Windows adapters. Linux Vulkan needs an X11
-  `VulkanWindow`, which Tgfx does not expose.
-- Metal is an explicit macOS opt-in and shares the shaderc/SPIRV-Cross payload.
-- The macOS AppKit window is created on the render thread and marshalled to
-  the main queue; `Application` pumps the Cocoa main queue while the render
-  thread starts and while waiting for frame presentation. CGL render-target
-  creation still runs in the render loop and is the remaining macOS risk.
-- The macOS CI job is temporarily disabled: the pinned Tgfx revision trips
-  Apple Clang's pointer-sign errors in its FreeType path. The patch and
-  upstream report are tracked separately; re-enable CI once a fixed Tgfx
-  revision lands.
-- OpenGL remains the release-verified backend.
-
-
+- **No macOS build in CI.** The pinned Tgfx revision trips Apple Clang's
+  `-Werror` on FreeType pointer signedness, and the adapter shell in
+  `platform/macos.mm` has not been compiled or run on a real macOS host. The
+  AppKit window is created on the render thread and marshalled to the main
+  queue; `Application` pumps the Cocoa main queue while the render thread starts
+  and while waiting for frame presentation. CGL render-target creation still
+  runs in the render loop and is the remaining macOS risk. `platform/macos.mm`
+  is retained and format-checked on Linux.
+- **Vulkan and D3D12 are Windows adapters.** Linux Vulkan needs an X11
+  `VulkanWindow`, which Tgfx does not expose. Both Windows paths were verified
+  by local runs and are not automated in CI.
+- **Metal is an explicit macOS opt-in** and shares the shaderc/SPIRV-Cross
+  payload; it is not built in CI.
+- **OpenGL remains the release-verified backend.** Linux EGL/X11 and
+  Windows/MinGW WGL are the CI-tested paths.

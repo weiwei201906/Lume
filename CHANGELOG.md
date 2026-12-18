@@ -4,6 +4,65 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-12-18
+
+A widget-architecture, safety, and tooling iteration on top of v0.1.5. See
+[docs/release-notes/v0.1.6.md](docs/release-notes/v0.1.6.md) for the full
+summary and known limitations.
+
+### Added
+
+- Per-root `WidgetTree` owning focus, click target, pointer capture, and
+  production pointer/key dispatch, with mount/unmount lifecycle cleanup.
+- `BuildableWidget`, `StatelessWidget`, `StatefulWidget`, `StateBase`, and
+  `State<W>`: a thin state layer with coalesced rebuilds, disposal on unmount,
+  and no keyed reconciliation.
+- `Widget::Options`, `Children(...)`, and typed `Build()` factories for `Row`,
+  `Column`, `Spacer`, `Text`, `Button`, and `TextField`. `Options::With...`
+  methods are `const` and return a modified copy, so a base value is reusable.
+- `SetFontSize` on `Text`, `Button`, and `TextField`; equal-value setters are
+  idempotent no-ops. `TextField::SetText` still notifies `on_changed` when the
+  text is unchanged.
+- `tests/test_support.h` (`LUME_CHECK`, `LUME_TEST`), `tests/test_bench_widget.cpp`,
+  and a budgeted `tests/test_bench_text.cpp`.
+- `scripts/check-version.sh`, a CD preflight job, and a Windows/MinGW CI job.
+- Release notes are required by CD; package assets and the Form A descriptor
+  use the namespaced `weiwei201906.lume` identity.
+
+### Changed
+
+- `Application::Run` builds stateful trees before sampling scene generation and
+  returns nonzero on invalid configuration/root, engine errors, and fatal
+  presentation timeouts.
+- Frame reuse is guarded: one in-flight `Frame` is never touched while the
+  render thread owns it, and a presentation timeout is fatal instead of
+  allocating a replacement frame.
+- `LayoutNode::InsertChild` returns success/failure and rejects out-of-range
+  indexes, measured parents, duplicates, and ancestor cycles.
+- The render thread replays with a plain `RenderFrame` function; frame storage
+  is a single reused `Frame` with per-frame text arena and command budget.
+- Control events and droppable events use separate bounded channels; control
+  overflow faults the engine, while pointer moves and frame notices are
+  droppable and counted.
+- Package release assets are namespaced; `check-package.sh` fails closed and
+  verifies SHA-256 independently.
+- Format, ASCII, and clang-tidy coverage widened; the macOS CI job was removed
+  because the pinned Tgfx revision fails Apple Clang `-Werror` and the adapter
+  is not verified on macOS.
+
+### Fixed
+
+- Callback owners are pinned and callbacks snapshotted across reentrant
+  callbacks; pointer dispatch pins the full ancestor chain.
+- Native windows close after Tgfx resources on every render-thread exit path.
+- Font metrics and embedder typefaces are cached per path, text caches are
+  bounded by entries and bytes, and font sizes are validated before conversion.
+- Animation waiters and `Task<T>` awaiters are safe under scheduler teardown,
+  terminal `Stop`, and default/moved-from tasks.
+- Frame command budget, ring capacities, and directly constructed `Config`
+  values are validated; `Application::Run` drains terminal events after the
+  render thread joins.
+
 ## [0.1.5] - 2026-12-06
 
 ### Changed

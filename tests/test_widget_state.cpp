@@ -17,6 +17,19 @@ class Counter;
 
 class CounterState : public lume::State<Counter> {
  public:
+  void Increment(int delta) {
+    value += delta;
+    SetState();
+  }
+
+  void SetValue(int next) {
+    value = next;
+    SetState();
+  }
+
+  int value = 0;
+
+ protected:
   void InitState() override {
     ++g_counters->init;
   }
@@ -29,62 +42,51 @@ class CounterState : public lume::State<Counter> {
   void Dispose() override {
     ++g_counters->dispose;
   }
-
-  void Increment(int delta) {
-    value += delta;
-    SetState();
-  }
-
-  void SetValue(int next) {
-    value = next;
-    SetState();
-  }
-
-  int value = 0;
 };
 
 class Counter : public lume::StatefulWidget {
  public:
-  auto CreateState() -> std::unique_ptr<lume::StateBase> override {
-    return std::make_unique<CounterState>();
-  }
-
   void Increment(int delta = 1) {
-    if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
+    if (auto* state = dynamic_cast<CounterState*>(StateObject()); state != nullptr) {
       state->Increment(delta);
     }
   }
 
   void SetValue(int value) {
-    if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
+    if (auto* state = dynamic_cast<CounterState*>(StateObject()); state != nullptr) {
       state->SetValue(value);
     }
   }
 
   auto Value() -> int {
-    if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
+    if (auto* state = dynamic_cast<CounterState*>(StateObject()); state != nullptr) {
       return state->value;
     }
     return -1;
   }
+
+ private:
+  auto CreateState() -> std::unique_ptr<lume::StateBase> override {
+    return std::make_unique<CounterState>();
+  }
 };
 
 class SelfReturningState : public lume::State<Counter> {
- public:
+ protected:
   auto Build() -> std::shared_ptr<lume::Widget> override {
     return Widget().shared_from_this();
   }
 };
 
 class SelfReturningCounter : public lume::StatefulWidget {
- public:
+ private:
   auto CreateState() -> std::unique_ptr<lume::StateBase> override {
     return std::make_unique<SelfReturningState>();
   }
 };
 
 class DeferredState : public lume::State<Counter> {
- public:
+ protected:
   void InitState() override {
     ++g_counters->init;
   }
@@ -107,7 +109,7 @@ class DeferredState : public lume::State<Counter> {
 };
 
 class DeferredCounter : public lume::StatefulWidget {
- public:
+ private:
   auto CreateState() -> std::unique_ptr<lume::StateBase> override {
     return std::make_unique<DeferredState>();
   }
@@ -242,18 +244,19 @@ LUME_TEST(parent_retains_cached_child_state) {
 
   class PanelState : public lume::State<Panel> {
    public:
-    auto Build() -> std::shared_ptr<lume::Widget> override {
-      if (child_ == nullptr) {
-        child_ = std::make_shared<Counter>();
-      }
-      return child_;
-    }
-
     void Rebuild() {
       SetState();
     }
 
     std::shared_ptr<Counter> BuildChild() {
+      return child_;
+    }
+
+   protected:
+    auto Build() -> std::shared_ptr<lume::Widget> override {
+      if (child_ == nullptr) {
+        child_ = std::make_shared<Counter>();
+      }
       return child_;
     }
 
@@ -263,21 +266,22 @@ LUME_TEST(parent_retains_cached_child_state) {
 
   class Panel : public lume::StatefulWidget {
    public:
-    auto CreateState() -> std::unique_ptr<lume::StateBase> override {
-      return std::make_unique<PanelState>();
-    }
-
     void Rebuild() {
-      if (auto* state = static_cast<PanelState*>(StateObject()); state != nullptr) {
+      if (auto* state = dynamic_cast<PanelState*>(StateObject()); state != nullptr) {
         state->Rebuild();
       }
     }
 
     auto Child() -> std::shared_ptr<Counter> {
-      if (auto* state = static_cast<PanelState*>(StateObject()); state != nullptr) {
+      if (auto* state = dynamic_cast<PanelState*>(StateObject()); state != nullptr) {
         return state->BuildChild();
       }
       return nullptr;
+    }
+
+   private:
+    auto CreateState() -> std::unique_ptr<lume::StateBase> override {
+      return std::make_unique<PanelState>();
     }
   };
 
