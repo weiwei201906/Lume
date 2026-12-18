@@ -80,7 +80,7 @@ auto TestDefaultAndFallback() -> bool {
   if (still_default.typeface != default_resolved.typeface || still_default.key != "fallback") {
     return false;
   }
-  return cache.SetDefault("bad-default", std::span<const std::string_view>{}) == false;
+  return !cache.SetDefault("bad-default", std::span<const std::string_view>{});
 }
 
 // An explicit custom path is loaded once and cached. An invalid custom path
@@ -122,11 +122,8 @@ auto TestExplicitPathsAndNegativeCache() -> bool {
   }
   const std::size_t attempts_after_missing = cache.LoadAttempts();
   const auto fallback_again = cache.Resolve("missing-custom");
-  if (fallback_again.typeface != fallback.typeface || fallback_again.key != "fallback" ||
-      cache.LoadAttempts() != attempts_after_missing) {
-    return false;
-  }
-  return true;
+  return fallback_again.typeface == fallback.typeface && fallback_again.key == "fallback" &&
+         cache.LoadAttempts() == attempts_after_missing;
 }
 
 // A valid custom path must resolve even when the window has no default face.

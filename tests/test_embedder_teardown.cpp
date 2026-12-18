@@ -145,7 +145,7 @@ auto TestTeardownOrder() -> bool {
     return false;
   }
   for (std::size_t index = 0; index < expected.size(); ++index) {
-    if (recorder.events[index] != expected[index]) {
+    if (recorder.events.at(index) != expected.at(index)) {
       return false;
     }
   }
@@ -156,7 +156,7 @@ auto TestTeardownOrder() -> bool {
 
 auto TestCreateFailureClosesPlatform() -> bool {
   FakeWindowState state;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   lume::NativeWindow window;
   const bool created = window.Create(320, 200, "Lume", "");
   if (created || state.create_count != 1 || state.close_count != 1) {
@@ -174,7 +174,7 @@ auto TestCreateFailureClosesPlatform() -> bool {
 auto TestTgfxWindowFailureClosesPlatform() -> bool {
   FakeWindowState state;
   state.create_result = true;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   lume::NativeWindow window;
   // The fake platform creates a window but never a Tgfx window, so Create
   // fails after platform creation and must still close the platform window.
@@ -194,7 +194,7 @@ auto TestTgfxWindowFailureClosesPlatform() -> bool {
 
 auto TestCreateRetriesAfterFailure() -> bool {
   FakeWindowState state;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   lume::NativeWindow window;
   if (window.Create(320, 200, "Lume", "")) {
     return false;
@@ -210,7 +210,7 @@ auto TestCreateRetriesAfterFailure() -> bool {
 
 auto TestCloseBeforeCreate() -> bool {
   FakeWindowState state;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   lume::NativeWindow window;
   window.Close();
   window.Close();

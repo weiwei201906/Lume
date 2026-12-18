@@ -31,7 +31,7 @@ auto FindExistingFonts() -> std::vector<std::string> {
     const bool exists =
         std::filesystem::exists(std::filesystem::path{std::string{candidate}}, error);
     if (exists && !error) {
-      fonts.emplace_back(std::string{candidate});
+      fonts.emplace_back(candidate);
     }
   }
   return fonts;
@@ -97,7 +97,8 @@ auto TestTwoAvailableFonts() -> bool {
   if (fonts.empty()) {
     return true;
   }
-  if (!metrics.Load(fonts[0])) {
+  const std::string& font_a = fonts.at(0);
+  if (!metrics.Load(font_a)) {
     return false;
   }
   const lume::TextMetrics default_a = metrics.Measure(kProbe, 32.0F);
@@ -105,16 +106,17 @@ auto TestTwoAvailableFonts() -> bool {
     return false;
   }
   const std::size_t loads = metrics.FaceLoadCount();
-  if (!SameMetrics(default_a, metrics.Measure(kProbe, 32.0F, fonts[0])) ||
+  if (!SameMetrics(default_a, metrics.Measure(kProbe, 32.0F, font_a)) ||
       metrics.FaceLoadCount() != loads) {
     return false;
   }
   if (fonts.size() < 2) {
     return true;
   }
+  const std::string& font_b = fonts.at(1);
 
   // The second font is loaded on demand by the explicit overload.
-  const lume::TextMetrics explicit_b = metrics.Measure(kProbe, 32.0F, fonts[1]);
+  const lume::TextMetrics explicit_b = metrics.Measure(kProbe, 32.0F, font_b);
   if (explicit_b.width <= 0.0F || explicit_b.height <= 0.0F ||
       metrics.FaceLoadCount() != loads + 1) {
     return false;
@@ -124,14 +126,14 @@ auto TestTwoAvailableFonts() -> bool {
     return false;
   }
   const std::size_t attempts = metrics.FaceLoadAttempts();
-  if (!SameMetrics(metrics.Measure(kProbe, 32.0F, fonts[1]), explicit_b) ||
+  if (!SameMetrics(metrics.Measure(kProbe, 32.0F, font_b), explicit_b) ||
       metrics.FaceLoadAttempts() != attempts) {
     return false;
   }
 
   // Selecting the second font as the default does not reload it.
   const std::size_t loads_before_switch = metrics.FaceLoadCount();
-  if (!metrics.Load(fonts[1]) || metrics.FaceLoadCount() != loads_before_switch) {
+  if (!metrics.Load(font_b) || metrics.FaceLoadCount() != loads_before_switch) {
     return false;
   }
   const lume::TextMetrics default_b = metrics.Measure(kProbe, 32.0F);
@@ -151,7 +153,7 @@ auto TestTwoAvailableFonts() -> bool {
       !SameMetrics(metrics.Measure(kProbe, 32.0F), explicit_b)) {
     return false;
   }
-  return metrics.Load(fonts[1]) && metrics.FaceLoadCount() == loads_before_switch;
+  return metrics.Load(font_b) && metrics.FaceLoadCount() == loads_before_switch;
 }
 
 // Non-finite and out-of-range sizes are rejected before FreeType and the cache.

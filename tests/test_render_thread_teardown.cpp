@@ -105,7 +105,7 @@ auto DrainErrorEvents(lume::RenderThread& thread, std::string_view expected) -> 
 // thread rather than on the caller's.
 auto TestCreationFailureClosesOnRenderThread() -> bool {
   FakeWindowState state;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   const std::thread::id caller = std::this_thread::get_id();
   lume::RenderThread thread(MakeConfig());
   if (thread.Start()) {
@@ -129,7 +129,7 @@ auto TestCreationFailureClosesOnRenderThread() -> bool {
 auto TestTgfxWindowFailureClosesOnRenderThread() -> bool {
   FakeWindowState state;
   state.create_result = true;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   const std::thread::id caller = std::this_thread::get_id();
   lume::RenderThread thread(MakeConfig());
   if (thread.Start()) {
@@ -148,7 +148,7 @@ auto TestTgfxWindowFailureClosesOnRenderThread() -> bool {
 // closes a window and never joins a thread.
 auto TestStopBeforeStart() -> bool {
   FakeWindowState state;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   lume::RenderThread thread(MakeConfig());
   thread.Stop();
   return state.create_count == 0 && state.close_count == 0 && !thread.Running() &&
@@ -159,7 +159,7 @@ auto TestStopBeforeStart() -> bool {
 // the render thread, so no second close happens.
 auto TestFailedStartDestructorOnlyJoins() -> bool {
   FakeWindowState state;
-  SeamGuard guard(&state);
+  const SeamGuard guard(&state);
   {
     lume::RenderThread thread(MakeConfig());
     if (thread.Start()) {
