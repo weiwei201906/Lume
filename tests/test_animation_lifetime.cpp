@@ -53,6 +53,12 @@ auto WaitNested(std::shared_ptr<lume::AnimationController> controller, bool* res
   *resumed = true;
 }
 
+auto WaitAndIncrement(std::shared_ptr<lume::AnimationController> controller, int* resumed)
+    -> lume::Task<void> {
+  co_await controller->Wait();
+  ++*resumed;
+}
+
 auto MakeController() -> std::shared_ptr<lume::AnimationController> {
   return std::make_shared<lume::AnimationController>(0.0F, 1.0F, 100ms, lume::Curve::kLinear);
 }
@@ -133,6 +139,32 @@ auto TestNestedWaiterResumes() -> bool {
   coroutines.BeginFrame(1ns);
   coroutines.RunReady(16);
   return resumed;
+}
+
+// Multiple coroutines may await the same controller; completion wakes all of
+// them and leaves no waiter records behind.
+auto TestMultipleWaitersResume() -> bool {
+  auto controller = MakeController();
+  lume::AnimationScheduler animations;
+  animations.Add(controller);
+
+  int resumed = 0;
+  lume::CoroutineScheduler coroutines;
+  coroutines.Schedule(WaitAndIncrement(controller, &resumed));
+  coroutines.Schedule(WaitAndIncrement(controller, &resumed));
+  coroutines.BeginFrame(0ns);
+  coroutines.RunReady(16);
+  if (resumed != 0 || controller->WaiterCount() != 2) {
+    return false;
+  }
+
+  animations.Tick(200ms);
+  if (!controller->IsFinished() || controller->WaiterCount() != 0) {
+    return false;
+  }
+  coroutines.BeginFrame(1ns);
+  coroutines.RunReady(16);
+  return resumed == 2;
 }
 
 // Stop is a terminal cancel: the value stops changing, the controller is
@@ -389,7 +421,7 @@ auto TestControllerDestructionCancelsWaiter() -> bool {
 
 auto main() -> int {
   if (!TestSchedulerDestructionPrunesWaiter() || !TestSchedulerDestructionNestedWaiter() ||
-      !TestNestedWaiterResumes() || !TestStopCancelsAndExpires() ||
+      !TestNestedWaiterResumes() || !TestMultipleWaitersResume() || !TestStopCancelsAndExpires() ||
       !TestCancelledControllersDoNotAccumulate() || !TestStopWakesWaiter() ||
       !TestRestartAfterCancellation() || !TestClearCancelsAndWakes() ||
       !TestClearFromCompletionCallback() || !TestStopFromUpdateCallback() ||
