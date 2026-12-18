@@ -113,6 +113,12 @@ jobs:
           python -m pip install "mcpp-bin==2026.10.24.1"
           scripts_dir="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
           echo "${scripts_dir}" >> "$GITHUB_PATH"
+      - name: Select the MinGW GCC toolchain
+        run: |
+          # mcpp's first run on Windows defaults to LLVM/MSVC; the native
+          # thirdparty stack and build.mcpp link against MinGW GCC.
+          mcpp toolchain install gcc@16.2.0
+          mcpp toolchain default gcc@16.2.0
       - name: Show toolchain
         run: |
           uname -s
