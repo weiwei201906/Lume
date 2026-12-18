@@ -130,7 +130,10 @@ jobs:
         run: |
           # Build the native stack with the same MinGW GCC runtime that mcpp
           # uses; MSYS2's own GCC uses a different C++/CRT ABI.
-          MCPP_HOME="$(mcpp self env 2>/dev/null | sed -n 's/^mcpp home[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r')"
+          MCPP_HOME="$(mcpp self env 2>&1 | sed -n 's/^mcpp home[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r')"
+          if [ -n "$MCPP_HOME" ] && command -v cygpath >/dev/null 2>&1; then
+            MCPP_HOME="$(cygpath -u "$MCPP_HOME")"
+          fi
           if [ -z "$MCPP_HOME" ]; then
             MCPP_HOME="$HOME/.mcpp"
           fi
