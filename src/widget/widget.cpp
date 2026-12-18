@@ -33,6 +33,24 @@ auto SceneGenerationSlot() -> SceneGeneration& {
   return generation;
 }
 
+// Mounted trees in creation order. The compatibility static focus/click
+// helpers search it; WidgetTree removes itself in its destructor.
+auto TreeRegistry() -> std::vector<WidgetTree*>& {
+  static std::vector<WidgetTree*> trees;
+  return trees;
+}
+
+// True when widget is subtree or one of its descendants. Used by the tree
+// lifecycle hooks, which run before parent links are cleared.
+auto IsInSubtree(Widget* widget, const Widget* subtree) noexcept -> bool {
+  for (Widget* current = widget; current != nullptr; current = current->ParentRaw()) {
+    if (current == subtree) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Taitank uses NaN for "auto" dimensions and flex basis. Treat two NaNs as the
 // same cached value so SetWidth(NaN) after SetWidth(NaN) is a no-op, while a
 // real value and auto still differ. Explicit values compare exactly.
@@ -56,24 +74,34 @@ void MarkPaintDirty() noexcept {
 Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
 
 Widget::~Widget() {
-  // Drop raw focus/click registrations before the object goes away; a stale
+  // Notify the owning tree so focus/click/capture do not point into a
+  // destroyed subtree. This hook only clears state and marks paint dirty; it
+  // does not invoke virtual pointer-cancel hooks on the dying widget.
+  if (tree_ != nullptr) {
+    tree_->OnSubtreeDestroyed(this);
+  }
+  // Drop raw detached-slot registrations before the object goes away; a stale
   // pointer would make later identity comparisons ambiguous.
   if (FocusRawSlot() == this) {
-    ClearFocus();
+    MarkPaintDirty();
+    FocusSlot().reset();
+    FocusRawSlot() = nullptr;
   }
   if (ClickTargetSlot() == this) {
     ClickTargetSlot() = nullptr;
   }
   // Destroy child layout nodes before this widget's node. Taitank keeps raw
   // child pointers, but it does not touch them during node destruction.
-  // Children kept alive elsewhere must not retain a dangling parent_raw_ or a
-  // cached LayoutNode parent, so detach them from this layout first.
+  // Children kept alive elsewhere must not retain a dangling parent_raw_, a
+  // cached LayoutNode parent, or a stale owning tree, so detach them first.
   for (const auto& child : children_) {
     layout_->RemoveChild(child->layout_);
+    child->AdoptTree(nullptr);
     child->parent_.reset();
     child->parent_raw_ = nullptr;
   }
   children_.clear();
+  tree_ = nullptr;
 }
 
 auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
@@ -112,6 +140,7 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   child->parent_raw_ = this;
   children_.emplace_back(std::move(child));
   children_.back()->AdoptChildren();
+  children_.back()->AdoptTree(tree_);
   MarkNeedsLayout();
   return *this;
 }
@@ -124,9 +153,15 @@ auto Widget::RemoveChild(const std::shared_ptr<Widget>& child) -> Widget& {
   if (iterator == children_.end()) {
     return *this;
   }
+  // Notify before clearing parent links: the tree walks them to find out
+  // whether focus, the click target, or pointer capture live in this subtree.
+  if (tree_ != nullptr) {
+    tree_->OnSubtreeDetached(child.get());
+  }
   layout_->RemoveChild(child->layout_);
   child->parent_.reset();
   child->parent_raw_ = nullptr;
+  child->AdoptTree(nullptr);
   children_.erase(iterator);
   MarkNeedsLayout();
   return *this;
@@ -315,6 +350,10 @@ auto Widget::SetVisible(bool visible) -> Widget& {
   }
   visible_ = visible;
   layout_->SetVisible(visible);
+  // Hiding a subtree ends any focus, click, or capture gesture inside it.
+  if (!visible_ && tree_ != nullptr) {
+    tree_->OnSubtreeDetached(this);
+  }
   MarkNeedsLayout();
   return *this;
 }
@@ -325,15 +364,25 @@ auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
 }
 
 auto Widget::SetFocusable(bool focusable) -> Widget& {
+  if (focusable_ == focusable) {
+    return *this;
+  }
   focusable_ = focusable;
-  if (!focusable_ && FocusRawSlot() == this) {
-    ClearFocus();
+  if (!focusable_) {
+    ReleaseFocus();
   }
   return *this;
 }
 
 void Widget::RequestFocus() {
-  if (!focusable_ || FocusRawSlot() == this) {
+  if (!focusable_) {
+    return;
+  }
+  if (tree_ != nullptr) {
+    tree_->RequestFocus(this);
+    return;
+  }
+  if (FocusRawSlot() == this) {
     return;
   }
   MarkPaintDirty();
@@ -341,7 +390,27 @@ void Widget::RequestFocus() {
   FocusRawSlot() = this;
 }
 
+void Widget::ReleaseFocus() {
+  if (tree_ != nullptr) {
+    if (tree_->IsFocused(this)) {
+      tree_->ClearFocus();
+    }
+    return;
+  }
+  if (FocusRawSlot() != this) {
+    return;
+  }
+  MarkPaintDirty();
+  FocusSlot().reset();
+  FocusRawSlot() = nullptr;
+}
+
 void Widget::ClearFocus() {
+  // Compatibility entry point: clear focus in every mounted tree and in the
+  // process-wide detached slot. Mounted callers should use their tree.
+  for (WidgetTree* tree : TreeRegistry()) {
+    tree->ClearFocus();
+  }
   if (FocusRawSlot() == nullptr) {
     return;
   }
@@ -351,18 +420,47 @@ void Widget::ClearFocus() {
 }
 
 auto Widget::Focused() -> std::shared_ptr<Widget> {
+  for (WidgetTree* tree : TreeRegistry()) {
+    if (auto focused = tree->Focused(); focused != nullptr) {
+      return focused;
+    }
+  }
   return FocusSlot().lock();
 }
 
 auto Widget::IsFocused(const Widget* widget) noexcept -> bool {
-  return widget != nullptr && FocusRawSlot() == widget;
+  if (widget == nullptr) {
+    return false;
+  }
+  if (widget->tree_ != nullptr) {
+    return widget->tree_->IsFocused(widget);
+  }
+  return FocusRawSlot() == widget;
 }
 
 void Widget::SetClickTarget(Widget* widget) noexcept {
+  if (widget == nullptr) {
+    ClickTargetSlot() = nullptr;
+    for (WidgetTree* tree : TreeRegistry()) {
+      tree->SetClickTarget(nullptr);
+    }
+    return;
+  }
+  if (widget->tree_ != nullptr) {
+    // Keep the detached slot from shadowing a tree-owned target.
+    ClickTargetSlot() = nullptr;
+    widget->tree_->SetClickTarget(widget);
+    return;
+  }
   ClickTargetSlot() = widget;
 }
 
 auto Widget::ClickTarget() noexcept -> Widget* {
+  for (WidgetTree* tree : TreeRegistry()) {
+    if (Widget* target = tree->ClickTarget(); target != nullptr) {
+      return target;
+    }
+  }
   return ClickTargetSlot();
 }
 
@@ -410,7 +508,8 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
     if (!was_pressed || !bounds_.Contains(point)) {
       return false;
     }
-    const bool is_click_target = ClickTargetSlot() == this;
+    const bool is_click_target =
+        tree_ != nullptr ? tree_->ClickTarget() == this : ClickTargetSlot() == this;
     // Snapshot the callback before invoking it so it may replace on_click_ or
     // destroy this widget. No member is touched after the callback returns.
     auto callback = on_click_;
@@ -491,6 +590,17 @@ void Widget::AdoptChildren() {
   }
 }
 
+void Widget::AdoptTree(WidgetTree* tree) {
+  tree_ = tree;
+  // AdoptChildren is cached and only repairs this level's parent links; the
+  // loop below propagates the tree association (and adoption) to the whole
+  // subtree.
+  AdoptChildren();
+  for (const auto& child : children_) {
+    child->AdoptTree(tree);
+  }
+}
+
 void Widget::PaintTree(PaintContext& context) const {
   if (!visible_ || !context.Visible(bounds_)) {
     return;
@@ -516,6 +626,222 @@ void Widget::Paint(PaintContext& context) const {
   if (color.alpha > 0.0F) {
     context.DrawRect(bounds_, color);
   }
+}
+
+WidgetTree::WidgetTree() {
+  TreeRegistry().push_back(this);
+}
+
+WidgetTree::~WidgetTree() {
+  Unmount();
+  auto& trees = TreeRegistry();
+  trees.erase(std::remove(trees.begin(), trees.end(), this), trees.end());
+}
+
+void WidgetTree::Mount(std::shared_ptr<Widget> root) {
+  Unmount();
+  if (root == nullptr) {
+    return;
+  }
+  root_ = std::move(root);
+  // Repair Parent() links for trees assembled inside constructors and
+  // associate the whole subtree with this tree before any dispatch runs.
+  root_->AdoptTree(this);
+}
+
+void WidgetTree::Unmount() {
+  CancelPointer();
+  click_target_ = nullptr;
+  if (focused_raw_ != nullptr) {
+    ClearFocus();
+  }
+  if (root_ != nullptr) {
+    root_->AdoptTree(nullptr);
+    root_.reset();
+  }
+}
+
+auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
+  if (event.action == PointerAction::kDown) {
+    // A new down starts a fresh gesture; cancel any gesture still in flight.
+    CancelPointer();
+    if (root_ == nullptr) {
+      return false;
+    }
+    auto target = root_->HitTest({event.x, event.y});
+    if (target == nullptr) {
+      return false;
+    }
+    capture_ = target;
+    // The shared_ptr chain is pinned before any callback runs, so a callback
+    // may remove the target (or an ancestor) and bubbling still completes
+    // safely. The nearest ancestor with a click callback becomes the target.
+    auto chain = BuildChain(target);
+    for (const auto& widget : chain) {
+      if (widget->HasOnClick()) {
+        click_target_ = widget.get();
+        break;
+      }
+    }
+    bool handled = false;
+    for (const auto& widget : chain) {
+      if (widget->OnPointerEvent(event)) {
+        handled = true;
+        break;
+      }
+    }
+    return handled;
+  }
+
+  auto target = capture_;
+  if (target == nullptr) {
+    return false;
+  }
+  auto chain = BuildChain(target);
+  bool handled = false;
+  for (const auto& widget : chain) {
+    if (widget->OnPointerEvent(event)) {
+      handled = true;
+      break;
+    }
+  }
+  if (event.action == PointerAction::kUp) {
+    // A detach/hide lifecycle hook may have cancelled the gesture while a
+    // callback was running and already cleared the capture. Only cancel when
+    // the gesture is still live; clear state before invoking cancel hooks so
+    // no tree member is read after they run.
+    if (capture_ != nullptr) {
+      click_target_ = nullptr;
+      capture_.reset();
+      for (const auto& widget : chain) {
+        widget->OnPointerCancel();
+      }
+    } else {
+      click_target_ = nullptr;
+    }
+  }
+  return handled;
+}
+
+auto WidgetTree::DispatchKey(const KeyEvent& event) -> bool {
+  // Pin the focused widget: a key callback may clear focus, remove the widget,
+  // or replace it in the tree. No tree member is touched after the callback.
+  auto target = focused_.lock();
+  if (target == nullptr) {
+    return false;
+  }
+  return target->OnKeyEvent(event);
+}
+
+void WidgetTree::RequestFocus(Widget* widget) {
+  if (widget == nullptr || !widget->focusable_ || widget->tree_ != this) {
+    return;
+  }
+  if (focused_raw_ == widget) {
+    return;
+  }
+  MarkPaintDirty();
+  focused_ = widget->weak_from_this();
+  focused_raw_ = widget;
+}
+
+void WidgetTree::ClearFocus() {
+  if (focused_raw_ == nullptr) {
+    return;
+  }
+  MarkPaintDirty();
+  focused_.reset();
+  focused_raw_ = nullptr;
+}
+
+auto WidgetTree::Focused() const noexcept -> std::shared_ptr<Widget> {
+  if (focused_raw_ == nullptr) {
+    return nullptr;
+  }
+  return focused_.lock();
+}
+
+auto WidgetTree::IsFocused(const Widget* widget) const noexcept -> bool {
+  return widget != nullptr && focused_raw_ == widget;
+}
+
+void WidgetTree::SetClickTarget(Widget* widget) noexcept {
+  click_target_ = widget;
+}
+
+auto WidgetTree::ClickTarget() const noexcept -> Widget* {
+  return click_target_;
+}
+
+auto WidgetTree::PointerCapture() const noexcept -> std::shared_ptr<Widget> {
+  return capture_;
+}
+
+void WidgetTree::OnSubtreeDetached(Widget* subtree) {
+  if (subtree == nullptr) {
+    return;
+  }
+  if (IsInSubtree(focused_raw_, subtree)) {
+    ClearFocus();
+  }
+  if (capture_ != nullptr && IsInSubtree(capture_.get(), subtree)) {
+    // Removing or hiding the captured target aborts the gesture. Clear tree
+    // state before running cancel hooks on the pinned chain.
+    auto chain = BuildChain(capture_);
+    capture_.reset();
+    click_target_ = nullptr;
+    for (const auto& widget : chain) {
+      widget->OnPointerCancel();
+    }
+  }
+  if (IsInSubtree(click_target_, subtree)) {
+    click_target_ = nullptr;
+  }
+}
+
+void WidgetTree::OnSubtreeDestroyed(Widget* subtree) {
+  if (subtree == nullptr) {
+    return;
+  }
+  if (IsInSubtree(focused_raw_, subtree)) {
+    ClearFocus();
+  }
+  if (capture_ != nullptr && IsInSubtree(capture_.get(), subtree)) {
+    capture_.reset();
+    click_target_ = nullptr;
+  }
+  if (IsInSubtree(click_target_, subtree)) {
+    click_target_ = nullptr;
+  }
+}
+
+void WidgetTree::CancelPointer() {
+  if (capture_ == nullptr) {
+    return;
+  }
+  auto chain = BuildChain(capture_);
+  capture_.reset();
+  click_target_ = nullptr;
+  for (const auto& widget : chain) {
+    widget->OnPointerCancel();
+  }
+}
+
+auto WidgetTree::BuildChain(const std::shared_ptr<Widget>& target) const
+    -> std::vector<std::shared_ptr<Widget>> {
+  std::vector<std::shared_ptr<Widget>> chain;
+  auto current = target;
+  while (current != nullptr) {
+    chain.push_back(current);
+    auto parent = current->Parent();
+    if (parent == nullptr && current->ParentRaw() != nullptr) {
+      // Constructor-built trees get their weak links repaired by Mount, but
+      // keep a raw fallback for a tree that was never adopted.
+      parent = current->ParentRaw()->weak_from_this().lock();
+    }
+    current = std::move(parent);
+  }
+  return chain;
 }
 
 auto WidgetRegistry::Instance() -> WidgetRegistry& {

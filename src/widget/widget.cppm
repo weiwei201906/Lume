@@ -45,6 +45,8 @@ class SceneGeneration {
 // GlobalSceneGeneration().MarkDirty().
 void MarkPaintDirty() noexcept;
 
+class WidgetTree;
+
 class Widget : public std::enable_shared_from_this<Widget> {
  public:
   Widget();
@@ -55,6 +57,18 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
   auto AddChild(std::shared_ptr<Widget> child) -> Widget&;
   auto RemoveChild(const std::shared_ptr<Widget>& child) -> Widget&;
+
+  // Registers this widget and its descendants with tree and repairs weak
+  // parent links for subtrees assembled inside constructors (where
+  // weak_from_this() was empty during AddChild). WidgetTree::Mount calls this
+  // on the root. Passing nullptr detaches the subtree from its tree; parent
+  // links are kept.
+  void AdoptTree(WidgetTree* tree = nullptr);
+
+  // Owning tree while mounted, or nullptr for an unmounted tree.
+  [[nodiscard]] auto Tree() const noexcept -> WidgetTree* {
+    return tree_;
+  }
 
   [[nodiscard]] auto Children() const noexcept -> const std::vector<std::shared_ptr<Widget>>& {
     return children_;
@@ -105,7 +119,17 @@ class Widget : public std::enable_shared_from_this<Widget> {
   virtual void OnPointerCancel();
   virtual auto OnKeyEvent(const KeyEvent& event) -> bool;
 
+  // Requests focus for this widget in its owning tree (or in the process-wide
+  // detached slot when the widget is not mounted). Refused for non-focusable
+  // widgets.
   void RequestFocus();
+  // Clears focus when this widget is the focused widget. Tree-aware: only the
+  // owning tree is touched; an unmounted widget clears the detached slot.
+  void ReleaseFocus();
+
+  // Compatibility focus/click helpers for unmounted widgets and single-tree
+  // callers. New code should use WidgetTree's focus and click-target methods;
+  // mounted widgets are resolved through their owning tree.
   static void ClearFocus();
   [[nodiscard]] static auto Focused() -> std::shared_ptr<Widget>;
   [[nodiscard]] static auto IsFocused(const Widget* widget) noexcept -> bool;
@@ -142,8 +166,11 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // before this widget's Taitank node. parent_raw_ is the lock-free traversal
   // form of parent_ (the weak_ptr is only needed for the owning Parent() API)
   // and is cleared wherever parent_ is cleared.
+  friend class WidgetTree;
+
   std::weak_ptr<Widget> parent_;
   Widget* parent_raw_ = nullptr;
+  WidgetTree* tree_ = nullptr;
   std::vector<std::shared_ptr<Widget>> children_;
   bool children_adopted_ = false;
   std::shared_ptr<LayoutNode> layout_;
@@ -179,6 +206,78 @@ class Widget : public std::enable_shared_from_this<Widget> {
   bool pressed_ = false;
   bool focusable_ = false;
   bool visible_ = true;
+};
+
+// Input-routing state for one mounted widget tree. A tree owns focus, the
+// click target chosen on pointer down, and the captured pointer target. It
+// implements production pointer/key dispatch so applications and tests share
+// one path:
+//
+//  - pointer down hit-tests the root, captures the hit target, selects the
+//    nearest ancestor with a click callback, and bubbles the event;
+//  - move/up dispatch to the captured target and bubble through a shared_ptr
+//    ancestor chain pinned before any callback runs;
+//  - key events go to the focused widget only.
+//
+// Widgets notify their tree when a subtree is detached, hidden, or destroyed;
+// the tree then clears any focus, click-target, or capture state inside that
+// subtree and cancels an in-flight gesture.
+class WidgetTree {
+ public:
+  WidgetTree();
+  ~WidgetTree();
+
+  WidgetTree(const WidgetTree&) = delete;
+  WidgetTree& operator=(const WidgetTree&) = delete;
+
+  // Mounts root as this tree's root, adopts the subtree (repairing Parent()
+  // links for constructor-built trees), and clears focus/click/capture. Any
+  // previous root is unmounted first.
+  void Mount(std::shared_ptr<Widget> root);
+  // Detaches the root, cancels an in-flight gesture, and clears focus, click
+  // target, and capture. Widgets keep their structural parent links.
+  void Unmount();
+
+  [[nodiscard]] auto Root() const noexcept -> const std::shared_ptr<Widget>& {
+    return root_;
+  }
+
+  [[nodiscard]] auto IsMounted() const noexcept -> bool {
+    return root_ != nullptr;
+  }
+
+  // Production dispatch. Returns true when a widget handled the event.
+  auto DispatchPointer(const PointerEvent& event) -> bool;
+  auto DispatchKey(const KeyEvent& event) -> bool;
+
+  // Focus: at most one widget in the tree is focused. RequestFocus ignores
+  // null, non-focusable, and foreign widgets.
+  void RequestFocus(Widget* widget);
+  void ClearFocus();
+  [[nodiscard]] auto Focused() const noexcept -> std::shared_ptr<Widget>;
+  [[nodiscard]] auto IsFocused(const Widget* widget) const noexcept -> bool;
+
+  // Click target selected on pointer down.
+  void SetClickTarget(Widget* widget) noexcept;
+  [[nodiscard]] auto ClickTarget() const noexcept -> Widget*;
+
+  // Captured pointer target, or nullptr when no gesture is in flight.
+  [[nodiscard]] auto PointerCapture() const noexcept -> std::shared_ptr<Widget>;
+
+ private:
+  friend class Widget;
+
+  void OnSubtreeDetached(Widget* subtree);
+  void OnSubtreeDestroyed(Widget* subtree);
+  void CancelPointer();
+  [[nodiscard]] auto BuildChain(const std::shared_ptr<Widget>& target) const
+      -> std::vector<std::shared_ptr<Widget>>;
+
+  std::shared_ptr<Widget> root_;
+  std::weak_ptr<Widget> focused_;
+  Widget* focused_raw_ = nullptr;
+  Widget* click_target_ = nullptr;
+  std::shared_ptr<Widget> capture_;
 };
 
 // Application-level widget registry. A factory creates a widget by name; the

@@ -66,6 +66,9 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   if (!FontMetrics::Instance().Load(config_->font_path)) {
     LOG(WARNING) << "no font loaded; text measurement will use fallback metrics";
   }
+  // The tree owns focus, click target, and pointer capture for this root and
+  // repairs Parent() links for constructor-built subtrees before layout.
+  widget_tree_.Mount(root);
   root->SetWidth(static_cast<float>(config_->window_width));
   root->SetHeight(static_cast<float>(config_->window_height));
   root->Layout(static_cast<float>(config_->window_width),
@@ -85,47 +88,12 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   // are reused after the render thread presents the previous frame.
   auto frame = std::make_shared<Frame>();
 
-  std::shared_ptr<Widget> pointer_target;
-  auto cancel_pointer = [](const std::shared_ptr<Widget>& target) {
-    // The parent chain is owned by the root widget, which outlives the loop.
-    for (Widget* widget = target.get(); widget != nullptr; widget = widget->ParentRaw()) {
-      widget->OnPointerCancel();
-    }
-  };
-  auto dispatch_pointer = [&root, &pointer_target, &cancel_pointer](const PointerEvent& pointer) {
-    if (pointer.action == PointerAction::kDown) {
-      cancel_pointer(pointer_target);
-      pointer_target = root->HitTest({pointer.x, pointer.y});
-      Widget* click_target = nullptr;
-      for (Widget* widget = pointer_target.get(); widget != nullptr; widget = widget->ParentRaw()) {
-        if (widget->HasOnClick()) {
-          click_target = widget;
-          break;
-        }
-      }
-      Widget::SetClickTarget(click_target);
-    }
-    if (pointer_target == nullptr) {
-      return;
-    }
-    for (Widget* target = pointer_target.get(); target != nullptr; target = target->ParentRaw()) {
-      if (target->OnPointerEvent(pointer)) {
-        break;
-      }
-    }
-    if (pointer.action == PointerAction::kUp) {
-      cancel_pointer(pointer_target);
-      Widget::SetClickTarget(nullptr);
-      pointer_target.reset();
-    }
-  };
-
   auto drain_events = [&] {
     EngineEvent event;
     std::optional<PointerEvent> pending_move;
     auto flush_move = [&] {
       if (pending_move.has_value()) {
-        dispatch_pointer(*pending_move);
+        (void)widget_tree_.DispatchPointer(*pending_move);
         pending_move.reset();
       }
     };
@@ -139,13 +107,11 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
           continue;
         }
         flush_move();
-        dispatch_pointer(event.pointer);
+        (void)widget_tree_.DispatchPointer(event.pointer);
       } else if (event.type == EngineEventType::kKey) {
         frame_governor_.RequestFrame();
         flush_move();
-        if (auto focused = Widget::Focused()) {
-          (void)focused->OnKeyEvent(event.key);
-        }
+        (void)widget_tree_.DispatchKey(event.key);
       } else if (event.type == EngineEventType::kResize) {
         frame_governor_.RequestFrame();
         flush_move();
@@ -260,6 +226,9 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     wait_for_next_frame();
   }
 
+  // Cancel any in-flight pointer gesture and clear focus/click/capture state
+  // before the render thread and caller-owned root are torn down.
+  widget_tree_.Unmount();
   render_thread.Stop();
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
   if (render_thread.DroppedEvents() > 0) {

@@ -1,39 +1,55 @@
+// UTF-8 cursor and deletion behavior through WidgetTree dispatch.
 import std;
 import lume;
 
+namespace {
+
+auto MakeKey(lume::KeyCode code) -> lume::KeyEvent {
+  lume::KeyEvent event;
+  event.action = lume::KeyAction::kDown;
+  event.code = code;
+  return event;
+}
+
+}  // namespace
+
 auto main() -> int {
-  lume::Widget::ClearFocus();
+  auto root = std::make_shared<lume::Column>();
+  root->SetWidth(200.0F);
+  root->SetHeight(44.0F);
+  root->SetAlignItems(lume::AlignItems::kStretch);
+
   auto field = std::make_shared<lume::TextField>("");
-  field->SetWidth(200.0F);
-  field->Layout(200.0F, 44.0F);
+  root->AddChild(field);
+
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  root->Layout(200.0F, 44.0F);
 
   lume::PointerEvent down;
   down.action = lume::PointerAction::kDown;
+  down.button = lume::PointerButton::kLeft;
   down.x = 10.0F;
   down.y = 10.0F;
-  (void)field->OnPointerEvent(down);
+  if (!tree.DispatchPointer(down)) {
+    return 1;
+  }
 
   field->SetText("a\xC3\xA9");
-  lume::KeyEvent backspace;
-  backspace.action = lume::KeyAction::kDown;
-  backspace.code = lume::KeyCode::kBackspace;
-  (void)field->OnKeyEvent(backspace);
+  (void)tree.DispatchKey(MakeKey(lume::KeyCode::kBackspace));
   if (field->Text() != "a") {
     return 1;
   }
 
   field->SetText("\xC3\xA9");
-  (void)field->OnKeyEvent(backspace);
+  (void)tree.DispatchKey(MakeKey(lume::KeyCode::kBackspace));
   if (!field->Text().empty()) {
     return 1;
   }
 
-  lume::KeyEvent left;
-  left.action = lume::KeyAction::kDown;
-  left.code = lume::KeyCode::kLeft;
   field->SetText("a\xC3\xA9");
-  (void)field->OnKeyEvent(left);
-  (void)field->OnKeyEvent(backspace);
+  (void)tree.DispatchKey(MakeKey(lume::KeyCode::kLeft));
+  (void)tree.DispatchKey(MakeKey(lume::KeyCode::kBackspace));
   if (field->Text() != "\xC3\xA9") {
     return 1;
   }

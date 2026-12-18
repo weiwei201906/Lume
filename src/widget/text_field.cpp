@@ -196,7 +196,8 @@ auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
       return true;
     }
     case KeyCode::kEscape:
-      ClearFocus();
+      // Tree-aware: clear only this field's focus.
+      ReleaseFocus();
       return true;
     default:
       return false;

@@ -3,33 +3,6 @@ import lume;
 
 namespace {
 
-auto Dispatch(lume::Widget& root, std::shared_ptr<lume::Widget>& captured,
-              const lume::PointerEvent& pointer) -> void {
-  if (pointer.action == lume::PointerAction::kDown) {
-    captured = root.HitTest({pointer.x, pointer.y});
-    lume::Widget* click_target = nullptr;
-    for (auto widget = captured; widget != nullptr; widget = widget->Parent()) {
-      if (widget->HasOnClick()) {
-        click_target = widget.get();
-        break;
-      }
-    }
-    lume::Widget::SetClickTarget(click_target);
-  }
-  if (captured == nullptr) {
-    return;
-  }
-  for (auto target = captured; target != nullptr; target = target->Parent()) {
-    if (target->OnPointerEvent(pointer)) {
-      break;
-    }
-  }
-  if (pointer.action == lume::PointerAction::kUp) {
-    lume::Widget::SetClickTarget(nullptr);
-    captured.reset();
-  }
-}
-
 auto MakeEvent(lume::PointerAction action, float x, float y) -> lume::PointerEvent {
   lume::PointerEvent event;
   event.action = action;
@@ -63,6 +36,8 @@ auto main() -> int {
   int root_clicks = 0;
   root->SetOnClick([&root_clicks] { ++root_clicks; });
 
+  lume::WidgetTree tree;
+  tree.Mount(root);
   root->Layout(1280.0F, 720.0F);
 
   const lume::Rect& bounds = button->Bounds();
@@ -75,9 +50,10 @@ auto main() -> int {
       bounds.left + (bounds.Width() * 0.5F),
       bounds.top + (bounds.Height() * 0.5F),
   };
-  std::shared_ptr<lume::Widget> captured;
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kDown, center.x, center.y));
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kUp, center.x, center.y));
+  (void)tree.DispatchPointer(MakeEvent(lume::PointerAction::kDown, center.x, center.y));
+  if (!tree.DispatchPointer(MakeEvent(lume::PointerAction::kUp, center.x, center.y))) {
+    return 1;
+  }
 
   if (clicks != 1) {
     std::println("button click count: {}", clicks);

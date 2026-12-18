@@ -72,7 +72,8 @@ auto TestTextSettersBumpGeneration() -> bool {
   auto text = std::make_shared<lume::Text>("one");
   const bool content = BumpedBy([&text] { text->SetText("two"); });
   const bool color = BumpedBy([&text] { text->SetColor(lume::Color::FromRgba8(9, 9, 9)); });
-  return content && color;
+  const bool size = BumpedBy([&text] { text->SetFontSize(24.0F); });
+  return content && color && size;
 }
 
 auto TestButtonPressBumpsGeneration() -> bool {
@@ -99,9 +100,11 @@ auto TestButtonPressBumpsGeneration() -> bool {
 auto TestFocusBumpsGeneration() -> bool {
   auto widget = std::make_shared<lume::Widget>();
   widget->SetFocusable(true);
+  lume::WidgetTree tree;
+  tree.Mount(widget);
   const bool focused = BumpedBy([&widget] { widget->RequestFocus(); });
-  const bool unfocused = BumpedBy([] { lume::Widget::ClearFocus(); });
-  return focused && unfocused && lume::Widget::Focused() == nullptr;
+  const bool unfocused = BumpedBy([&tree] { tree.ClearFocus(); });
+  return focused && unfocused && tree.Focused() == nullptr;
 }
 
 auto TestCaretBumpsGeneration() -> bool {
@@ -110,6 +113,8 @@ auto TestCaretBumpsGeneration() -> bool {
   root->SetHeight(80.0F);
   auto field = std::make_shared<lume::TextField>("name");
   root->AddChild(field);
+  lume::WidgetTree tree;
+  tree.Mount(root);
   root->Layout(240.0F, 80.0F);
   field->SetText("ab");
 
@@ -117,7 +122,7 @@ auto TestCaretBumpsGeneration() -> bool {
   left.action = lume::KeyAction::kDown;
   left.code = lume::KeyCode::kLeft;
   const bool moved = BumpedBy([&field, &left] { (void)field->OnKeyEvent(left); });
-  lume::Widget::ClearFocus();
+  tree.ClearFocus();
   return moved;
 }
 

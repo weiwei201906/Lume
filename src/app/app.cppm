@@ -95,6 +95,9 @@ class Application {
 
  private:
   std::shared_ptr<const Config> config_;
+  // Owns focus, click target, pointer capture, and pointer/key routing for the
+  // root passed to Run.
+  WidgetTree widget_tree_;
   AnimationScheduler animations_;
   CoroutineScheduler coroutines_;
   FrameGovernor frame_governor_;

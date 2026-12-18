@@ -3,24 +3,6 @@ import lume;
 
 namespace {
 
-auto Dispatch(lume::Widget& root, std::shared_ptr<lume::Widget>& captured,
-              const lume::PointerEvent& pointer) -> void {
-  if (pointer.action == lume::PointerAction::kDown) {
-    captured = root.HitTest({pointer.x, pointer.y});
-  }
-  if (captured == nullptr) {
-    return;
-  }
-  for (auto target = captured; target != nullptr; target = target->Parent()) {
-    if (target->OnPointerEvent(pointer)) {
-      break;
-    }
-  }
-  if (pointer.action == lume::PointerAction::kUp) {
-    captured.reset();
-  }
-}
-
 auto MakeEvent(lume::PointerAction action, float x, float y) -> lume::PointerEvent {
   lume::PointerEvent event;
   event.action = action;
@@ -46,6 +28,9 @@ auto main() -> int {
   child->SetHeight(100.0F);
   detector->SetChild(child);
   root->AddChild(detector);
+
+  lume::WidgetTree tree;
+  tree.Mount(root);
   root->Layout(400.0F, 300.0F);
 
   int taps = 0;
@@ -61,11 +46,12 @@ auto main() -> int {
   });
   detector->SetOnDragEnd([&drag_ends] { ++drag_ends; });
 
-  std::shared_ptr<lume::Widget> captured;
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kDown, 20.0F, 20.0F));
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kMove, 40.0F, 20.0F));
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kMove, 70.0F, 20.0F));
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kUp, 70.0F, 20.0F));
+  (void)tree.DispatchPointer(MakeEvent(lume::PointerAction::kDown, 20.0F, 20.0F));
+  (void)tree.DispatchPointer(MakeEvent(lume::PointerAction::kMove, 40.0F, 20.0F));
+  (void)tree.DispatchPointer(MakeEvent(lume::PointerAction::kMove, 70.0F, 20.0F));
+  if (!tree.DispatchPointer(MakeEvent(lume::PointerAction::kUp, 70.0F, 20.0F))) {
+    return 1;
+  }
 
   if (taps != 0 || drag_starts != 1 || drag_updates != 2 || drag_ends != 1) {
     return 1;
@@ -73,9 +59,14 @@ auto main() -> int {
   if (total_dx != 50.0F) {
     return 1;
   }
+  if (tree.PointerCapture() != nullptr) {
+    return 1;
+  }
 
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kDown, 20.0F, 20.0F));
-  Dispatch(*root, captured, MakeEvent(lume::PointerAction::kUp, 20.0F, 20.0F));
+  (void)tree.DispatchPointer(MakeEvent(lume::PointerAction::kDown, 20.0F, 20.0F));
+  if (!tree.DispatchPointer(MakeEvent(lume::PointerAction::kUp, 20.0F, 20.0F))) {
+    return 1;
+  }
   if (taps != 1) {
     return 1;
   }
