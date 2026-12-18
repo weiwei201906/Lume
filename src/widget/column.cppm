@@ -1,6 +1,7 @@
 // Column flex container. Taitank performs the actual layout.
 export module lume.widget.column;
 
+import std;
 import lume.layout;
 import lume.widget;
 
@@ -12,6 +13,15 @@ class Column : public Widget {
   // the only style Column adds.
   Column() {
     SetFlexDirection(FlexDirection::kColumn);
+  }
+
+  [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Column> {
+    auto widget = std::make_shared<Column>();
+    widget->Apply(options);
+    for (const auto& child : options.children) {
+      widget->AddChild(child);
+    }
+    return widget;
   }
 };
 

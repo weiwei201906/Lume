@@ -19,6 +19,8 @@ class Text : public Widget {
   // Font size feeds the text measure function, so it invalidates layout.
   auto SetFontSize(float font_size) -> Text&;
 
+  [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Text>;
+
   [[nodiscard]] auto Value() const noexcept -> const std::string& {
     return text_;
   }

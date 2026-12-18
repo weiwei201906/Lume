@@ -21,6 +21,8 @@ class TextField : public Widget {
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
   auto OnKeyEvent(const KeyEvent& event) -> bool override;
 
+  [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<TextField>;
+
   [[nodiscard]] auto Text() const noexcept -> const std::string& {
     return text_;
   }

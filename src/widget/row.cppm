@@ -1,6 +1,7 @@
 // Row flex container. Taitank performs the actual layout.
 export module lume.widget.row;
 
+import std;
 import lume.layout;
 import lume.widget;
 
@@ -12,6 +13,15 @@ class Row : public Widget {
   // the only style Row adds.
   Row() {
     SetFlexDirection(FlexDirection::kRow);
+  }
+
+  [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Row> {
+    auto widget = std::make_shared<Row>();
+    widget->Apply(options);
+    for (const auto& child : options.children) {
+      widget->AddChild(child);
+    }
+    return widget;
   }
 };
 

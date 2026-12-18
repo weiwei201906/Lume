@@ -20,6 +20,8 @@ class Button : public Widget {
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
   void OnPointerCancel() override;
 
+  [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Button>;
+
  protected:
   void Paint(PaintContext& context) const override;
 

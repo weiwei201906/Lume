@@ -141,6 +141,9 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   children_.emplace_back(std::move(child));
   children_.back()->AdoptChildren();
   children_.back()->AdoptTree(tree_);
+  if (tree_ != nullptr) {
+    tree_->OnSubtreeAttached(children_.back().get());
+  }
   MarkNeedsLayout();
   return *this;
 }
@@ -351,8 +354,9 @@ auto Widget::SetVisible(bool visible) -> Widget& {
   visible_ = visible;
   layout_->SetVisible(visible);
   // Hiding a subtree ends any focus, click, or capture gesture inside it.
+  // State stays mounted: the widget can be shown again without losing State.
   if (!visible_ && tree_ != nullptr) {
-    tree_->OnSubtreeDetached(this);
+    tree_->OnSubtreeHidden(this);
   }
   MarkNeedsLayout();
   return *this;
@@ -647,6 +651,7 @@ void WidgetTree::Mount(std::shared_ptr<Widget> root) {
   // Repair Parent() links for trees assembled inside constructors and
   // associate the whole subtree with this tree before any dispatch runs.
   root_->AdoptTree(this);
+  MountSubtree(root_.get());
 }
 
 void WidgetTree::Unmount() {
@@ -655,7 +660,9 @@ void WidgetTree::Unmount() {
   if (focused_raw_ != nullptr) {
     ClearFocus();
   }
+  dirty_.clear();
   if (root_ != nullptr) {
+    UnmountSubtree(root_.get());
     root_->AdoptTree(nullptr);
     root_.reset();
   }
@@ -785,8 +792,8 @@ void WidgetTree::OnSubtreeDetached(Widget* subtree) {
     ClearFocus();
   }
   if (capture_ != nullptr && IsInSubtree(capture_.get(), subtree)) {
-    // Removing or hiding the captured target aborts the gesture. Clear tree
-    // state before running cancel hooks on the pinned chain.
+    // Removing the captured target aborts the gesture. Clear tree state before
+    // running cancel hooks on the pinned chain.
     auto chain = BuildChain(capture_);
     capture_.reset();
     click_target_ = nullptr;
@@ -797,6 +804,12 @@ void WidgetTree::OnSubtreeDetached(Widget* subtree) {
   if (IsInSubtree(click_target_, subtree)) {
     click_target_ = nullptr;
   }
+  dirty_.erase(std::remove_if(dirty_.begin(), dirty_.end(),
+                              [subtree](Widget* widget) {
+                                return widget == nullptr || IsInSubtree(widget, subtree);
+                              }),
+               dirty_.end());
+  UnmountSubtree(subtree);
 }
 
 void WidgetTree::OnSubtreeDestroyed(Widget* subtree) {
@@ -813,6 +826,92 @@ void WidgetTree::OnSubtreeDestroyed(Widget* subtree) {
   if (IsInSubtree(click_target_, subtree)) {
     click_target_ = nullptr;
   }
+  dirty_.erase(std::remove_if(dirty_.begin(), dirty_.end(),
+                              [subtree](Widget* widget) {
+                                return widget == nullptr || IsInSubtree(widget, subtree);
+                              }),
+               dirty_.end());
+  UnmountSubtree(subtree);
+}
+
+void WidgetTree::OnSubtreeHidden(Widget* subtree) {
+  if (subtree == nullptr) {
+    return;
+  }
+  if (IsInSubtree(focused_raw_, subtree)) {
+    ClearFocus();
+  }
+  if (capture_ != nullptr && IsInSubtree(capture_.get(), subtree)) {
+    auto chain = BuildChain(capture_);
+    capture_.reset();
+    click_target_ = nullptr;
+    for (const auto& widget : chain) {
+      widget->OnPointerCancel();
+    }
+  }
+  if (IsInSubtree(click_target_, subtree)) {
+    click_target_ = nullptr;
+  }
+}
+
+void WidgetTree::OnSubtreeAttached(Widget* subtree) {
+  if (subtree == nullptr || subtree->tree_ != this) {
+    return;
+  }
+  MountSubtree(subtree);
+}
+
+void WidgetTree::MountSubtree(Widget* widget) {
+  if (widget == nullptr || widget->tree_ != this) {
+    return;
+  }
+  // OnMount may add a built child; AddChild calls OnSubtreeAttached which
+  // mounts that child immediately. The loop below revisits it, and Buildable
+  // mount hooks are idempotent.
+  widget->OnMount();
+  for (std::size_t index = 0; index < widget->children_.size(); ++index) {
+    MountSubtree(widget->children_[index].get());
+  }
+}
+
+void WidgetTree::UnmountSubtree(Widget* widget) {
+  if (widget == nullptr || widget->tree_ != this) {
+    return;
+  }
+  for (std::size_t index = 0; index < widget->children_.size(); ++index) {
+    UnmountSubtree(widget->children_[index].get());
+  }
+  widget->OnUnmount();
+}
+
+auto WidgetTree::Build() -> std::size_t {
+  // Snapshot the pass: nodes marked while this pass runs (for example SetState
+  // from inside Build) wait for the next call. The cap keeps a pathological
+  // Build loop from stalling the UI thread; deferred nodes stay queued.
+  static constexpr std::size_t kMaxBuildsPerPass = 1024;
+  const std::size_t pass = std::min(dirty_.size(), kMaxBuildsPerPass);
+  std::size_t built = 0;
+  for (std::size_t index = 0; index < pass; ++index) {
+    Widget* widget = dirty_.front();
+    dirty_.pop_front();
+    if (widget == nullptr || widget->tree_ != this || !widget->IsBuildDirty()) {
+      continue;
+    }
+    widget->BuildDirty();
+    ++built;
+  }
+  return built;
+}
+
+void WidgetTree::MarkNeedsBuild(Widget* widget) {
+  if (widget == nullptr || widget->tree_ != this) {
+    return;
+  }
+  if (std::ranges::find(dirty_, widget) != dirty_.end()) {
+    return;
+  }
+  dirty_.push_back(widget);
+  MarkPaintDirty();
 }
 
 void WidgetTree::CancelPointer() {
@@ -842,6 +941,242 @@ auto WidgetTree::BuildChain(const std::shared_ptr<Widget>& target) const
     current = std::move(parent);
   }
   return chain;
+}
+
+void Widget::OnMount() {}
+
+void Widget::OnUnmount() {}
+
+void Widget::BuildDirty() {}
+
+auto Widget::IsBuildDirty() const noexcept -> bool {
+  return false;
+}
+
+auto Widget::Apply(const Options& options) -> Widget& {
+  if (options.width.has_value()) {
+    SetWidth(*options.width);
+  }
+  if (options.height.has_value()) {
+    SetHeight(*options.height);
+  }
+  if (options.min_width.has_value()) {
+    SetMinWidth(*options.min_width);
+  }
+  if (options.max_width.has_value()) {
+    SetMaxWidth(*options.max_width);
+  }
+  if (options.min_height.has_value()) {
+    SetMinHeight(*options.min_height);
+  }
+  if (options.max_height.has_value()) {
+    SetMaxHeight(*options.max_height);
+  }
+  if (options.flex_grow.has_value()) {
+    SetFlexGrow(*options.flex_grow);
+  }
+  if (options.flex_shrink.has_value()) {
+    SetFlexShrink(*options.flex_shrink);
+  }
+  if (options.flex_basis.has_value()) {
+    SetFlexBasis(*options.flex_basis);
+  }
+  if (options.padding.has_value()) {
+    SetPadding(*options.padding);
+  }
+  if (options.margin.has_value()) {
+    SetMargin(*options.margin);
+  }
+  if (options.flex_direction.has_value()) {
+    SetFlexDirection(*options.flex_direction);
+  }
+  if (options.flex_wrap.has_value()) {
+    SetFlexWrap(*options.flex_wrap);
+  }
+  if (options.justify_content.has_value()) {
+    SetJustifyContent(*options.justify_content);
+  }
+  if (options.align_items.has_value()) {
+    SetAlignItems(*options.align_items);
+  }
+  if (options.align_self.has_value()) {
+    SetAlignSelf(*options.align_self);
+  }
+  if (options.visible.has_value()) {
+    SetVisible(*options.visible);
+  }
+  if (options.focusable.has_value()) {
+    SetFocusable(*options.focusable);
+  }
+  if (options.background.has_value()) {
+    SetBackground(*options.background);
+  }
+  if (options.opacity.has_value()) {
+    SetOpacity(*options.opacity);
+  }
+  if (options.on_click.has_value()) {
+    SetOnClick(*options.on_click);
+  }
+  return *this;
+}
+
+auto Widget::Options::Build() const -> std::shared_ptr<Widget> {
+  auto widget = std::make_shared<Widget>();
+  widget->Apply(*this);
+  for (const auto& child : children) {
+    widget->AddChild(child);
+  }
+  return widget;
+}
+
+BuildableWidget::~BuildableWidget() = default;
+
+auto BuildableWidget::SetBuiltChild(std::shared_ptr<Widget> child) -> BuildableWidget& {
+  if (child == built_) {
+    return *this;
+  }
+  if (child != nullptr) {
+    if (child.get() == this) {
+      return *this;
+    }
+    // Never steal a node from another live parent or close an ancestor cycle.
+    for (Widget* ancestor = this; ancestor != nullptr; ancestor = ancestor->ParentRaw()) {
+      if (ancestor == child.get()) {
+        return *this;
+      }
+    }
+    if (child->ParentRaw() != nullptr && child->ParentRaw() != this) {
+      return *this;
+    }
+  }
+  if (built_ != nullptr) {
+    RemoveChild(built_);
+    built_.reset();
+  }
+  if (child != nullptr) {
+    AddChild(child);
+    if (child->ParentRaw() == this) {
+      built_ = std::move(child);
+    }
+  }
+  return *this;
+}
+
+void BuildableWidget::MarkNeedsBuild() {
+  if (building_) {
+    rebuild_requested_ = true;
+    return;
+  }
+  dirty_ = true;
+  if (tree_ != nullptr) {
+    tree_->MarkNeedsBuild(this);
+  } else {
+    MarkPaintDirty();
+  }
+}
+
+void BuildableWidget::OnMount() {
+  if (mounted_) {
+    return;
+  }
+  mounted_ = true;
+  BuildNow();
+}
+
+void BuildableWidget::OnUnmount() {
+  if (!mounted_) {
+    return;
+  }
+  mounted_ = false;
+  dirty_ = false;
+  rebuild_requested_ = false;
+  if (built_ != nullptr) {
+    SetBuiltChild(nullptr);
+  }
+}
+
+void BuildableWidget::BuildDirty() {
+  if (!mounted_ || !dirty_) {
+    return;
+  }
+  BuildNow();
+}
+
+void BuildableWidget::BuildNow() {
+  if (building_) {
+    return;
+  }
+  building_ = true;
+  dirty_ = false;
+  rebuild_requested_ = false;
+  auto child = BuildWidget();
+  SetBuiltChild(std::move(child));
+  building_ = false;
+  if (rebuild_requested_) {
+    rebuild_requested_ = false;
+    dirty_ = true;
+    if (tree_ != nullptr) {
+      tree_->MarkNeedsBuild(this);
+    } else {
+      MarkPaintDirty();
+    }
+  }
+}
+
+void StateBase::SetState() {
+  if (!mounted_ || owner_ == nullptr || owner_->tree_ == nullptr) {
+    return;
+  }
+  owner_->RequestBuild();
+}
+
+StatefulWidget::~StatefulWidget() {
+  if (state_ != nullptr) {
+    state_->mounted_ = false;
+    state_->tree_ = nullptr;
+    state_->Dispose();
+    state_.reset();
+  }
+}
+
+void StatefulWidget::OnMount() {
+  if (IsMounted()) {
+    return;
+  }
+  state_ = CreateState();
+  if (state_ != nullptr) {
+    state_->owner_ = this;
+    state_->tree_ = tree_;
+    state_->mounted_ = true;
+    state_->InitState();
+  }
+  BuildableWidget::OnMount();
+}
+
+void StatefulWidget::OnUnmount() {
+  if (!IsMounted()) {
+    return;
+  }
+  if (state_ != nullptr) {
+    state_->mounted_ = false;
+    state_->tree_ = nullptr;
+    state_->Dispose();
+    state_.reset();
+  }
+  BuildableWidget::OnUnmount();
+}
+
+auto StatefulWidget::BuildWidget() -> std::shared_ptr<Widget> {
+  if (state_ == nullptr) {
+    return nullptr;
+  }
+  return state_->BuildWidget();
+}
+
+void StatefulWidget::RequestBuild() {
+  if (IsMounted()) {
+    MarkNeedsBuild();
+  }
 }
 
 auto WidgetRegistry::Instance() -> WidgetRegistry& {

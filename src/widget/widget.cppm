@@ -46,9 +46,244 @@ class SceneGeneration {
 void MarkPaintDirty() noexcept;
 
 class WidgetTree;
+class BuildableWidget;
+class StatefulWidget;
+class StateBase;
 
 class Widget : public std::enable_shared_from_this<Widget> {
  public:
+  // Configuration value for declaring a widget tree without a constructor
+  // call per node. Unset fields leave the concrete widget's defaults intact.
+  // Base fields are applied by Apply(); the static Build() factories in the
+  // concrete widget modules apply widget-specific fields and attach children.
+  struct Options {
+    std::optional<float> width;
+    std::optional<float> height;
+    std::optional<float> min_width;
+    std::optional<float> max_width;
+    std::optional<float> min_height;
+    std::optional<float> max_height;
+    std::optional<float> flex_grow;
+    std::optional<float> flex_shrink;
+    std::optional<float> flex_basis;
+    std::optional<float> padding;
+    std::optional<float> margin;
+    std::optional<FlexDirection> flex_direction;
+    std::optional<FlexWrap> flex_wrap;
+    std::optional<JustifyContent> justify_content;
+    std::optional<AlignItems> align_items;
+    std::optional<AlignItems> align_self;
+    std::optional<bool> visible;
+    std::optional<bool> focusable;
+    std::optional<Color> background;
+    std::optional<float> opacity;
+    std::optional<std::function<void()>> on_click;
+
+    // Widget-specific options. A factory ignores fields its widget does not
+    // have; see docs/widgets.md for the applicability table.
+    std::optional<std::string> text;
+    std::optional<std::string> label;
+    std::optional<std::string> placeholder;
+    std::optional<std::string> font_path;
+    std::optional<float> font_size;
+    std::optional<Color> text_color;
+    std::optional<float> corner_radius;
+    std::optional<std::function<void(std::string_view)>> on_changed;
+    std::optional<std::function<void(std::string_view)>> on_submit;
+
+    std::vector<std::shared_ptr<Widget>> children;
+
+    auto WithWidth(float value) const -> Options {
+      auto next = *this;
+      next.width = value;
+      return next;
+    }
+
+    auto WithHeight(float value) const -> Options {
+      auto next = *this;
+      next.height = value;
+      return next;
+    }
+
+    auto WithMinWidth(float value) const -> Options {
+      auto next = *this;
+      next.min_width = value;
+      return next;
+    }
+
+    auto WithMaxWidth(float value) const -> Options {
+      auto next = *this;
+      next.max_width = value;
+      return next;
+    }
+
+    auto WithMinHeight(float value) const -> Options {
+      auto next = *this;
+      next.min_height = value;
+      return next;
+    }
+
+    auto WithMaxHeight(float value) const -> Options {
+      auto next = *this;
+      next.max_height = value;
+      return next;
+    }
+
+    auto WithFlexGrow(float value) const -> Options {
+      auto next = *this;
+      next.flex_grow = value;
+      return next;
+    }
+
+    auto WithFlexShrink(float value) const -> Options {
+      auto next = *this;
+      next.flex_shrink = value;
+      return next;
+    }
+
+    auto WithFlexBasis(float value) const -> Options {
+      auto next = *this;
+      next.flex_basis = value;
+      return next;
+    }
+
+    auto WithPadding(float value) const -> Options {
+      auto next = *this;
+      next.padding = value;
+      return next;
+    }
+
+    auto WithMargin(float value) const -> Options {
+      auto next = *this;
+      next.margin = value;
+      return next;
+    }
+
+    auto WithFlexDirection(FlexDirection value) const -> Options {
+      auto next = *this;
+      next.flex_direction = value;
+      return next;
+    }
+
+    auto WithFlexWrap(FlexWrap value) const -> Options {
+      auto next = *this;
+      next.flex_wrap = value;
+      return next;
+    }
+
+    auto WithJustifyContent(JustifyContent value) const -> Options {
+      auto next = *this;
+      next.justify_content = value;
+      return next;
+    }
+
+    auto WithAlignItems(AlignItems value) const -> Options {
+      auto next = *this;
+      next.align_items = value;
+      return next;
+    }
+
+    auto WithAlignSelf(AlignItems value) const -> Options {
+      auto next = *this;
+      next.align_self = value;
+      return next;
+    }
+
+    auto WithVisible(bool value) const -> Options {
+      auto next = *this;
+      next.visible = value;
+      return next;
+    }
+
+    auto WithFocusable(bool value) const -> Options {
+      auto next = *this;
+      next.focusable = value;
+      return next;
+    }
+
+    auto WithBackground(const Color& value) const -> Options {
+      auto next = *this;
+      next.background = value;
+      return next;
+    }
+
+    auto WithOpacity(float value) const -> Options {
+      auto next = *this;
+      next.opacity = value;
+      return next;
+    }
+
+    auto WithOnClick(std::function<void()> value) const -> Options {
+      auto next = *this;
+      next.on_click = std::move(value);
+      return next;
+    }
+
+    auto WithText(std::string value) const -> Options {
+      auto next = *this;
+      next.text = std::move(value);
+      return next;
+    }
+
+    auto WithLabel(std::string value) const -> Options {
+      auto next = *this;
+      next.label = std::move(value);
+      return next;
+    }
+
+    auto WithPlaceholder(std::string value) const -> Options {
+      auto next = *this;
+      next.placeholder = std::move(value);
+      return next;
+    }
+
+    auto WithFontPath(std::string value) const -> Options {
+      auto next = *this;
+      next.font_path = std::move(value);
+      return next;
+    }
+
+    auto WithFontSize(float value) const -> Options {
+      auto next = *this;
+      next.font_size = value;
+      return next;
+    }
+
+    auto WithTextColor(const Color& value) const -> Options {
+      auto next = *this;
+      next.text_color = value;
+      return next;
+    }
+
+    auto WithCornerRadius(float value) const -> Options {
+      auto next = *this;
+      next.corner_radius = value;
+      return next;
+    }
+
+    auto WithOnChanged(std::function<void(std::string_view)> value) const -> Options {
+      auto next = *this;
+      next.on_changed = std::move(value);
+      return next;
+    }
+
+    auto WithOnSubmit(std::function<void(std::string_view)> value) const -> Options {
+      auto next = *this;
+      next.on_submit = std::move(value);
+      return next;
+    }
+
+    auto WithChildren(std::vector<std::shared_ptr<Widget>> value) const -> Options {
+      auto next = *this;
+      next.children = std::move(value);
+      return next;
+    }
+
+    // Builds a plain Widget with the base options applied and the configured
+    // children attached.
+    [[nodiscard]] auto Build() const -> std::shared_ptr<Widget>;
+  };
+
   Widget();
   virtual ~Widget();
 
@@ -107,6 +342,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetFocusable(bool focusable) -> Widget&;
   auto SetOnClick(std::function<void()> callback) -> Widget&;
 
+  // Applies every base option that is set. Widget-specific options and
+  // children are ignored; factories handle those.
+  auto Apply(const Options& options) -> Widget&;
+
   [[nodiscard]] auto HasOnClick() const noexcept -> bool {
     return static_cast<bool>(on_click_);
   }
@@ -157,6 +396,16 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
   virtual void Paint(PaintContext& context) const;
 
+  // Mount/unmount hooks run on the UI thread when a subtree enters or leaves
+  // a WidgetTree. BuildableWidget uses them to create/dispose State and to
+  // build its child. They must be idempotent because mount can revisit a
+  // freshly built child.
+  virtual void OnMount();
+  virtual void OnUnmount();
+  // Runs one scheduled rebuild for this widget. Called by WidgetTree::Build.
+  virtual void BuildDirty();
+  [[nodiscard]] virtual auto IsBuildDirty() const noexcept -> bool;
+
  private:
   void UpdateBounds(float parent_left, float parent_top);
   void AdoptChildren();
@@ -167,6 +416,9 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // form of parent_ (the weak_ptr is only needed for the owning Parent() API)
   // and is cleared wherever parent_ is cleared.
   friend class WidgetTree;
+  friend class BuildableWidget;
+  friend class StatefulWidget;
+  friend class StateBase;
 
   std::weak_ptr<Widget> parent_;
   Widget* parent_raw_ = nullptr;
@@ -250,6 +502,19 @@ class WidgetTree {
   auto DispatchPointer(const PointerEvent& event) -> bool;
   auto DispatchKey(const KeyEvent& event) -> bool;
 
+  // Runs one scheduled rebuild pass for mounted widgets. Returns the number of
+  // widgets built. SetState during a build defers to the next call; the pass is
+  // bounded so a pathological Build loop cannot stall the UI thread.
+  auto Build() -> std::size_t;
+
+  // Schedules a mounted widget for rebuild on the next Build() call.
+  void MarkNeedsBuild(Widget* widget);
+
+  // Widgets waiting for the next Build() call.
+  [[nodiscard]] auto PendingBuilds() const noexcept -> std::size_t {
+    return dirty_.size();
+  }
+
   // Focus: at most one widget in the tree is focused. RequestFocus ignores
   // null, non-focusable, and foreign widgets.
   void RequestFocus(Widget* widget);
@@ -266,9 +531,16 @@ class WidgetTree {
 
  private:
   friend class Widget;
+  friend class BuildableWidget;
+  friend class StatefulWidget;
+  friend class StateBase;
 
   void OnSubtreeDetached(Widget* subtree);
   void OnSubtreeDestroyed(Widget* subtree);
+  void OnSubtreeHidden(Widget* subtree);
+  void OnSubtreeAttached(Widget* subtree);
+  void MountSubtree(Widget* widget);
+  void UnmountSubtree(Widget* widget);
   void CancelPointer();
   [[nodiscard]] auto BuildChain(const std::shared_ptr<Widget>& target) const
       -> std::vector<std::shared_ptr<Widget>>;
@@ -278,6 +550,154 @@ class WidgetTree {
   Widget* focused_raw_ = nullptr;
   Widget* click_target_ = nullptr;
   std::shared_ptr<Widget> capture_;
+  // Widgets scheduled by SetState. WidgetTree owns only raw pointers; detach
+  // and destruction remove entries before the widget goes away.
+  std::deque<Widget*> dirty_;
+};
+
+// Builds a mixed child list for Options::WithChildren and Build() factories.
+template <typename... Widgets>
+  requires(std::convertible_to<Widgets, std::shared_ptr<Widget>> && ...)
+[[nodiscard]] auto Children(Widgets&&... widgets) -> std::vector<std::shared_ptr<Widget>> {
+  std::vector<std::shared_ptr<Widget>> children;
+  children.reserve(sizeof...(Widgets));
+  (children.emplace_back(std::forward<Widgets>(widgets)), ...);
+  return children;
+}
+
+// Base for widgets that produce exactly one child from Build(). The built
+// child is owned like any other child and replaced when a rebuild produces a
+// different node. SetBuiltChild never steals a widget that already has another
+// parent; callers that rebuild must create fresh nodes or retain the same node.
+class BuildableWidget : public Widget {
+ public:
+  BuildableWidget() = default;
+  ~BuildableWidget() override;
+
+  auto SetBuiltChild(std::shared_ptr<Widget> child) -> BuildableWidget&;
+
+  [[nodiscard]] auto BuiltChild() const noexcept -> const std::shared_ptr<Widget>& {
+    return built_;
+  }
+
+  // Schedules one rebuild. Safe before mount: the first mount always builds.
+  void MarkNeedsBuild();
+
+  [[nodiscard]] auto IsBuildDirty() const noexcept -> bool override {
+    return dirty_;
+  }
+
+ protected:
+  void OnMount() override;
+  void OnUnmount() override;
+  void BuildDirty() override;
+  virtual auto BuildWidget() -> std::shared_ptr<Widget> = 0;
+
+  // Runs BuildWidget and installs its result. Bounded reentrancy: SetState
+  // during a build defers to the next Build() pass rather than recursing.
+  void BuildNow();
+
+  [[nodiscard]] auto IsMounted() const noexcept -> bool {
+    return mounted_;
+  }
+
+  std::shared_ptr<Widget> built_;
+  bool mounted_ = false;
+
+ private:
+  bool building_ = false;
+  bool rebuild_requested_ = false;
+  bool dirty_ = false;
+};
+
+// State object owned by a StatefulWidget for as long as the widget is mounted.
+// The widget (not the State) owns the widget tree node, so State holds only a
+// non-owning owner pointer. Calling SetState before mount or after unmount is a
+// no-op. State is destroyed on unmount; reattaching creates a fresh State.
+class StateBase {
+ public:
+  StateBase() = default;
+  virtual ~StateBase() = default;
+
+  StateBase(const StateBase&) = delete;
+  StateBase& operator=(const StateBase&) = delete;
+
+  void SetState();
+
+  [[nodiscard]] auto IsMounted() const noexcept -> bool {
+    return mounted_;
+  }
+
+ protected:
+  friend class StatefulWidget;
+  friend class WidgetTree;
+
+  virtual void InitState() {}
+
+  virtual auto BuildWidget() -> std::shared_ptr<Widget> = 0;
+
+  virtual void Dispose() {}
+
+  [[nodiscard]] auto Owner() const noexcept -> StatefulWidget* {
+    return owner_;
+  }
+
+ private:
+  StatefulWidget* owner_ = nullptr;
+  WidgetTree* tree_ = nullptr;
+  bool mounted_ = false;
+};
+
+template <typename W>
+class State : public StateBase {
+ public:
+  [[nodiscard]] auto Widget() -> W& {
+    return *static_cast<W*>(Owner());
+  }
+
+ protected:
+  virtual auto Build() -> std::shared_ptr<lume::Widget> = 0;
+
+  auto BuildWidget() -> std::shared_ptr<lume::Widget> final {
+    return Build();
+  }
+};
+
+// A widget that owns a StateBase and rebuilds when the state calls SetState.
+// CreateState runs at mount time, after shared ownership exists.
+class StatefulWidget : public BuildableWidget {
+ public:
+  ~StatefulWidget() override;
+
+ protected:
+  void OnMount() override;
+  void OnUnmount() override;
+  auto BuildWidget() -> std::shared_ptr<Widget> override;
+
+  // State access for subclasses that expose imperative commands (for example
+  // a controller method calling SetState). Returns null before mount.
+  [[nodiscard]] auto StateObject() noexcept -> StateBase* {
+    return state_.get();
+  }
+
+ private:
+  friend class StateBase;
+  friend class WidgetTree;
+
+  virtual auto CreateState() -> std::unique_ptr<StateBase> = 0;
+  void RequestBuild();
+  std::unique_ptr<StateBase> state_;
+};
+
+// A widget whose only state is the child produced by Build(). Build runs once
+// on mount and again after MarkNeedsBuild; there is no State object.
+class StatelessWidget : public BuildableWidget {
+ protected:
+  virtual auto Build() -> std::shared_ptr<Widget> = 0;
+
+  auto BuildWidget() -> std::shared_ptr<Widget> final {
+    return Build();
+  }
 };
 
 // Application-level widget registry. A factory creates a widget by name; the

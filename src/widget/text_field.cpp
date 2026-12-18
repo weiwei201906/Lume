@@ -256,4 +256,23 @@ void TextField::Paint(PaintContext& context) const {
   }
 }
 
+auto TextField::Build(Widget::Options options) -> std::shared_ptr<TextField> {
+  auto widget = std::make_shared<TextField>(options.placeholder.value_or(""),
+                                            options.font_size.value_or(16.0F));
+  widget->Apply(options);
+  if (options.text.has_value()) {
+    widget->SetText(*options.text);
+  }
+  if (options.on_changed.has_value()) {
+    widget->SetOnChanged(*options.on_changed);
+  }
+  if (options.on_submit.has_value()) {
+    widget->SetOnSubmit(*options.on_submit);
+  }
+  for (const auto& child : options.children) {
+    widget->AddChild(child);
+  }
+  return widget;
+}
+
 }  // namespace lume

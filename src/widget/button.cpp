@@ -78,6 +78,24 @@ auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
   return Widget::OnPointerEvent(event);
 }
 
+auto Button::Build(Widget::Options options) -> std::shared_ptr<Button> {
+  auto widget = std::make_shared<Button>(options.label.value_or("Button"));
+  widget->Apply(options);
+  if (options.text_color.has_value()) {
+    widget->SetTextColor(*options.text_color);
+  }
+  if (options.corner_radius.has_value()) {
+    widget->SetCornerRadius(*options.corner_radius);
+  }
+  if (options.font_size.has_value()) {
+    widget->SetFontSize(*options.font_size);
+  }
+  for (const auto& child : options.children) {
+    widget->AddChild(child);
+  }
+  return widget;
+}
+
 void Button::OnPointerCancel() {
   if (visual_pressed_) {
     visual_pressed_ = false;

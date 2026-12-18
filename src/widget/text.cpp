@@ -65,19 +65,28 @@ auto Text::SetFontSize(float font_size) -> Text& {
 void Text::Paint(PaintContext& context) const {
   Widget::Paint(context);
   const Rect& bounds = Bounds();
-  (void)FontMetrics::Instance().Load(font_path_);
-  const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
+  const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_, font_path_);
   Color color = color_;
   color.alpha *= Opacity();
   context.DrawText(text_, {bounds.left, bounds.top + TopTextBaseline(metrics)}, font_size_, color,
                    font_path_);
 }
 
+auto Text::Build(Widget::Options options) -> std::shared_ptr<Text> {
+  auto widget = std::make_shared<Text>(options.text.value_or(""), options.font_size.value_or(18.0F),
+                                       options.text_color.value_or(Color::FromRgba8(235, 238, 245)),
+                                       options.font_path.value_or(""));
+  widget->Apply(options);
+  for (const auto& child : options.children) {
+    widget->AddChild(child);
+  }
+  return widget;
+}
+
 auto Text::Measure(float /*max_width*/, float /*max_height*/) const -> Size {
   // v0.1 is single-line text: report the natural metrics. Wrapping and
   // multi-line paint will be added together with shaping.
-  (void)FontMetrics::Instance().Load(font_path_);
-  const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_);
+  const TextMetrics metrics = FontMetrics::Instance().Measure(text_, font_size_, font_path_);
   return Size{metrics.width, metrics.height};
 }
 

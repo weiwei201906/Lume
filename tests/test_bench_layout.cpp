@@ -27,16 +27,19 @@ auto main() -> int {
 
   // Warm up Taitank: the first passes build its internal layout state.
   for (int i = 0; i < 8; ++i) {
-    root->SetWidth(kViewportWidth);
-    root->Layout(kViewportWidth, kViewportHeight);
+    const float width = i % 2 == 0 ? kViewportWidth : kViewportWidth + 1.0F;
+    root->SetWidth(width);
+    root->Layout(width, kViewportHeight);
   }
 
   const auto start = std::chrono::steady_clock::now();
   for (std::size_t i = 0; i < kLayouts; ++i) {
-    // Widget::Layout skips a clean tree, so dirty the root to force a full
-    // Taitank pass on every iteration.
-    root->SetWidth(kViewportWidth);
-    root->Layout(kViewportWidth, kViewportHeight);
+    // Widget::Layout skips a clean tree, so alternate a real width change to
+    // force a full Taitank pass on every iteration. Re-setting the same width
+    // is now an idempotent no-op and would measure only the idle fast path.
+    const float width = i % 2 == 0 ? kViewportWidth : kViewportWidth + 1.0F;
+    root->SetWidth(width);
+    root->Layout(width, kViewportHeight);
   }
   const auto elapsed = std::chrono::steady_clock::now() - start;
   const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
