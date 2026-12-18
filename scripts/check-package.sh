@@ -1,11 +1,35 @@
 #!/usr/bin/env bash
 # Reproduce the parts of mcpp-index CI that can run inside the Lume repository:
-# Form A descriptor generation, xpkg parsing, platform parity, and a downstream
-# consumer build against the package.
+# Form A descriptor generation, xpkg parsing, platform parity, independent
+# SHA-256 verification, and a headless downstream consumer build.
+#
+# Fail-closed contract:
+#   - target/dist tarballs for the manifest version are removed before publish,
+#     so a failed publish can never be satisfied by a stale archive;
+#   - mcpp publish --dry-run must exit zero and produce exactly one tarball;
+#   - the tarball digest is computed independently with sha256sum (not by
+#     reusing emit-xpkg.py's hash), recorded in target/dist/SHA256SUMS and
+#     checked against that file, and compared with the digest embedded in the
+#     generated Form A descriptor;
+#   - the consumer builds and runs headless (widget tree only, no window).
+#
+# TODO(#35 follow-up): once the fluent widget API, Widget subclassing plus
+# factory registration, focus/click/hit-test, and TextField work settle,
+# extend the consumer to import a concrete module and cover those paths. This
+# pass intentionally keeps the consumer on the stable basic setters, Column,
+# Text, and Layout so it does not block on parallel API work.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${PYTHON:-python3}"
+if ! "$PYTHON" -c 'import tomllib' >/dev/null 2>&1; then
+  if command -v python >/dev/null 2>&1 && python -c 'import tomllib' >/dev/null 2>&1; then
+    PYTHON=python
+  else
+    echo "package check needs Python 3.11+ with tomllib; set PYTHON" >&2
+    exit 1
+  fi
+fi
 cd "$ROOT"
 
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -15,6 +39,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 VERSION="$("$PYTHON" -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"))["package"]["version"])')"
+DIST_DIR="$ROOT/target/dist"
 INSTALL_DIR="${LUME_INSTALL_DIR:-$ROOT/thirdparty/_install}"
 THIRDPARTY_DIR="${LUME_THIRDPARTY_DIR:-$ROOT/thirdparty}"
 
@@ -31,28 +56,98 @@ rm -rf "$TMP"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+# Prints the SHA-256 of one file. sha256sum is the primary, independent
+# implementation; the Python fallback keeps the script usable on hosts without
+# coreutils. It never calls emit-xpkg.py, so a broken generator is caught.
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    "$PYTHON" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+  fi
+}
+
+echo "== package: clean stale artifacts for ${VERSION} =="
+mkdir -p "$DIST_DIR"
+shopt -s nullglob
+STALE=("$DIST_DIR"/*"lume-${VERSION}.tar.gz" "$DIST_DIR/SHA256SUMS")
+shopt -u nullglob
+if (( ${#STALE[@]} > 0 )); then
+  printf 'package: removing stale %s\n' "${STALE[@]#"$ROOT"/}"
+  rm -f "${STALE[@]}"
+fi
+
 echo "== package: publish dry run =="
 set +e
 mcpp publish --dry-run >"$TMP/publish.log" 2>&1
 publish_status=$?
 set -e
 cat "$TMP/publish.log"
-TARBALL="$(ls "$ROOT/target/dist/"*"lume-${VERSION}.tar.gz" 2>/dev/null | head -n 1 || true)"
-if [[ -z "$TARBALL" ]]; then
-  echo "mcpp publish produced no lume-${VERSION}.tar.gz (status $publish_status)" >&2
+if [[ "$publish_status" -ne 0 ]]; then
+  echo "package: mcpp publish --dry-run failed (status ${publish_status})" >&2
+  exit 1
+fi
+
+shopt -s nullglob
+TARBALLS=("$DIST_DIR"/*"lume-${VERSION}.tar.gz")
+shopt -u nullglob
+if (( ${#TARBALLS[@]} != 1 )); then
+  echo "package: expected exactly one fresh *lume-${VERSION}.tar.gz under target/dist, found ${#TARBALLS[@]}" >&2
+  printf '  %s\n' "${TARBALLS[@]}" >&2
+  exit 1
+fi
+TARBALL="${TARBALLS[0]}"
+if [[ ! -s "$TARBALL" ]]; then
+  echo "package: publish produced an empty tarball: $TARBALL" >&2
   exit 1
 fi
 ASSET="$(basename "$TARBALL")"
 
 echo "== package: Form A descriptor =="
+DESCRIPTOR="$TMP/weiwei201906.lume.lua"
 "$PYTHON" "$ROOT/scripts/emit-xpkg.py" \
   --manifest "$ROOT/mcpp.toml" \
   --tarball "$TARBALL" \
   --asset "$ASSET" \
-  --output "$TMP/weiwei201906.lume.lua"
-mcpp xpkg parse --all-os "$TMP/weiwei201906.lume.lua"
+  --output "$DESCRIPTOR"
+mcpp xpkg parse --all-os "$DESCRIPTOR"
 
-echo "== package: downstream consumer =="
+if ! grep -Fq "releases/download/v${VERSION}/${ASSET}" "$DESCRIPTOR" ||
+   ! grep -Fq "['${VERSION}']" "$DESCRIPTOR"; then
+  echo "package: descriptor does not reference v${VERSION}/${ASSET}" >&2
+  exit 1
+fi
+
+echo "== package: independent SHA-256 verification =="
+ACTUAL_SHA="$(sha256_file "$TARBALL")"
+if [[ ! "$ACTUAL_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "package: could not compute a SHA-256 for $TARBALL" >&2
+  exit 1
+fi
+REL_TARBALL="target/dist/${ASSET}"
+printf '%s  %s\n' "$ACTUAL_SHA" "$REL_TARBALL" >"$DIST_DIR/SHA256SUMS"
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$ROOT" && sha256sum -c "target/dist/SHA256SUMS")
+else
+  if [[ "$(sha256_file "$TARBALL")" != "$ACTUAL_SHA" ]]; then
+    echo "package: SHA256SUMS verification failed for $REL_TARBALL" >&2
+    exit 1
+  fi
+  echo "${REL_TARBALL}: OK (sha256)"
+fi
+
+DESCRIPTOR_SHA="$(grep -oE 'sha256 = "[0-9a-f]{64}"' "$DESCRIPTOR" | sed -E 's/.*"([0-9a-f]{64})"/\1/' || true)"
+if [[ -z "$DESCRIPTOR_SHA" ]] || [[ "$DESCRIPTOR_SHA" == *$'\n'* ]]; then
+  echo "package: descriptor must contain exactly one sha256 digest" >&2
+  exit 1
+fi
+if [[ "$DESCRIPTOR_SHA" != "$ACTUAL_SHA" ]]; then
+  echo "package: descriptor sha256 (${DESCRIPTOR_SHA}) does not match tarball sha256 (${ACTUAL_SHA})" >&2
+  exit 1
+fi
+echo "package: tarball sha256 ${ACTUAL_SHA} matches descriptor and SHA256SUMS"
+
+echo "== package: downstream consumer (headless) =="
 CONSUMER="$TMP/consumer"
 DEP_PATH="$ROOT"
 if command -v cygpath >/dev/null 2>&1; then
@@ -68,6 +163,9 @@ standard = "c++23"
 [dependencies]
 weiwei201906.lume = { path = "$DEP_PATH" }
 EOF
+# Headless on purpose: no Application, native window, render thread, or GPU
+# device. The checks fail the consumer on basic setter, layout, bounds, and
+# padding regressions in the published package.
 cat >"$CONSUMER/src/main.cpp" <<'EOF'
 import std;
 import lume;
@@ -76,10 +174,31 @@ auto main() -> int {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(320.0F);
   root->SetHeight(200.0F);
+  root->SetPadding(8.0F);
+  root->SetBackground(lume::Color::FromRgba8(24, 26, 32));
+
   auto label = std::make_shared<lume::Text>("Lume", 24.0F);
+  auto panel = std::make_shared<lume::Widget>();
+  panel->SetWidth(280.0F);
+  panel->SetHeight(80.0F);
+  panel->SetBackground(lume::Color::FromRgba8(40, 44, 56));
+  panel->SetOpacity(0.5F);
+
   root->AddChild(label);
+  root->AddChild(panel);
   root->Layout(320.0F, 200.0F);
-  return label->Bounds().Width() > 0.0F ? 0 : 1;
+
+  const lume::Rect& root_bounds = root->Bounds();
+  const lume::Rect& label_bounds = label->Bounds();
+  const lume::Rect& panel_bounds = panel->Bounds();
+  const bool root_sized = root_bounds.Width() == 320.0F && root_bounds.Height() == 200.0F;
+  const bool label_laid_out = label_bounds.Width() > 0.0F && label_bounds.Height() > 0.0F;
+  const bool panel_laid_out = panel_bounds.Width() > 0.0F && panel_bounds.Height() == 80.0F;
+  const bool inside = label_bounds.left >= root_bounds.left &&
+                      label_bounds.top >= root_bounds.top &&
+                      panel_bounds.right <= root_bounds.right + 0.001F &&
+                      panel_bounds.bottom <= root_bounds.bottom + 0.001F;
+  return (root_sized && label_laid_out && panel_laid_out && inside) ? 0 : 1;
 }
 EOF
 
