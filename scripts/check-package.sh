@@ -11,13 +11,9 @@
 #     reusing emit-xpkg.py's hash), recorded in target/dist/SHA256SUMS and
 #     checked against that file, and compared with the digest embedded in the
 #     generated Form A descriptor;
-#   - the consumer builds and runs headless (widget tree only, no window).
-#
-# TODO(#35 follow-up): once the fluent widget API, Widget subclassing plus
-# factory registration, focus/click/hit-test, and TextField work settle,
-# extend the consumer to cover those paths. This pass imports a concrete
-# module and otherwise keeps the consumer on the stable basic setters, Column,
-# Text, and Layout so it does not block on parallel API work.
+#   - the consumer builds and runs headless (widget tree only, no window),
+#     covering Options/Build, a concrete module import, a registered Widget
+#     subclass, WidgetTree focus/click dispatch, and layout.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -163,44 +159,95 @@ standard = "c++23"
 [dependencies]
 weiwei201906.lume = { path = "$DEP_PATH" }
 EOF
-# Headless on purpose: no Application, native window, render thread, or GPU
-# device. The checks fail the consumer on basic setter, layout, bounds, and
-# padding regressions in the published package. Importing a concrete widget
-# module also checks that the package exposes its module surface.
+# The consumer exercises the fluent Options/Build factories, a concrete module
+# import, a user-defined Widget subclass registered through the factory
+# registry, WidgetTree focus/click dispatch, and headless layout. Failing any of
+# these regresses the package's public composition surface.
 cat >"$CONSUMER/src/main.cpp" <<'EOF'
 import std;
 import lume;
 import lume.widget.defaults;
 
+namespace {
+
+class Badge : public lume::Widget {
+ public:
+  Badge() {
+    SetWidth(40.0F);
+    SetHeight(20.0F);
+    SetBackground(lume::Color::FromRgba8(80, 120, 200));
+  }
+};
+
+auto Pointer(lume::PointerAction action, float x, float y) -> lume::PointerEvent {
+  lume::PointerEvent event;
+  event.action = action;
+  event.button = lume::PointerButton::kLeft;
+  event.x = x;
+  event.y = y;
+  return event;
+}
+
+}  // namespace
+
 auto main() -> int {
-  auto root = std::make_shared<lume::Column>();
-  root->SetWidth(320.0F);
-  root->SetHeight(200.0F);
-  root->SetPadding(8.0F);
-  root->SetBackground(lume::Color::FromRgba8(24, 26, 32));
+  int clicks = 0;
+  const auto style = lume::Widget::Options()
+                         .WithWidth(320.0F)
+                         .WithHeight(200.0F)
+                         .WithPadding(8.0F)
+                         .WithBackground(lume::Color::FromRgba8(24, 26, 32));
+  auto root = lume::Column::Build(
+      style.WithChildren(lume::Children(
+          lume::Text::Build(lume::Widget::Options().WithText("Lume").WithFontSize(24.0F)),
+          lume::Button::Build(lume::Widget::Options()
+                                  .WithLabel("Click")
+                                  .WithOnClick([&clicks] { ++clicks; })),
+          lume::TextField::Build(lume::Widget::Options().WithPlaceholder("name")))));
 
-  auto label = std::make_shared<lume::Text>("Lume", 24.0F);
-  auto panel = std::make_shared<lume::Widget>();
-  panel->SetWidth(280.0F);
-  panel->SetHeight(80.0F);
-  panel->SetBackground(lume::Color::FromRgba8(40, 44, 56));
-  panel->SetOpacity(0.5F);
-
-  root->AddChild(label);
-  root->AddChild(panel);
+  lume::WidgetRegistry::Instance().Register<Badge>("badge");
+  auto badge = lume::WidgetRegistry::Instance().Create("badge");
+  if (badge == nullptr) {
+    return 1;
+  }
+  root->AddChild(badge);
   root->Layout(320.0F, 200.0F);
+
+  if (root->Children().size() != 4) {
+    return 1;
+  }
+  auto label = std::dynamic_pointer_cast<lume::Text>(root->Children().at(0));
+  auto button = std::dynamic_pointer_cast<lume::Button>(root->Children().at(1));
+  auto field = std::dynamic_pointer_cast<lume::TextField>(root->Children().at(2));
+  if (label == nullptr || button == nullptr || field == nullptr) {
+    return 1;
+  }
+
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  field->RequestFocus();
+  const bool focused = tree.IsFocused(field.get());
+  const auto button_bounds = button->Bounds();
+  if (button_bounds.Width() <= 0.0F || button_bounds.Height() <= 0.0F) {
+    return 1;
+  }
+  (void)tree.DispatchPointer(
+      Pointer(lume::PointerAction::kDown, button_bounds.left + 2.0F, button_bounds.top + 2.0F));
+  (void)tree.DispatchPointer(
+      Pointer(lume::PointerAction::kUp, button_bounds.left + 2.0F, button_bounds.top + 2.0F));
+  const bool clicked = clicks == 1;
 
   const lume::Rect& root_bounds = root->Bounds();
   const lume::Rect& label_bounds = label->Bounds();
-  const lume::Rect& panel_bounds = panel->Bounds();
+  const lume::Rect& badge_bounds = badge->Bounds();
   const bool root_sized = root_bounds.Width() == 320.0F && root_bounds.Height() == 200.0F;
   const bool label_laid_out = label_bounds.Width() > 0.0F && label_bounds.Height() > 0.0F;
-  const bool panel_laid_out = panel_bounds.Width() > 0.0F && panel_bounds.Height() == 80.0F;
+  const bool badge_laid_out = badge_bounds.Width() > 0.0F && badge_bounds.Height() == 20.0F;
   const bool inside = label_bounds.left >= root_bounds.left &&
                       label_bounds.top >= root_bounds.top &&
-                      panel_bounds.right <= root_bounds.right + 0.001F &&
-                      panel_bounds.bottom <= root_bounds.bottom + 0.001F;
-  return (root_sized && label_laid_out && panel_laid_out && inside) ? 0 : 1;
+                      badge_bounds.right <= root_bounds.right + 0.001F &&
+                      badge_bounds.bottom <= root_bounds.bottom + 0.001F;
+  return (focused && clicked && root_sized && label_laid_out && badge_laid_out && inside) ? 0 : 1;
 }
 EOF
 
