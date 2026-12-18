@@ -1,5 +1,6 @@
 module;
 
+#include <algorithm>
 #include <clocale>
 #include <memory>
 #include <string>
@@ -74,7 +75,7 @@ class LinuxWindow final : public PlatformWindow {
       XNextEvent(display_, &event);
       switch (event.type) {
         case ClientMessage:
-          if (static_cast<Atom>(event.xclient.data.l[0]) == wm_delete_) {
+          if (event.xclient.data.l[0] == static_cast<long>(wm_delete_)) {
             closed_ = true;
           }
           break;
@@ -212,9 +213,7 @@ class LinuxWindow final : public PlatformWindow {
     int count = 0;
     if (xic_ != nullptr) {
       count = Xutf8LookupString(xic_, &event, buffer, sizeof(buffer), &symbol, &status);
-      if (count < 0) {
-        count = 0;
-      }
+      count = std::max(count, 0);
     } else {
       count = XLookupString(&event, buffer, sizeof(buffer), &symbol, nullptr);
     }

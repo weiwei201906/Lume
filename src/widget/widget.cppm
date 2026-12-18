@@ -634,9 +634,16 @@ class StateBase {
 
   virtual void InitState() {}
 
-  virtual auto BuildWidget() -> std::shared_ptr<Widget> = 0;
+  virtual auto Build() -> std::shared_ptr<Widget> = 0;
 
   virtual void Dispose() {}
+
+  // Non-virtual bridge for StatefulWidget: Build() is the user override point
+  // and lives on the non-template StateBase, avoiding a virtual member on the
+  // State<W> class template.
+  auto BuildWidget() -> std::shared_ptr<Widget> {
+    return Build();
+  }
 
   [[nodiscard]] auto Owner() const noexcept -> StatefulWidget* {
     return owner_;
@@ -653,13 +660,6 @@ class State : public StateBase {
  public:
   [[nodiscard]] auto Widget() -> W& {
     return *static_cast<W*>(Owner());
-  }
-
- protected:
-  virtual auto Build() -> std::shared_ptr<lume::Widget> = 0;
-
-  auto BuildWidget() -> std::shared_ptr<lume::Widget> final {
-    return Build();
   }
 };
 

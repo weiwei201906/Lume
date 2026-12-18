@@ -3,8 +3,8 @@ import lume;
 
 namespace {
 
-auto RunSequence(lume::AnimationController* first, lume::AnimationController* second,
-                 int* steps) -> lume::Task<void> {  // NOLINT(misc-const-correctness)
+auto RunSequence(lume::AnimationController* const first, lume::AnimationController* const second,
+                 int* const steps) -> lume::Task<void> {
   co_await first->Wait();
   ++*steps;
   co_await second->Wait();
@@ -46,7 +46,7 @@ auto main() -> int {
   lume::AnimationController first(0.0F, 1.0F, std::chrono::milliseconds(10));
   lume::AnimationController second(0.0F, 1.0F, std::chrono::milliseconds(10));
   lume::CoroutineScheduler coroutines;
-  int steps = 0;  // NOLINT(misc-const-correctness)
+  int steps = 0;  // NOLINT(misc-const-correctness): incremented by the coroutine
   coroutines.Schedule(RunSequence(&first, &second, &steps));
   coroutines.BeginFrame(std::chrono::nanoseconds{0});
   coroutines.RunReady(16);
