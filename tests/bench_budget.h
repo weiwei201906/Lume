@@ -29,6 +29,28 @@ inline constexpr double kFrameEncodeBudgetNs = 0.6 * 1'000'000.0;
 inline constexpr std::size_t kLayoutNodes = 5'000;
 inline constexpr double kLayoutBudgetNs = 1.2 * 1'000'000.0;
 
+// Widget-path rows (tracked in issue #34). The normative table in
+// docs/architecture.md section 17 must gain the matching rows:
+//
+//   Widget leaf-dirty layout (10k nodes, 40 deep) | <= 5.0 ms
+//   Widget idle layout                            | <= 100 ns per call
+//   Widget PaintTree paint (10k nodes)            | <= 0.6 ms per frame
+//
+// The tree is a deep spine with a wide clean subtree; see
+// tests/test_bench_widget.cpp for the exact shape and for the steady-state
+// allocation rows (idle layout, PaintTree, and idle layout plus paint all
+// enforce zero).
+inline constexpr std::size_t kWidgetNodes = 10'000;
+inline constexpr std::size_t kWidgetSpineDepth = 40;
+inline constexpr double kWidgetLeafDirtyLayoutBudgetNs = 5.0 * 1'000'000.0;
+inline constexpr double kWidgetIdleLayoutBudgetNs = 100.0;
+inline constexpr double kWidgetPaintTreeBudgetNs = 0.6 * 1'000'000.0;
+
+// Text measure row (tracked in issue #34). This was a prose-only timing in
+// test_bench_text before the budget harness conversion; the matching
+// architecture.md row is "Text measure (short ASCII line) | <= 500 ns".
+inline constexpr double kTextMeasureBudgetNs = 500.0;
+
 // docs/architecture.md: "Coroutine resume | <= 25 ns per resume".
 inline constexpr double kCoroutineResumeBudgetNs = 25.0;
 
@@ -83,6 +105,20 @@ inline auto PrintAllocations(std::string_view benchmark, std::string_view metric
                kSteadyStateAllocations, counter_available ? "active" : "unavailable",
                passed || !counter_available ? "pass" : "fail");
   return passed || !counter_available;
+}
+
+// Reports an allocation count for a path that is allowed to allocate, such as
+// a dirty relayout that makes Taitank rebuild flex lines for its ancestors.
+// This is an observation for tracking, not a budget: the steady-state contract
+// is checked with PrintAllocations on the unchanged-tree frame path.
+inline void PrintAllocationInfo(std::string_view benchmark, std::string_view metric,
+                                std::size_t allocations, std::size_t operations,
+                                bool counter_available) {
+  const double per_operation =
+      operations == 0 ? 0.0 : static_cast<double>(allocations) / static_cast<double>(operations);
+  std::println("{} name={} value={} operations={} per_operation={:.1f} counter={} status=info",
+               benchmark, metric, allocations, operations, per_operation,
+               counter_available ? "active" : "unavailable");
 }
 
 }  // namespace lume::bench
