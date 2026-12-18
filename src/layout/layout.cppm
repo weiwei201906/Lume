@@ -68,10 +68,21 @@ class LayoutNode {
   void SetTextNode();
 
   using MeasureFunction = std::function<Size(float max_width, float max_height)>;
+  // Taitank only accepts a measure function on a leaf node; calling this on a
+  // node that already has children leaves the node unmeasured. A measured node
+  // cannot take children afterwards.
   void SetMeasureFunction(MeasureFunction measure);
 
-  void InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index);
+  // Inserts child at index in [0, ChildCount()]. A child that already belongs
+  // to another node is reparented first. Returns false without changing
+  // anything when child is null/self/duplicate, index is out of range, the
+  // insertion would create an ancestor cycle, or this node has a measure
+  // function (Text and other measured nodes are leaves).
+  auto InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index) -> bool;
   void RemoveChild(const std::shared_ptr<LayoutNode>& child);
+
+  [[nodiscard]] auto Parent() const noexcept -> LayoutNode*;
+  [[nodiscard]] auto ChildCount() const noexcept -> std::size_t;
 
   void Layout(float width, float height);
 

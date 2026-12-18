@@ -1,5 +1,8 @@
 module;
 
+#include <algorithm>
+#include <cstddef>
+
 #include "taitank.h"
 
 module lume.layout;
@@ -71,8 +74,15 @@ auto ToTaitankWrap(FlexWrap wrap) -> taitank::FlexWrapMode {
 
 struct LayoutNode::Impl {
   taitank::TaitankNodeRef node = nullptr;
+  // Back-pointer to the owning LayoutNode for the Parent() query.
+  LayoutNode* owner = nullptr;
   Impl* parent = nullptr;
+  // Direct children in Taitank order. Taitank keeps its own child list, but
+  // its nodes expose no parent bookkeeping of their own, so this vector is the
+  // authority for Parent(), ChildCount(), cycle checks, and detach-on-destroy.
+  std::vector<Impl*> children;
   MeasureFunction measure;
+  bool measure_enabled = false;
 
   static auto MeasureTrampoline(taitank::TaitankNodeRef node, float width,
                                 taitank::MeasureMode width_mode, float height,
@@ -92,13 +102,35 @@ struct LayoutNode::Impl {
 };
 
 LayoutNode::LayoutNode() : impl_(std::make_unique<Impl>()) {
+  impl_->owner = this;
   impl_->node = taitank::NodeCreate();
   // LayoutNode is non-movable, so the context pointer remains valid.
   taitank::SetContext(impl_->node, impl_.get());
 }
 
 LayoutNode::~LayoutNode() {
-  if (impl_ != nullptr && impl_->node != nullptr) {
+  if (impl_ == nullptr) {
+    return;
+  }
+  // Detach from the parent first so its child list never holds a dangling
+  // Impl*. Removing from Taitank before NodeFree also keeps the Taitank node
+  // out of the parent's raw child vector.
+  if (Impl* parent = impl_->parent) {
+    (void)taitank::RemoveChild(parent->node, impl_->node);
+    const auto iterator = std::ranges::find(parent->children, impl_.get());
+    if (iterator != parent->children.end()) {
+      parent->children.erase(iterator);
+    }
+    impl_->parent = nullptr;
+  }
+  // Children may outlive this node (a Widget or test can keep one alive).
+  // Clear their parent first; Taitank's destructor clears the raw Taitank
+  // parent on its own, but Impl::parent is ours to maintain.
+  for (Impl* child : impl_->children) {
+    child->parent = nullptr;
+  }
+  impl_->children.clear();
+  if (impl_->node != nullptr) {
     taitank::NodeFree(impl_->node);
     impl_->node = nullptr;
   }
@@ -178,28 +210,96 @@ void LayoutNode::SetTextNode() {
 }
 
 void LayoutNode::SetMeasureFunction(MeasureFunction measure) {
-  impl_->measure = std::move(measure);
-  taitank::SetMeasureFunction(impl_->node, &Impl::MeasureTrampoline);
+  // Taitank refuses the call when this node already has children. Only record
+  // the callback and the measure flag when Taitank accepted it, so the
+  // InsertChild leaf check stays in sync with Taitank's own measure state.
+  if (taitank::SetMeasureFunction(impl_->node, &Impl::MeasureTrampoline)) {
+    impl_->measure = std::move(measure);
+    impl_->measure_enabled = true;
+  }
 }
 
-void LayoutNode::InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index) {
-  if (child == nullptr || child.get() == this) {
-    return;
+auto LayoutNode::InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index)
+    -> bool {
+  if (child == nullptr || child->impl_ == nullptr || child.get() == this) {
+    return false;
   }
-  if (child->impl_->parent != nullptr) {
-    (void)taitank::RemoveChild(child->impl_->parent->node, child->impl_->node);
+  // A measured node is a leaf; Taitank refuses children on it.
+  if (impl_->measure_enabled) {
+    return false;
   }
+  // Reject duplicate insertion instead of corrupting the child vectors.
+  if (child->impl_->parent == impl_.get()) {
+    return false;
+  }
+  // Index is an insertion position in [0, ChildCount()].
+  if (static_cast<std::size_t>(index) > impl_->children.size()) {
+    return false;
+  }
+  // Inserting an ancestor under this node would close a cycle. Walk up from
+  // this node and reject when the candidate already contains us.
+  for (Impl* ancestor = impl_->parent; ancestor != nullptr; ancestor = ancestor->parent) {
+    if (ancestor == child->impl_.get()) {
+      return false;
+    }
+  }
+
+  // Everything is validated. Reparent atomically: remember the old position
+  // so a rejected Taitank insert can be rolled back.
+  Impl* old_parent = child->impl_->parent;
+  std::size_t old_index = 0;
+  if (old_parent != nullptr) {
+    const auto iterator = std::ranges::find(old_parent->children, child->impl_.get());
+    old_index = static_cast<std::size_t>(iterator - old_parent->children.begin());
+    (void)taitank::RemoveChild(old_parent->node, child->impl_->node);
+    if (iterator != old_parent->children.end()) {
+      old_parent->children.erase(iterator);
+    }
+    child->impl_->parent = nullptr;
+  }
+
+  if (!taitank::InsertChild(impl_->node, child->impl_->node, index)) {
+    // Taitank rejects a null node or a measure parent; both are checked
+    // above, but restore the old parent if it ever refuses for another reason.
+    if (old_parent != nullptr && taitank::InsertChild(old_parent->node, child->impl_->node,
+                                                      static_cast<std::uint32_t>(old_index))) {
+      old_parent->children.insert(
+          old_parent->children.begin() + static_cast<std::ptrdiff_t>(old_index),
+          child->impl_.get());
+      child->impl_->parent = old_parent;
+    }
+    return false;
+  }
+
+  impl_->children.insert(impl_->children.begin() + static_cast<std::ptrdiff_t>(index),
+                         child->impl_.get());
   child->impl_->parent = impl_.get();
-  taitank::InsertChild(impl_->node, child->impl_->node, index);
+  return true;
 }
 
 void LayoutNode::RemoveChild(const std::shared_ptr<LayoutNode>& child) {
-  if (child != nullptr) {
-    (void)taitank::RemoveChild(impl_->node, child->impl_->node);
-    if (child->impl_->parent == impl_.get()) {
-      child->impl_->parent = nullptr;
-    }
+  if (child == nullptr || child->impl_ == nullptr) {
+    return;
   }
+  // Only touch the child when it is actually ours; a stale call must not
+  // detach it from a newer parent.
+  if (child->impl_->parent != impl_.get()) {
+    return;
+  }
+  (void)taitank::RemoveChild(impl_->node, child->impl_->node);
+  const auto iterator = std::ranges::find(impl_->children, child->impl_.get());
+  if (iterator != impl_->children.end()) {
+    impl_->children.erase(iterator);
+  }
+  child->impl_->parent = nullptr;
+}
+
+auto LayoutNode::Parent() const noexcept -> LayoutNode* {
+  return impl_->parent == nullptr ? nullptr : impl_->parent->owner;
+}
+
+auto LayoutNode::ChildCount() const noexcept -> std::size_t {
+  return impl_->children.size();
 }
 
 void LayoutNode::Layout(float width, float height) {

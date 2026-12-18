@@ -69,12 +69,36 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   if (child == nullptr || child.get() == this) {
     return *this;
   }
-  if (Widget* parent = child->parent_raw_) {
-    parent->RemoveChild(child);
+  // Adding an ancestor as a child would close an ownership cycle. Walk the
+  // parent chain from this widget; parent_raw_ is maintained even for trees
+  // assembled inside constructors, where weak_from_this() is still empty.
+  for (Widget* ancestor = this; ancestor != nullptr; ancestor = ancestor->ParentRaw()) {
+    if (ancestor == child.get()) {
+      return *this;
+    }
+  }
+  // Re-adding an existing child is a no-op. It must not duplicate the layout
+  // child entry; callers that want to reorder remove the child first.
+  if (child->parent_raw_ == this) {
+    return *this;
+  }
+  if (layout_ == nullptr || child->layout_ == nullptr) {
+    return *this;
+  }
+  // Insert into the layout tree before touching the widget tree.
+  // LayoutNode::InsertChild validates the index, rejects measured parents and
+  // layout cycles, and leaves the old parent untouched on failure. Inserting
+  // first means a refused insertion leaves the widget tree fully intact, and
+  // a successful one lets the old parent's RemoveChild run as a no-op at the
+  // layout level while it still drops the widget-level child entry.
+  if (!layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()))) {
+    return *this;
+  }
+  if (Widget* old_parent = child->parent_raw_) {
+    old_parent->RemoveChild(child);
   }
   child->parent_ = weak_from_this();
   child->parent_raw_ = this;
-  layout_->InsertChild(child->layout_, static_cast<std::uint32_t>(children_.size()));
   children_.emplace_back(std::move(child));
   children_.back()->AdoptChildren();
   MarkNeedsLayout();
