@@ -15,8 +15,8 @@
 #
 # TODO(#35 follow-up): once the fluent widget API, Widget subclassing plus
 # factory registration, focus/click/hit-test, and TextField work settle,
-# extend the consumer to import a concrete module and cover those paths. This
-# pass intentionally keeps the consumer on the stable basic setters, Column,
+# extend the consumer to cover those paths. This pass imports a concrete
+# module and otherwise keeps the consumer on the stable basic setters, Column,
 # Text, and Layout so it does not block on parallel API work.
 set -euo pipefail
 
@@ -165,10 +165,12 @@ weiwei201906.lume = { path = "$DEP_PATH" }
 EOF
 # Headless on purpose: no Application, native window, render thread, or GPU
 # device. The checks fail the consumer on basic setter, layout, bounds, and
-# padding regressions in the published package.
+# padding regressions in the published package. Importing a concrete widget
+# module also checks that the package exposes its module surface.
 cat >"$CONSUMER/src/main.cpp" <<'EOF'
 import std;
 import lume;
+import lume.widget.defaults;
 
 auto main() -> int {
   auto root = std::make_shared<lume::Column>();
