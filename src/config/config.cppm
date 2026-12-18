@@ -34,6 +34,19 @@ inline constexpr std::array<std::string_view, 6> kDefaultFontCandidates = {
     "/System/Library/Fonts/SFNS.ttf",
 };
 
+// Returns the first validation failure for `config`, or an empty view when
+// every field is within its supported range. The returned message is a string
+// literal, so the view stays valid for the lifetime of the program.
+[[nodiscard]] auto ConfigError(const Config& config) noexcept -> std::string_view;
+
+// True when `config` would be accepted by CreateConfig. Callers that construct
+// a Config directly (instead of through CreateConfig) must validate it before
+// handing it to an Application; CreateConfig itself logs ConfigError() and
+// returns nullptr.
+[[nodiscard]] inline auto ValidateConfig(const Config& config) noexcept -> bool {
+  return ConfigError(config).empty();
+}
+
 // Parses gflags, validates the runtime knobs, and initializes glog. The caller
 // owns the returned mutable configuration and may set window fields before
 // constructing an Application.

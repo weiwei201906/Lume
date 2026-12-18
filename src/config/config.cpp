@@ -15,49 +15,37 @@ DEFINE_uint64(event_queue_capacity, 256, "Engine events that may be in flight.")
 DEFINE_string(font_path, "", "Path to the default TTF/OTF font.");
 
 namespace lume {
-namespace {
 
-auto Validate(const Config& config) -> bool {
+auto ConfigError(const Config& config) noexcept -> std::string_view {
   if (config.window_width == 0 || config.window_height == 0) {
-    LOG(ERROR) << "window dimensions must be positive";
-    return false;
+    return "window dimensions must be positive";
   }
   if (config.target_fps == 0) {
-    LOG(ERROR) << "target fps must be positive";
-    return false;
-  }
-  if (config.command_capacity < 2) {
-    LOG(ERROR) << "render queue capacity must be at least 2";
-    return false;
-  }
-  if (config.command_capacity > (1U << 20U)) {
-    LOG(ERROR) << "render queue capacity is unreasonably large";
-    return false;
-  }
-  if (config.command_budget < 64) {
-    LOG(ERROR) << "command budget must be at least 64";
-    return false;
-  }
-  if (config.command_budget > (1U << 24U)) {
-    LOG(ERROR) << "command budget is unreasonably large";
-    return false;
-  }
-  if (config.event_capacity < 16) {
-    LOG(ERROR) << "event queue capacity must be at least 16";
-    return false;
-  }
-  if (config.event_capacity > (1U << 20U)) {
-    LOG(ERROR) << "event queue capacity is unreasonably large";
-    return false;
+    return "target fps must be positive";
   }
   if (config.target_fps > 1000) {
-    LOG(ERROR) << "target fps must be at most 1000";
-    return false;
+    return "target fps must be at most 1000";
   }
-  return true;
+  if (config.command_capacity < 2) {
+    return "render queue capacity must be at least 2";
+  }
+  if (config.command_capacity > (1U << 20U)) {
+    return "render queue capacity is unreasonably large";
+  }
+  if (config.command_budget < 64) {
+    return "command budget must be at least 64";
+  }
+  if (config.command_budget > (1U << 24U)) {
+    return "command budget is unreasonably large";
+  }
+  if (config.event_capacity < 16) {
+    return "event queue capacity must be at least 16";
+  }
+  if (config.event_capacity > (1U << 20U)) {
+    return "event queue capacity is unreasonably large";
+  }
+  return {};
 }
-
-}  // namespace
 
 auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   if (argc == nullptr || argv == nullptr || *argv == nullptr) {
@@ -73,10 +61,6 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   gflags::ParseCommandLineFlags(argc, argv, true);
 
   auto config = std::make_shared<Config>();
-  if (FLAGS_target_fps == 0) {
-    LOG(ERROR) << "target fps must be positive";
-    return nullptr;
-  }
   config->target_fps = FLAGS_target_fps;
   config->max_frames = FLAGS_max_frames;
   config->command_capacity = FLAGS_render_queue_capacity;
@@ -84,7 +68,9 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   config->event_capacity = FLAGS_event_queue_capacity;
   config->font_path = FLAGS_font_path;
 
-  if (!Validate(*config)) {
+  const std::string_view error = ConfigError(*config);
+  if (!error.empty()) {
+    LOG(ERROR) << error;
     return nullptr;
   }
   return config;

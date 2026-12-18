@@ -1,11 +1,20 @@
 // Lock-free bounded SPSC ring queue with a runtime capacity.
 //
 // The requested capacity is rounded up to a power of two (minimum 2) so index
-// wrapping is a mask; callers should budget for that rounding. The producer and
-// the consumer each cache the opposite index in their own cache line, so the
-// steady-state push and pop paths touch one atomic store plus their own cached
-// value. There is no allocation after construction, no blocking, and no
-// exception on the fast path.
+// wrapping is a mask; callers should budget for that rounding. The capacity is
+// validated before bit_ceil and before allocation: the rounded value must be
+// representable and its byte size must fit in std::size_t, which caps requests
+// at MaxCapacity(). An invalid capacity throws std::invalid_argument instead of
+// invoking undefined behavior. The producer and the consumer each cache the
+// opposite index in their own cache line, so the steady-state push and pop
+// paths touch one atomic store plus their own cached value. There is no
+// allocation after construction, no blocking, and no exception on the fast
+// path.
+module;
+
+#include <limits>
+#include <stdexcept>
+
 export module lume.foundation.ring_queue;
 
 import std;
@@ -15,12 +24,34 @@ export namespace lume {
 template <typename T>
 class SpscRingQueue {
  public:
-  explicit SpscRingQueue(std::size_t capacity)
-      : capacity_(std::bit_ceil(std::max<std::size_t>(capacity, 2))),
-        mask_(capacity_ - 1),
-        slots_(
-            static_cast<T*>(::operator new(capacity_ * sizeof(T), std::align_val_t{alignof(T)}))) {
+  // Largest supported capacity. It is the largest power of two that bit_ceil can
+  // represent and whose element storage does not overflow std::size_t.
+  [[nodiscard]] static constexpr auto MaxCapacity() noexcept -> std::size_t {
+    constexpr std::size_t kMaxPowerOfTwo = (std::numeric_limits<std::size_t>::max() >> 1U) + 1U;
+    const std::size_t max_by_bytes = std::numeric_limits<std::size_t>::max() / sizeof(T);
+    return std::bit_floor(std::min(kMaxPowerOfTwo, max_by_bytes));
+  }
+
+  // True when `capacity` is accepted by the constructor (0 and 1 round up to
+  // the minimum capacity of 2).
+  [[nodiscard]] static constexpr auto IsValidCapacity(std::size_t capacity) noexcept -> bool {
+    const std::size_t requested = std::max<std::size_t>(capacity, 2);
+    return MaxCapacity() >= 2 && requested <= MaxCapacity();
+  }
+
+  explicit SpscRingQueue(std::size_t capacity) {
     static_assert(std::is_move_assignable_v<T>, "T must be move assignable");
+    if (!IsValidCapacity(capacity)) {
+      throw std::invalid_argument("SpscRingQueue capacity exceeds max_size");
+    }
+    const std::size_t requested = std::max<std::size_t>(capacity, 2);
+    capacity_ = std::bit_ceil(requested);
+    mask_ = capacity_ - 1;
+    slots_ = static_cast<T*>(::operator new(capacity_ * sizeof(T), std::align_val_t{alignof(T)}));
+  }
+
+  [[nodiscard]] auto Capacity() const noexcept -> std::size_t {
+    return capacity_;
   }
 
   SpscRingQueue(const SpscRingQueue&) = delete;

@@ -74,10 +74,93 @@ auto TestWraparound() -> bool {
   return true;
 }
 
+// Capacity is validated before bit_ceil and before allocation: representable
+// power-of-two requests are rounded up and reported, while unrepresentable or
+// overflowing requests throw instead of triggering undefined behavior.
+auto TestCapacityValidation() -> bool {
+  {
+    lume::SpscRingQueue<int> queue(3);
+    if (queue.Capacity() != 4) {
+      return false;
+    }
+    for (int i = 0; i < 4; ++i) {
+      if (!queue.TryPush(i)) {
+        return false;
+      }
+    }
+    if (queue.TryPush(4)) {
+      return false;
+    }
+  }
+  {
+    lume::SpscRingQueue<int> zero(0);
+    lume::SpscRingQueue<int> one(1);
+    if (zero.Capacity() != 2 || one.Capacity() != 2) {
+      return false;
+    }
+  }
+
+  constexpr std::size_t kMaxInt = lume::SpscRingQueue<int>::MaxCapacity();
+  constexpr std::size_t kMaxWide = lume::SpscRingQueue<std::uint64_t>::MaxCapacity();
+  static_assert(kMaxInt >= 2 && (kMaxInt & (kMaxInt - 1)) == 0);
+  static_assert(kMaxWide >= 2 && (kMaxWide & (kMaxWide - 1)) == 0);
+  static_assert(kMaxInt <= std::numeric_limits<std::size_t>::max() / sizeof(int));
+  static_assert(kMaxWide <= std::numeric_limits<std::size_t>::max() / sizeof(std::uint64_t));
+  if (kMaxWide > kMaxInt) {
+    return false;
+  }
+
+  const auto valid = [](std::size_t capacity) {
+    return lume::SpscRingQueue<int>::IsValidCapacity(capacity);
+  };
+  if (!valid(2) || !valid(kMaxInt)) {
+    return false;
+  }
+  if (valid(kMaxInt + 1) || valid(std::numeric_limits<std::size_t>::max()) ||
+      valid((std::numeric_limits<std::size_t>::max() / 2) + 1)) {
+    return false;
+  }
+
+  // Unrepresentable capacity is rejected before std::bit_ceil is reached.
+  bool threw = false;
+  try {
+    lume::SpscRingQueue<int> queue(std::numeric_limits<std::size_t>::max());
+    (void)queue;
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  if (!threw) {
+    return false;
+  }
+
+  // A capacity just above the representable/allocatable maximum is rejected
+  // before the allocation is attempted.
+  threw = false;
+  try {
+    lume::SpscRingQueue<int> queue(kMaxInt + 1);
+    (void)queue;
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  if (!threw) {
+    return false;
+  }
+
+  // 2^63 elements of a 4-byte type cannot be allocated within std::size_t.
+  threw = false;
+  try {
+    lume::SpscRingQueue<int> queue(std::size_t{1} << (sizeof(std::size_t) * 8U - 1U));
+    (void)queue;
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  return threw;
+}
+
 }  // namespace
 
 auto main() -> int {
-  if (!TestFifo() || !TestWraparound() || !TestNonDefault()) {
+  if (!TestFifo() || !TestWraparound() || !TestNonDefault() || !TestCapacityValidation()) {
     return 1;
   }
   std::println("test_ring_queue: ok");
