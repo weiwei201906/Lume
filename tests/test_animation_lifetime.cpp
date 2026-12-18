@@ -218,8 +218,8 @@ auto TestCancelledControllersDoNotAccumulate() -> bool {
       return false;
     }
   }
-  return std::all_of(
-      observers.begin(), observers.end(),
+  return std::ranges::all_of(
+      observers,
       [](const std::weak_ptr<lume::AnimationController>& observer) { return observer.expired(); });
 }
 

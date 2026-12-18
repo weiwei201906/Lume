@@ -93,8 +93,8 @@ auto TestCapacityValidation() -> bool {
     }
   }
   {
-    lume::SpscRingQueue<int> zero(0);
-    lume::SpscRingQueue<int> one(1);
+    const lume::SpscRingQueue<int> zero(0);
+    const lume::SpscRingQueue<int> one(1);
     if (zero.Capacity() != 2 || one.Capacity() != 2) {
       return false;
     }
@@ -124,7 +124,7 @@ auto TestCapacityValidation() -> bool {
   // Unrepresentable capacity is rejected before std::bit_ceil is reached.
   bool threw = false;
   try {
-    lume::SpscRingQueue<int> queue(std::numeric_limits<std::size_t>::max());
+    const lume::SpscRingQueue<int> queue(std::numeric_limits<std::size_t>::max());
     (void)queue;
   } catch (const std::invalid_argument&) {
     threw = true;
@@ -137,7 +137,7 @@ auto TestCapacityValidation() -> bool {
   // before the allocation is attempted.
   threw = false;
   try {
-    lume::SpscRingQueue<int> queue(kMaxInt + 1);
+    const lume::SpscRingQueue<int> queue(kMaxInt + 1);
     (void)queue;
   } catch (const std::invalid_argument&) {
     threw = true;
@@ -149,7 +149,7 @@ auto TestCapacityValidation() -> bool {
   // 2^63 elements of a 4-byte type cannot be allocated within std::size_t.
   threw = false;
   try {
-    lume::SpscRingQueue<int> queue(std::size_t{1} << (sizeof(std::size_t) * 8U - 1U));
+    const lume::SpscRingQueue<int> queue(std::size_t{1} << ((sizeof(std::size_t) * 8U) - 1U));
     (void)queue;
   } catch (const std::invalid_argument&) {
     threw = true;

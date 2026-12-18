@@ -11,6 +11,13 @@ auto VoidTask() -> lume::Task<void> {
   co_return;
 }
 
+// Transfers a frame out of a task or awaiter and leaves the source moved-from.
+// The helper makes the intentional moved-from state explicit at the call site.
+template <typename T>
+auto MoveOut(T& value) -> T {
+  return std::move(value);
+}
+
 // Exercises default-constructed and moved-from tasks/awaiters. A task with no
 // frame must complete immediately with a deterministic default value instead of
 // dereferencing a null coroutine handle.
@@ -20,7 +27,7 @@ auto AwaitDefaults(int* from_default, int* from_moved_task, int* from_value, boo
   *from_default = co_await std::move(empty);
 
   lume::Task<int> live = ValueTask(42);
-  [[maybe_unused]] lume::Task<int> owner = std::move(live);
+  [[maybe_unused]] const lume::Task<int> owner = MoveOut(live);
   // `live` is moved-from; awaiting it must not touch the frame `owner` retains.
   *from_moved_task = co_await std::move(live);
 
@@ -31,7 +38,7 @@ auto AwaitDefaults(int* from_default, int* from_moved_task, int* from_value, boo
   co_await std::move(empty_void);
 
   lume::Task<void> live_void = VoidTask();
-  [[maybe_unused]] lume::Task<void> void_owner = std::move(live_void);
+  [[maybe_unused]] const lume::Task<void> void_owner = MoveOut(live_void);
   co_await std::move(live_void);
   *void_ok = true;
 }
@@ -51,7 +58,7 @@ auto main() -> int {
   // destination still owns the (never started) frame and releases it on scope
   // exit.
   lume::Task<int>::Awaiter source = std::move(ValueTask(9)).operator co_await();
-  lume::Task<int>::Awaiter owner = std::move(source);
+  const lume::Task<int>::Awaiter owner = MoveOut(source);
   if (!source.await_ready() || source.await_resume() != 0) {
     return 1;
   }
