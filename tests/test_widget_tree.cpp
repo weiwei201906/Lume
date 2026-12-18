@@ -522,7 +522,7 @@ auto TestClickCallbackRemovalInTree() -> bool {
   tree.Mount(root);
   root->Layout(400.0F, 300.0F);
 
-  std::weak_ptr<lume::Widget> weak_card = card;
+  const std::weak_ptr<lume::Widget> weak_card = card;
   int clicks = 0;
   card->SetOnClick([&clicks, &root, &card] {
     ++clicks;
@@ -558,7 +558,7 @@ auto TestPinnedBubbleSurvivesRemoval() -> bool {
   tree.Mount(parent);
   parent->Layout(200.0F, 100.0F);
 
-  std::weak_ptr<SelfRemovingChild> weak_child = child;
+  const std::weak_ptr<SelfRemovingChild> weak_child = child;
   child->on_down = [&parent, &child] {
     parent->RemoveChild(child);
     child.reset();

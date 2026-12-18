@@ -76,7 +76,7 @@ auto TestWidgetClickSelfRemoval() -> bool {
   root->AddChild(card);
   root->Layout(400.0F, 300.0F);
 
-  std::weak_ptr<lume::Widget> weak_card = card;
+  const std::weak_ptr<lume::Widget> weak_card = card;
   int clicks = 0;
   card->SetOnClick([&clicks, &root, &card] {
     ++clicks;
@@ -106,7 +106,7 @@ auto TestButtonClickSelfRemoval() -> bool {
   root->AddChild(button);
   root->Layout(200.0F, 100.0F);
 
-  std::weak_ptr<lume::Button> weak_button = button;
+  const std::weak_ptr<lume::Button> weak_button = button;
   int clicks = 0;
   button->SetOnClick([&clicks, &root, &button] {
     ++clicks;
@@ -152,7 +152,7 @@ auto TestTextFieldChangedSelfRemoval() -> bool {
   root->AddChild(field);
   root->Layout(400.0F, 300.0F);
 
-  std::weak_ptr<lume::TextField> weak_field = field;
+  const std::weak_ptr<lume::TextField> weak_field = field;
   int changes = 0;
   field->SetOnChanged([&changes, &root, &field](std::string_view) {
     ++changes;
@@ -168,7 +168,7 @@ auto TestTextFieldChangedSelfRemoval() -> bool {
   // The same removal path through keyboard insertion must also be safe.
   auto second = std::make_shared<lume::TextField>("");
   root->AddChild(second);
-  std::weak_ptr<lume::TextField> weak_second = second;
+  const std::weak_ptr<lume::TextField> weak_second = second;
   int second_changes = 0;
   second->SetOnChanged([&second_changes, &root, &second](std::string_view) {
     ++second_changes;
@@ -206,7 +206,7 @@ auto TestTextFieldSubmitSelfRemoval() -> bool {
   root->Layout(400.0F, 300.0F);
   field->SetText("bye");
 
-  std::weak_ptr<lume::TextField> weak_field = field;
+  const std::weak_ptr<lume::TextField> weak_field = field;
   int submits = 0;
   field->SetOnSubmit([&submits, &root, &field](std::string_view) {
     ++submits;
@@ -226,7 +226,7 @@ auto TestGestureTapSelfRemoval() -> bool {
   root->AddChild(detector);
   root->Layout(400.0F, 300.0F);
 
-  std::weak_ptr<lume::GestureDetector> weak_detector = detector;
+  const std::weak_ptr<lume::GestureDetector> weak_detector = detector;
   int taps = 0;
   detector->SetOnTap([&taps, &root, &detector] {
     ++taps;
@@ -279,7 +279,7 @@ auto TestGestureDragStartRemoval() -> bool {
   root->AddChild(detector);
   root->Layout(400.0F, 300.0F);
 
-  std::weak_ptr<lume::GestureDetector> weak_detector = detector;
+  const std::weak_ptr<lume::GestureDetector> weak_detector = detector;
   int starts = 0;
   int updates = 0;
   detector->SetOnDragStart([&starts, &root, &detector] {
