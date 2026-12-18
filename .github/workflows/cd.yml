@@ -12,15 +12,24 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: cd-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  # Every release gate runs against the tag before anything is packaged or
+  # published: version metadata, ASCII, formatting, clang-tidy, native build,
+  # tests, release budgets, and the package/consumer check. The release job
+  # depends on this one, so a failed gate, missing release notes, or version
+  # disagreement stops the release before an artifact is built.
+  preflight:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.tag.outputs.value }}
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - name: Resolve tag
         id: tag
@@ -42,15 +51,97 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Validate manifest version
+      - name: Install release gate tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format clang-tidy cmake g++ make libssl-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
+
+      - name: Install mcpp
+        run: python3 -m pip install --user "mcpp-bin==2026.10.24.1"
+
+      - name: Check release version metadata
         env:
           VERSION: ${{ steps.tag.outputs.version }}
+        run: ./scripts/check-version.sh "$VERSION"
+
+      - name: Check ASCII
+        run: ./scripts/check-ascii.sh
+
+      - name: Check formatting
+        run: ./scripts/format.sh --check
+
+      - name: Generate gflags and glog headers
         run: |
-          manifest_version="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' mcpp.toml | head -n 1)"
-          if [ "$manifest_version" != "$VERSION" ]; then
-            echo "mcpp.toml version '$manifest_version' does not match tag '$VERSION'" >&2
+          cmake -S thirdparty/gflags -B thirdparty/_build/gflags \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DBUILD_TESTING=OFF \
+            -DINSTALL_HEADERS=ON \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON
+          cmake -S thirdparty/glog -B thirdparty/_build/glog \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DBUILD_TESTING=OFF \
+            -DWITH_GFLAGS=OFF \
+            -DWITH_UNWIND=OFF
+
+      - name: Run clang-tidy
+        env:
+          CLANG_TIDY: clang-tidy
+          CXX: g++
+        run: ./scripts/tidy.sh
+
+      # clang-tidy's generated headers live under thirdparty/_build; drop that
+      # scratch tree so build-thirdparty.sh configures the native stack from a
+      # clean directory in this same job.
+      - name: Remove tidy scratch build tree
+        run: rm -rf thirdparty/_build
+
+      - name: Build native thirdparty
+        run: ./scripts/build-thirdparty.sh
+
+      - name: Build Lume
+        run: ./scripts/build.sh
+
+      - name: Run tests
+        run: ./scripts/test.sh
+
+      - name: Enforce performance budgets
+        run: ./scripts/bench.sh
+
+      - name: Check mcpp package descriptor and consumer
+        run: ./scripts/check-package.sh
+
+  release:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Validate release version metadata
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: ./scripts/check-version.sh "$VERSION"
+
+      - name: Require release notes
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          notes="docs/release-notes/${TAG}.md"
+          if [ ! -s "$notes" ]; then
+            echo "missing release notes: $notes (no CHANGELOG fallback)" >&2
             exit 1
           fi
+          echo "notes=${notes}" >> "$GITHUB_ENV"
 
       - name: Install build tools and GL headers
         run: |
@@ -67,12 +158,9 @@ jobs:
       - name: Build Lume
         run: ./scripts/build.sh
 
-      - name: Run tests
-        run: ./scripts/test.sh
-
       - name: Package source tarball
         env:
-          VERSION: ${{ steps.tag.outputs.version }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           ./scripts/package-release.sh
           tarball="target/dist/weiwei201906.lume-${VERSION}.tar.gz"
@@ -95,7 +183,7 @@ jobs:
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lume-package-${{ steps.tag.outputs.version }}
+          name: lume-package-${{ needs.preflight.outputs.version }}
           path: |
             ${{ env.TARBALL }}
             target/dist/weiwei201906.lume.lua
@@ -105,16 +193,19 @@ jobs:
       - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.value }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          NOTES: ${{ env.notes }}
         run: |
-          notes="docs/release-notes/${TAG}.md"
-          if [ ! -f "$notes" ]; then
-            notes="CHANGELOG.md"
+          if [ ! -s "$NOTES" ]; then
+            echo "missing release notes: $NOTES (no CHANGELOG fallback)" >&2
+            exit 1
           fi
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file "$NOTES"
+          else
             gh release create "$TAG" \
               --title "Lume $TAG" \
-              --notes-file "$notes" \
+              --notes-file "$NOTES" \
               --verify-tag
           fi
           gh release upload "$TAG" \
