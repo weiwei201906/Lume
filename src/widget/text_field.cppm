@@ -13,6 +13,9 @@ class TextField : public Widget {
   explicit TextField(std::string placeholder = "", float font_size = 16.0F);
   auto SetText(std::string text) -> TextField&;
   auto SetPlaceholder(std::string placeholder) -> TextField&;
+  // The field is painted at a fixed layout height; a font size change
+  // invalidates paint and the cached caret width only.
+  auto SetFontSize(float font_size) -> TextField&;
   auto SetOnChanged(std::function<void(std::string_view)> callback) -> TextField&;
   auto SetOnSubmit(std::function<void(std::string_view)> callback) -> TextField&;
   auto OnPointerEvent(const PointerEvent& event) -> bool override;

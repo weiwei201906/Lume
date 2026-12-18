@@ -20,25 +20,39 @@ Button::Button(std::string label, std::function<void()> on_click) : label_(std::
 }
 
 auto Button::SetLabel(std::string label) -> Button& {
+  if (label_ == label) {
+    return *this;
+  }
   label_ = std::move(label);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Button::SetTextColor(const Color& color) -> Button& {
-  if (color != text_color_) {
-    MarkPaintDirty();
+  if (color == text_color_) {
+    return *this;
   }
   text_color_ = color;
+  MarkPaintDirty();
   return *this;
 }
 
 auto Button::SetCornerRadius(float radius) -> Button& {
   const float clamped = std::max(0.0F, radius);
-  if (clamped != corner_radius_) {
-    MarkPaintDirty();
+  if (clamped == corner_radius_) {
+    return *this;
   }
   corner_radius_ = clamped;
+  MarkPaintDirty();
+  return *this;
+}
+
+auto Button::SetFontSize(float font_size) -> Button& {
+  if (font_size == font_size_) {
+    return *this;
+  }
+  font_size_ = font_size;
+  MarkPaintDirty();
   return *this;
 }
 

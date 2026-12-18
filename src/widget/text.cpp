@@ -25,6 +25,9 @@ Text::Text(std::string text, float font_size, Color color, std::string font_path
 }
 
 auto Text::SetText(std::string text) -> Text& {
+  if (text_ == text) {
+    return *this;
+  }
   // MarkNeedsLayout also bumps the scene generation, so the new string is
   // painted on the next frame.
   text_ = std::move(text);
@@ -33,18 +36,29 @@ auto Text::SetText(std::string text) -> Text& {
 }
 
 auto Text::SetColor(const Color& color) -> Text& {
-  if (color != color_) {
-    MarkPaintDirty();
+  if (color == color_) {
+    return *this;
   }
   color_ = color;
+  MarkPaintDirty();
   return *this;
 }
 
 auto Text::SetFontPath(std::string font_path) -> Text& {
-  if (font_path_ != font_path) {
-    font_path_ = std::move(font_path);
-    MarkNeedsLayout();
+  if (font_path_ == font_path) {
+    return *this;
   }
+  font_path_ = std::move(font_path);
+  MarkNeedsLayout();
+  return *this;
+}
+
+auto Text::SetFontSize(float font_size) -> Text& {
+  if (font_size == font_size_) {
+    return *this;
+  }
+  font_size_ = font_size;
+  MarkNeedsLayout();
   return *this;
 }
 

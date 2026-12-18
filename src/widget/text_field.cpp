@@ -68,16 +68,43 @@ TextField::TextField(std::string placeholder, float font_size)
 }
 
 auto TextField::SetText(std::string text) -> TextField& {
+  // The change callback can remove this field from the tree and drop the last
+  // external reference, so pin the object for the duration of the call.
+  [[maybe_unused]] const auto self = weak_from_this().lock();
+  // Programmatic text changes always notify on_changed (even when the string
+  // is unchanged) so existing callback semantics are preserved. The dirty
+  // marks are only raised when the text or caret actually move.
+  const bool text_changed = text_ != text;
+  const bool cursor_moved = cursor_ != text.size();
   text_ = std::move(text);
   cursor_ = text_.size();
-  MarkNeedsLayout();
+  if (text_changed) {
+    MarkNeedsLayout();
+  } else if (cursor_moved) {
+    MarkPaintDirty();
+  }
   NotifyChanged();
   return *this;
 }
 
 auto TextField::SetPlaceholder(std::string placeholder) -> TextField& {
+  if (placeholder_ == placeholder) {
+    return *this;
+  }
   placeholder_ = std::move(placeholder);
   MarkNeedsLayout();
+  return *this;
+}
+
+auto TextField::SetFontSize(float font_size) -> TextField& {
+  if (font_size == font_size_) {
+    return *this;
+  }
+  font_size_ = font_size;
+  // The caret width cache is keyed by cursor position only; a font change
+  // must force it to be measured again.
+  cached_cursor_ = std::numeric_limits<std::size_t>::max();
+  MarkPaintDirty();
   return *this;
 }
 
@@ -92,6 +119,8 @@ auto TextField::SetOnSubmit(std::function<void(std::string_view)> callback) -> T
 }
 
 auto TextField::OnPointerEvent(const PointerEvent& event) -> bool {
+  // Pin this while focus transfer runs; a focus hook may remove the field.
+  [[maybe_unused]] const auto self = weak_from_this().lock();
   const Point point{event.x, event.y};
   if (event.action == PointerAction::kDown && Bounds().Contains(point)) {
     RequestFocus();
@@ -110,6 +139,9 @@ auto TextField::OnPointerEvent(const PointerEvent& event) -> bool {
 }
 
 auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
+  // Editing callbacks may remove or replace the field. Pin it for the call and
+  // never touch members after a callback has run.
+  [[maybe_unused]] const auto self = weak_from_this().lock();
   if (event.action == KeyAction::kChar) {
     if (event.character >= 32) {
       InsertCharacter(event.character);
@@ -155,11 +187,14 @@ auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
       }
       return true;
     }
-    case KeyCode::kEnter:
-      if (on_submit_) {
-        on_submit_(text_);
+    case KeyCode::kEnter: {
+      // Snapshot the callback so it may replace itself or destroy the field.
+      auto submit = on_submit_;
+      if (submit) {
+        submit(text_);
       }
       return true;
+    }
     case KeyCode::kEscape:
       ClearFocus();
       return true;
@@ -169,6 +204,7 @@ auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
 }
 
 void TextField::InsertCharacter(char32_t character) {
+  [[maybe_unused]] const auto self = weak_from_this().lock();
   std::string encoded;
   AppendUtf8(encoded, character);
   text_.insert(cursor_, encoded);
@@ -178,9 +214,14 @@ void TextField::InsertCharacter(char32_t character) {
 }
 
 void TextField::NotifyChanged() {
+  // Snapshot the callback before invoking it: it may call SetOnChanged, edit
+  // the field re-entrantly, or remove/destroy it. No member is touched after
+  // the callback returns.
+  [[maybe_unused]] const auto self = weak_from_this().lock();
   cached_cursor_ = std::numeric_limits<std::size_t>::max();
-  if (on_changed_) {
-    on_changed_(text_);
+  auto callback = on_changed_;
+  if (callback) {
+    callback(text_);
   }
 }
 

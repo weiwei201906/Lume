@@ -150,6 +150,28 @@ class Widget : public std::enable_shared_from_this<Widget> {
   Color background_ = Color::Transparent();
   float opacity_ = 1.0F;
   Rect bounds_;
+  // Last values applied to Taitank. The defaults mirror Taitank's own style
+  // defaults: NaN means auto for dimensions, min/max dimensions, and flex
+  // basis, while padding, margin, grow, and shrink start at zero. Comparing
+  // against this cache keeps repeated setters from bumping the scene
+  // generation or the layout dirty flag. align_self_ stays empty until set
+  // because Taitank's default is FLEX_ALIGN_AUTO, which Lume does not expose.
+  float style_width_ = std::numeric_limits<float>::quiet_NaN();
+  float style_height_ = std::numeric_limits<float>::quiet_NaN();
+  float style_min_width_ = std::numeric_limits<float>::quiet_NaN();
+  float style_max_width_ = std::numeric_limits<float>::quiet_NaN();
+  float style_min_height_ = std::numeric_limits<float>::quiet_NaN();
+  float style_max_height_ = std::numeric_limits<float>::quiet_NaN();
+  float style_flex_grow_ = 0.0F;
+  float style_flex_shrink_ = 0.0F;
+  float style_flex_basis_ = std::numeric_limits<float>::quiet_NaN();
+  float style_padding_ = 0.0F;
+  float style_margin_ = 0.0F;
+  FlexDirection style_flex_direction_ = FlexDirection::kColumn;
+  FlexWrap style_flex_wrap_ = FlexWrap::kNoWrap;
+  JustifyContent style_justify_content_ = JustifyContent::kStart;
+  AlignItems style_align_items_ = AlignItems::kStretch;
+  std::optional<AlignItems> style_align_self_;
   float layout_width_ = -1.0F;
   float layout_height_ = -1.0F;
   bool layout_dirty_ = true;

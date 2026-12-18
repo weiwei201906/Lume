@@ -14,6 +14,9 @@ class Button : public Widget {
   auto SetLabel(std::string label) -> Button&;
   auto SetTextColor(const Color& color) -> Button&;
   auto SetCornerRadius(float radius) -> Button&;
+  // The label is painted, not measured by the layout node, so a font size
+  // change invalidates paint only.
+  auto SetFontSize(float font_size) -> Button&;
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
   void OnPointerCancel() override;
 

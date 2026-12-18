@@ -49,6 +49,10 @@ auto GestureDetector::SetOnDragEnd(std::function<void()> callback) -> GestureDet
 }
 
 auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
+  // Callbacks may replace themselves, remove this detector from the tree, or
+  // drop the last external reference. Pin it for the call and snapshot every
+  // callback before invoking one so nothing touches a member afterwards.
+  [[maybe_unused]] const auto self = weak_from_this().lock();
   const Point point{event.x, event.y};
   if (event.action == PointerAction::kDown) {
     if (Bounds().Contains(point)) {
@@ -74,16 +78,30 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
         return false;
       }
       dragging_ = true;
-      if (on_drag_start_) {
-        on_drag_start_();
+      const float delta_x = event.x - last_x_;
+      const float delta_y = event.y - last_y_;
+      last_x_ = event.x;
+      last_y_ = event.y;
+      // The drag start may replace the update callback; snapshot both up front
+      // so this event still runs the callbacks that were installed when it
+      // arrived.
+      auto on_start = on_drag_start_;
+      auto on_update = on_drag_update_;
+      if (on_start) {
+        on_start();
       }
+      if (on_update) {
+        on_update(delta_x, delta_y);
+      }
+      return true;
     }
     const float delta_x = event.x - last_x_;
     const float delta_y = event.y - last_y_;
     last_x_ = event.x;
     last_y_ = event.y;
-    if (on_drag_update_) {
-      on_drag_update_(delta_x, delta_y);
+    auto on_update = on_drag_update_;
+    if (on_update) {
+      on_update(delta_x, delta_y);
     }
     return true;
   }
@@ -93,14 +111,18 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
     pressed_ = false;
     dragging_ = false;
     if (was_dragging) {
-      if (on_drag_end_) {
-        on_drag_end_();
+      auto on_end = on_drag_end_;
+      if (on_end) {
+        on_end();
       }
       return true;
     }
-    if (Bounds().Contains(point) && on_tap_) {
-      on_tap_();
-      return true;
+    if (Bounds().Contains(point)) {
+      auto on_tap = on_tap_;
+      if (on_tap) {
+        on_tap();
+        return true;
+      }
     }
   }
   return false;

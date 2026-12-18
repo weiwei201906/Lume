@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <cmath>
 
 module lume.widget;
 
@@ -30,6 +31,16 @@ auto ClickTargetSlot() -> Widget*& {
 auto SceneGenerationSlot() -> SceneGeneration& {
   static SceneGeneration generation;
   return generation;
+}
+
+// Taitank uses NaN for "auto" dimensions and flex basis. Treat two NaNs as the
+// same cached value so SetWidth(NaN) after SetWidth(NaN) is a no-op, while a
+// real value and auto still differ. Explicit values compare exactly.
+auto SameStyleFloat(float left, float right) noexcept -> bool {
+  if (std::isnan(left) || std::isnan(right)) {
+    return std::isnan(left) && std::isnan(right);
+  }
+  return left == right;
 }
 
 }  // namespace
@@ -139,96 +150,160 @@ auto Widget::SetOpacity(float opacity) -> Widget& {
 }
 
 auto Widget::SetWidth(float width) -> Widget& {
+  if (SameStyleFloat(style_width_, width)) {
+    return *this;
+  }
+  style_width_ = width;
   layout_->SetWidth(width);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetHeight(float height) -> Widget& {
+  if (SameStyleFloat(style_height_, height)) {
+    return *this;
+  }
+  style_height_ = height;
   layout_->SetHeight(height);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetMinWidth(float width) -> Widget& {
+  if (SameStyleFloat(style_min_width_, width)) {
+    return *this;
+  }
+  style_min_width_ = width;
   layout_->SetMinWidth(width);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetMaxWidth(float width) -> Widget& {
+  if (SameStyleFloat(style_max_width_, width)) {
+    return *this;
+  }
+  style_max_width_ = width;
   layout_->SetMaxWidth(width);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetMinHeight(float height) -> Widget& {
+  if (SameStyleFloat(style_min_height_, height)) {
+    return *this;
+  }
+  style_min_height_ = height;
   layout_->SetMinHeight(height);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetMaxHeight(float height) -> Widget& {
+  if (SameStyleFloat(style_max_height_, height)) {
+    return *this;
+  }
+  style_max_height_ = height;
   layout_->SetMaxHeight(height);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetFlexGrow(float grow) -> Widget& {
+  if (SameStyleFloat(style_flex_grow_, grow)) {
+    return *this;
+  }
+  style_flex_grow_ = grow;
   layout_->SetFlexGrow(grow);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetFlexShrink(float shrink) -> Widget& {
+  if (SameStyleFloat(style_flex_shrink_, shrink)) {
+    return *this;
+  }
+  style_flex_shrink_ = shrink;
   layout_->SetFlexShrink(shrink);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetFlexBasis(float basis) -> Widget& {
+  if (SameStyleFloat(style_flex_basis_, basis)) {
+    return *this;
+  }
+  style_flex_basis_ = basis;
   layout_->SetFlexBasis(basis);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetPadding(float padding) -> Widget& {
+  if (SameStyleFloat(style_padding_, padding)) {
+    return *this;
+  }
+  style_padding_ = padding;
   layout_->SetPadding(padding);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetMargin(float margin) -> Widget& {
+  if (SameStyleFloat(style_margin_, margin)) {
+    return *this;
+  }
+  style_margin_ = margin;
   layout_->SetMargin(margin);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetFlexDirection(FlexDirection direction) -> Widget& {
+  if (style_flex_direction_ == direction) {
+    return *this;
+  }
+  style_flex_direction_ = direction;
   layout_->SetFlexDirection(direction);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetFlexWrap(FlexWrap wrap) -> Widget& {
+  if (style_flex_wrap_ == wrap) {
+    return *this;
+  }
+  style_flex_wrap_ = wrap;
   layout_->SetFlexWrap(wrap);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetJustifyContent(JustifyContent justify) -> Widget& {
+  if (style_justify_content_ == justify) {
+    return *this;
+  }
+  style_justify_content_ = justify;
   layout_->SetJustifyContent(justify);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetAlignItems(AlignItems align) -> Widget& {
+  if (style_align_items_ == align) {
+    return *this;
+  }
+  style_align_items_ = align;
   layout_->SetAlignItems(align);
   MarkNeedsLayout();
   return *this;
 }
 
 auto Widget::SetAlignSelf(AlignItems align) -> Widget& {
+  if (style_align_self_.has_value() && *style_align_self_ == align) {
+    return *this;
+  }
+  style_align_self_ = align;
   layout_->SetAlignSelf(align);
   MarkNeedsLayout();
   return *this;
@@ -316,6 +391,9 @@ auto Widget::HitTestRaw(const Point& point) -> Widget* {
 }
 
 auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
+  // The click callback may remove this widget from the tree and drop the last
+  // external reference. Pin it for the duration of the call.
+  [[maybe_unused]] const auto self = weak_from_this().lock();
   const Point point{event.x, event.y};
   if (event.action == PointerAction::kDown) {
     if (bounds_.Contains(point)) {
@@ -329,10 +407,18 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
   if (event.action == PointerAction::kUp) {
     const bool was_pressed = pressed_;
     pressed_ = false;
-    if (was_pressed && bounds_.Contains(point) && on_click_ && ClickTargetSlot() == this) {
-      on_click_();
-      return true;
+    if (!was_pressed || !bounds_.Contains(point)) {
+      return false;
     }
+    const bool is_click_target = ClickTargetSlot() == this;
+    // Snapshot the callback before invoking it so it may replace on_click_ or
+    // destroy this widget. No member is touched after the callback returns.
+    auto callback = on_click_;
+    if (!is_click_target || !callback) {
+      return false;
+    }
+    callback();
+    return true;
   }
   return false;
 }
@@ -345,6 +431,13 @@ void Widget::MarkNeedsLayout() {
   // A layout-affecting change can also change painted output, so the paint
   // generation advances even when the layout flag is already set.
   MarkPaintDirty();
+  // Taitank caches layouts by constraints and does not observe widget state
+  // such as text content or font size. Mark its node dirty so the next pass
+  // cannot reuse a stale cached measure/layout result. Style setters mark
+  // Taitank dirty themselves, so this is a no-op for most of them.
+  if (layout_ != nullptr) {
+    layout_->MarkDirty();
+  }
   if (layout_dirty_) {
     return;
   }

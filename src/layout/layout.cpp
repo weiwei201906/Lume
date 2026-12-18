@@ -294,6 +294,10 @@ void LayoutNode::RemoveChild(const std::shared_ptr<LayoutNode>& child) {
   child->impl_->parent = nullptr;
 }
 
+void LayoutNode::MarkDirty() {
+  taitank::MarkDirty(impl_->node);
+}
+
 auto LayoutNode::Parent() const noexcept -> LayoutNode* {
   return impl_->parent == nullptr ? nullptr : impl_->parent->owner;
 }

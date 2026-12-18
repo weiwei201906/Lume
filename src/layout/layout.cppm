@@ -81,6 +81,11 @@ class LayoutNode {
   auto InsertChild(const std::shared_ptr<LayoutNode>& child, std::uint32_t index) -> bool;
   void RemoveChild(const std::shared_ptr<LayoutNode>& child);
 
+  // Marks the Taitank node and its ancestors dirty and clears their layout
+  // caches. Widgets call this for changes that do not go through a Taitank
+  // style setter, such as text content and font size.
+  void MarkDirty();
+
   [[nodiscard]] auto Parent() const noexcept -> LayoutNode*;
   [[nodiscard]] auto ChildCount() const noexcept -> std::size_t;
 
