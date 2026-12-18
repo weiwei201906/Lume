@@ -1,9 +1,11 @@
+#include "test_support.h"
+
 import std;
 import lume;
 
 namespace {
 
-auto TestBasicLayout() -> bool {
+LUME_TEST(basic_layout) {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(400.0F);
   root->SetHeight(300.0F);
@@ -18,21 +20,17 @@ auto TestBasicLayout() -> bool {
   root->Layout(400.0F, 300.0F);
 
   const lume::Rect& bounds = child->Bounds();
-  if (bounds.left != 10.0F || bounds.top != 10.0F) {
-    std::println("unexpected child origin: {} {}", bounds.left, bounds.top);
-    return false;
-  }
-  if (bounds.Width() != 100.0F || bounds.Height() != 50.0F) {
-    std::println("unexpected child size: {} {}", bounds.Width(), bounds.Height());
-    return false;
-  }
+  LUME_CHECK_EQ(bounds.left, 10.0F);
+  LUME_CHECK_EQ(bounds.top, 10.0F);
+  LUME_CHECK_EQ(bounds.Width(), 100.0F);
+  LUME_CHECK_EQ(bounds.Height(), 50.0F);
 
   child->SetWidth(80.0F);
   root->Layout(400.0F, 300.0F);
-  return child->Bounds().Width() == 80.0F;
+  LUME_CHECK_EQ(child->Bounds().Width(), 80.0F);
 }
 
-auto TestNestedDirtyPropagation() -> bool {
+LUME_TEST(nested_dirty_propagation) {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(400.0F);
   root->SetHeight(300.0F);
@@ -46,24 +44,17 @@ auto TestNestedDirtyPropagation() -> bool {
   root->AddChild(middle);
 
   root->Layout(400.0F, 300.0F);
-  if (leaf->Bounds().Width() != 40.0F) {
-    return false;
-  }
+  LUME_CHECK_EQ(leaf->Bounds().Width(), 40.0F);
 
   // An idle layout after the first pass must still see changes made deep in
   // the tree: the dirty flag has to propagate through every ancestor.
   leaf->SetWidth(70.0F);
   root->Layout(400.0F, 300.0F);
-  return leaf->Bounds().Width() == 70.0F;
+  LUME_CHECK_EQ(leaf->Bounds().Width(), 70.0F);
 }
 
 }  // namespace
 
 auto main() -> int {
-  if (!TestBasicLayout() || !TestNestedDirtyPropagation()) {
-    return 1;
-  }
-
-  std::println("test_layout: ok");
-  return 0;
+  return lume::test::RunAll();
 }

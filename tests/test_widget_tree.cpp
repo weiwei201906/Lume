@@ -1,3 +1,5 @@
+#include "test_support.h"
+
 import std;
 import lume;
 
@@ -61,7 +63,7 @@ class SelfRemovingChild : public lume::Widget {
   std::function<void()> on_down;
 };
 
-auto TestReparenting() -> bool {
+LUME_TEST(reparenting) {
   auto first = std::make_shared<lume::Column>();
   auto second = std::make_shared<lume::Column>();
   auto child = std::make_shared<lume::Widget>();
@@ -69,52 +71,45 @@ auto TestReparenting() -> bool {
   first->AddChild(child);
   second->AddChild(child);
 
-  if (!first->Children().empty() || second->Children().size() != 1) {
-    return false;
-  }
-  if (child->Parent() != second || child->ParentRaw() != second.get()) {
-    return false;
-  }
+  LUME_CHECK(first->Children().empty());
+  LUME_CHECK_EQ(second->Children().size(), std::size_t{1});
+  LUME_CHECK(child->Parent() == second);
+  LUME_CHECK(child->ParentRaw() == second.get());
 
   second->AddChild(child);
-  if (second->Children().size() != 1) {
-    return false;
-  }
+  LUME_CHECK_EQ(second->Children().size(), std::size_t{1});
 
   second->RemoveChild(child);
-  return second->Children().empty() && child->Parent() == nullptr && child->ParentRaw() == nullptr;
+  LUME_CHECK(second->Children().empty());
+  LUME_CHECK(child->Parent() == nullptr);
+  LUME_CHECK(child->ParentRaw() == nullptr);
 }
 
-auto TestConstructorTreeAdoption() -> bool {
+LUME_TEST(constructor_tree_adoption) {
   auto tree = std::make_shared<ConstructorTree>();
   // The child was added while the parent was still under construction, so the
   // weak back-pointer is empty until the first layout adopts the tree.
-  if (tree->Child()->Parent() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(tree->Child()->Parent() == nullptr);
 
   tree->SetWidth(50.0F);
   tree->SetHeight(50.0F);
   tree->Child()->SetWidth(10.0F);
   tree->Child()->SetHeight(10.0F);
   tree->Layout(50.0F, 50.0F);
-  return tree->Child()->Parent() == tree;
+  LUME_CHECK(tree->Child()->Parent() == tree);
 }
 
-auto TestChildOutlivesParent() -> bool {
+LUME_TEST(child_outlives_parent) {
   auto owner = std::make_shared<lume::Column>();
   auto survivor = std::make_shared<lume::Widget>();
   owner->AddChild(survivor);
-  if (survivor->ParentRaw() != owner.get()) {
-    return false;
-  }
+  LUME_CHECK(survivor->ParentRaw() == owner.get());
 
   owner.reset();
   // The parent must clear the non-owning back-pointer and the cached layout
   // parent, or the surviving child would propagate into freed memory.
-  if (survivor->Parent() != nullptr || survivor->ParentRaw() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(survivor->Parent() == nullptr);
+  LUME_CHECK(survivor->ParentRaw() == nullptr);
 
   // A surviving child must also be safely reusable under a new parent.
   auto next = std::make_shared<lume::Column>();
@@ -122,11 +117,12 @@ auto TestChildOutlivesParent() -> bool {
   survivor->SetWidth(10.0F);
   survivor->SetHeight(10.0F);
   next->Layout(10.0F, 10.0F);
-  return survivor->Parent() == next && survivor->ParentRaw() == next.get() &&
-         survivor->Bounds().Width() == 10.0F;
+  LUME_CHECK(survivor->Parent() == next);
+  LUME_CHECK(survivor->ParentRaw() == next.get());
+  LUME_CHECK_EQ(survivor->Bounds().Width(), 10.0F);
 }
 
-auto TestAncestorCycleRejected() -> bool {
+LUME_TEST(ancestor_cycle_rejected) {
   auto root = std::make_shared<lume::Column>();
   auto branch = std::make_shared<lume::Column>();
   auto leaf = std::make_shared<lume::Widget>();
@@ -137,13 +133,12 @@ auto TestAncestorCycleRejected() -> bool {
   leaf->AddChild(root);
   branch->AddChild(root);
   root->AddChild(root);
-  if (root->Parent() != nullptr || root->Children().size() != 1 || branch->Children().size() != 1 ||
-      !leaf->Children().empty()) {
-    return false;
-  }
-  if (leaf->Parent() != branch || branch->Parent() != root) {
-    return false;
-  }
+  LUME_CHECK(root->Parent() == nullptr);
+  LUME_CHECK_EQ(root->Children().size(), std::size_t{1});
+  LUME_CHECK_EQ(branch->Children().size(), std::size_t{1});
+  LUME_CHECK(leaf->Children().empty());
+  LUME_CHECK(leaf->Parent() == branch);
+  LUME_CHECK(branch->Parent() == root);
 
   std::weak_ptr<lume::Widget> weak_first;
   {
@@ -156,10 +151,10 @@ auto TestAncestorCycleRejected() -> bool {
     first.reset();
   }
   // Releasing the pair after the rejected insertion must free first.
-  return weak_first.expired();
+  LUME_CHECK(weak_first.expired());
 }
 
-auto TestTextRejectsChildrenAndRollsBack() -> bool {
+LUME_TEST(text_rejects_children_and_rolls_back) {
   auto owner = std::make_shared<lume::Column>();
   auto child = std::make_shared<lume::Widget>();
   owner->AddChild(child);
@@ -168,45 +163,39 @@ auto TestTextRejectsChildrenAndRollsBack() -> bool {
   // layer and roll back, leaving the child under its original parent.
   auto text = std::make_shared<lume::Text>("label");
   text->AddChild(child);
-  if (!text->Children().empty()) {
-    return false;
-  }
-  if (child->Parent() != owner || child->ParentRaw() != owner.get() ||
-      owner->Children().size() != 1) {
-    return false;
-  }
+  LUME_CHECK(text->Children().empty());
+  LUME_CHECK(child->Parent() == owner);
+  LUME_CHECK(child->ParentRaw() == owner.get());
+  LUME_CHECK_EQ(owner->Children().size(), std::size_t{1});
 
   auto orphan = std::make_shared<lume::Widget>();
   text->AddChild(orphan);
-  return text->Children().empty() && orphan->Parent() == nullptr && orphan->ParentRaw() == nullptr;
+  LUME_CHECK(text->Children().empty());
+  LUME_CHECK(orphan->Parent() == nullptr);
+  LUME_CHECK(orphan->ParentRaw() == nullptr);
 }
 
-auto TestMountAdoptsParentLinks() -> bool {
+LUME_TEST(mount_adopts_parent_links) {
   auto root = std::make_shared<ConstructorTree>();
   // Before mount, weak_from_this() was empty when the child was added.
-  if (root->Child()->Parent() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(root->Child()->Parent() == nullptr);
 
   lume::WidgetTree tree;
   tree.Mount(root);
-  if (root->Tree() != &tree || root->Child()->Tree() != &tree) {
-    return false;
-  }
+  LUME_CHECK(root->Tree() == &tree);
+  LUME_CHECK(root->Child()->Tree() == &tree);
   // Parent() is valid immediately after Mount, before the first layout.
-  if (root->Child()->Parent() != root || root->Child()->ParentRaw() != root.get()) {
-    return false;
-  }
+  LUME_CHECK(root->Child()->Parent() == root);
+  LUME_CHECK(root->Child()->ParentRaw() == root.get());
 
   tree.Unmount();
-  if (root->Tree() != nullptr || root->Child()->Tree() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(root->Tree() == nullptr);
+  LUME_CHECK(root->Child()->Tree() == nullptr);
   // Unmount keeps structural parent links inside the detached subtree.
-  return root->Child()->Parent() == root;
+  LUME_CHECK(root->Child()->Parent() == root);
 }
 
-auto TestFocusAndSubtreeCleanup() -> bool {
+LUME_TEST(focus_and_subtree_cleanup) {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(200.0F);
   root->SetHeight(200.0F);
@@ -223,27 +212,19 @@ auto TestFocusAndSubtreeCleanup() -> bool {
   lume::WidgetTree tree;
   tree.Mount(root);
   root->Layout(200.0F, 200.0F);
-  if (tree.Focused() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(tree.Focused() == nullptr);
 
   leaf->RequestFocus();
-  if (tree.Focused() != leaf || !tree.IsFocused(leaf.get())) {
-    return false;
-  }
+  LUME_CHECK(tree.Focused() == leaf);
+  LUME_CHECK(tree.IsFocused(leaf.get()));
 
   // Hiding an ancestor clears descendant focus and requests a repaint.
-  if (!BumpedBy([&branch] { branch->SetVisible(false); })) {
-    return false;
-  }
-  if (tree.Focused() != nullptr || tree.IsFocused(leaf.get())) {
-    return false;
-  }
+  LUME_CHECK(BumpedBy([&branch] { branch->SetVisible(false); }));
+  LUME_CHECK(tree.Focused() == nullptr);
+  LUME_CHECK(!tree.IsFocused(leaf.get()));
   branch->SetVisible(true);
   leaf->RequestFocus();
-  if (tree.Focused() != leaf) {
-    return false;
-  }
+  LUME_CHECK(tree.Focused() == leaf);
 
   // A child added after Mount is adopted immediately and cannot steal focus
   // when it is not focusable.
@@ -251,36 +232,29 @@ auto TestFocusAndSubtreeCleanup() -> bool {
   other->SetWidth(10.0F);
   other->SetHeight(10.0F);
   root->AddChild(other);
-  if (other->Tree() != &tree || other->Parent() != root) {
-    return false;
-  }
+  LUME_CHECK(other->Tree() == &tree);
+  LUME_CHECK(other->Parent() == root);
   other->RequestFocus();
-  if (tree.Focused() != leaf) {
-    return false;
-  }
+  LUME_CHECK(tree.Focused() == leaf);
 
   // Removing the focused subtree clears focus and the tree association while
   // preserving parent links within the detached subtree.
-  if (!BumpedBy([&root, &branch] { root->RemoveChild(branch); })) {
-    return false;
-  }
-  if (tree.Focused() != nullptr || branch->Tree() != nullptr || leaf->Tree() != nullptr) {
-    return false;
-  }
-  if (branch->Parent() != nullptr || leaf->Parent() != branch) {
-    return false;
-  }
+  LUME_CHECK(BumpedBy([&root, &branch] { root->RemoveChild(branch); }));
+  LUME_CHECK(tree.Focused() == nullptr);
+  LUME_CHECK(branch->Tree() == nullptr);
+  LUME_CHECK(leaf->Tree() == nullptr);
+  LUME_CHECK(branch->Parent() == nullptr);
+  LUME_CHECK(leaf->Parent() == branch);
 
   // Re-adding re-adopts the whole subtree, including descendants.
   root->AddChild(branch);
-  if (branch->Tree() != &tree || leaf->Tree() != &tree) {
-    return false;
-  }
+  LUME_CHECK(branch->Tree() == &tree);
+  LUME_CHECK(leaf->Tree() == &tree);
   leaf->RequestFocus();
-  return tree.Focused() == leaf;
+  LUME_CHECK(tree.Focused() == leaf);
 }
 
-auto TestPointerLifecycleCleanup() -> bool {
+LUME_TEST(pointer_lifecycle_cleanup) {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(400.0F);
   root->SetHeight(300.0F);
@@ -300,46 +274,33 @@ auto TestPointerLifecycleCleanup() -> bool {
   tree.Mount(root);
   root->Layout(400.0F, 300.0F);
 
-  if (tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F))) {
-    return false;
-  }
-  if (tree.ClickTarget() != card.get() || tree.PointerCapture() != child) {
-    return false;
-  }
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F)));
+  LUME_CHECK(tree.ClickTarget() == card.get());
+  LUME_CHECK(tree.PointerCapture() == child);
 
   // Hiding the click target mid-gesture aborts the gesture.
   card->SetVisible(false);
-  if (tree.ClickTarget() != nullptr || tree.PointerCapture() != nullptr) {
-    return false;
-  }
-  if (tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 20.0F, 20.0F))) {
-    return false;
-  }
-  if (clicks != 0) {
-    return false;
-  }
+  LUME_CHECK(tree.ClickTarget() == nullptr);
+  LUME_CHECK(tree.PointerCapture() == nullptr);
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 20.0F, 20.0F)));
+  LUME_CHECK_EQ(clicks, 0);
 
   card->SetVisible(true);
   root->Layout(400.0F, 300.0F);
-  if (tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F))) {
-    return false;
-  }
-  if (tree.ClickTarget() != card.get() || tree.PointerCapture() != child) {
-    return false;
-  }
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F)));
+  LUME_CHECK(tree.ClickTarget() == card.get());
+  LUME_CHECK(tree.PointerCapture() == child);
 
   // Detaching the subtree mid-gesture also aborts it.
   root->RemoveChild(card);
-  if (tree.ClickTarget() != nullptr || tree.PointerCapture() != nullptr) {
-    return false;
-  }
-  if (tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 20.0F, 20.0F))) {
-    return false;
-  }
-  return clicks == 0 && root->Children().empty();
+  LUME_CHECK(tree.ClickTarget() == nullptr);
+  LUME_CHECK(tree.PointerCapture() == nullptr);
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 20.0F, 20.0F)));
+  LUME_CHECK_EQ(clicks, 0);
+  LUME_CHECK(root->Children().empty());
 }
 
-auto TestUnmountCleanupAndRemount() -> bool {
+LUME_TEST(unmount_cleanup_and_remount) {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(200.0F);
   root->SetHeight(100.0F);
@@ -352,33 +313,30 @@ auto TestUnmountCleanupAndRemount() -> bool {
   lume::WidgetTree tree;
   tree.Mount(root);
   root->Layout(200.0F, 100.0F);
-  if (tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F))) {
-    return false;
-  }
-  if (tree.PointerCapture() != widget || tree.Focused() != widget) {
-    return false;
-  }
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F)));
+  LUME_CHECK(tree.PointerCapture() == widget);
+  LUME_CHECK(tree.Focused() == widget);
 
   tree.Unmount();
-  if (tree.IsMounted() || tree.Root() != nullptr || tree.Focused() != nullptr ||
-      tree.PointerCapture() != nullptr || tree.ClickTarget() != nullptr) {
-    return false;
-  }
-  if (root->Tree() != nullptr || widget->Tree() != nullptr) {
-    return false;
-  }
-  if (widget->Parent() != root) {
-    return false;
-  }
+  LUME_CHECK(!tree.IsMounted());
+  LUME_CHECK(tree.Root() == nullptr);
+  LUME_CHECK(tree.Focused() == nullptr);
+  LUME_CHECK(tree.PointerCapture() == nullptr);
+  LUME_CHECK(tree.ClickTarget() == nullptr);
+  LUME_CHECK(root->Tree() == nullptr);
+  LUME_CHECK(widget->Tree() == nullptr);
+  LUME_CHECK(widget->Parent() == root);
 
   tree.Mount(root);
-  if (!tree.IsMounted() || root->Tree() != &tree || widget->Tree() != &tree) {
-    return false;
-  }
-  return widget->Parent() == root && tree.Focused() == nullptr && tree.PointerCapture() == nullptr;
+  LUME_CHECK(tree.IsMounted());
+  LUME_CHECK(root->Tree() == &tree);
+  LUME_CHECK(widget->Tree() == &tree);
+  LUME_CHECK(widget->Parent() == root);
+  LUME_CHECK(tree.Focused() == nullptr);
+  LUME_CHECK(tree.PointerCapture() == nullptr);
 }
 
-auto TestPerTreeFocusIsolation() -> bool {
+LUME_TEST(per_tree_focus_isolation) {
   auto root_a = std::make_shared<lume::Widget>();
   auto first = std::make_shared<lume::Widget>();
   first->SetFocusable(true);
@@ -396,26 +354,22 @@ auto TestPerTreeFocusIsolation() -> bool {
 
   first->RequestFocus();
   second->RequestFocus();
-  if (tree_a.Focused() != first || tree_b.Focused() != second) {
-    return false;
-  }
-  if (first->Tree() != &tree_a || second->Tree() != &tree_b) {
-    return false;
-  }
+  LUME_CHECK(tree_a.Focused() == first);
+  LUME_CHECK(tree_b.Focused() == second);
+  LUME_CHECK(first->Tree() == &tree_a);
+  LUME_CHECK(second->Tree() == &tree_b);
 
   first->ReleaseFocus();
-  if (tree_a.Focused() != nullptr || tree_b.Focused() != second) {
-    return false;
-  }
+  LUME_CHECK(tree_a.Focused() == nullptr);
+  LUME_CHECK(tree_b.Focused() == second);
   second->RequestFocus();
-  if (tree_b.Focused() != second) {
-    return false;
-  }
+  LUME_CHECK(tree_b.Focused() == second);
   tree_b.ClearFocus();
-  return tree_a.Focused() == nullptr && tree_b.Focused() == nullptr;
+  LUME_CHECK(tree_a.Focused() == nullptr);
+  LUME_CHECK(tree_b.Focused() == nullptr);
 }
 
-auto TestStaticCompatibilityIsTreeAware() -> bool {
+LUME_TEST(static_compatibility_is_tree_aware) {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(200.0F);
   root->SetHeight(100.0F);
@@ -431,41 +385,30 @@ auto TestStaticCompatibilityIsTreeAware() -> bool {
   root->Layout(200.0F, 100.0F);
 
   card->RequestFocus();
-  if (!lume::Widget::IsFocused(card.get()) || lume::Widget::Focused() != card) {
-    return false;
-  }
-  if (!BumpedBy([] { lume::Widget::ClearFocus(); })) {
-    return false;
-  }
-  if (tree.Focused() != nullptr || lume::Widget::Focused() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(lume::Widget::IsFocused(card.get()));
+  LUME_CHECK(lume::Widget::Focused() == card);
+  LUME_CHECK(BumpedBy([] { lume::Widget::ClearFocus(); }));
+  LUME_CHECK(tree.Focused() == nullptr);
+  LUME_CHECK(lume::Widget::Focused() == nullptr);
 
   lume::Widget::SetClickTarget(card.get());
-  if (tree.ClickTarget() != card.get() || lume::Widget::ClickTarget() != card.get()) {
-    return false;
-  }
+  LUME_CHECK(tree.ClickTarget() == card.get());
+  LUME_CHECK(lume::Widget::ClickTarget() == card.get());
   lume::Widget::SetClickTarget(nullptr);
-  if (tree.ClickTarget() != nullptr || lume::Widget::ClickTarget() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(tree.ClickTarget() == nullptr);
+  LUME_CHECK(lume::Widget::ClickTarget() == nullptr);
 
   // Unmounted widgets still use the process-wide detached fallback.
   auto detached = std::make_shared<lume::Widget>();
   detached->SetFocusable(true);
-  if (!BumpedBy([&detached] { detached->RequestFocus(); })) {
-    return false;
-  }
-  if (lume::Widget::Focused() != detached || !lume::Widget::IsFocused(detached.get())) {
-    return false;
-  }
-  if (!BumpedBy([] { lume::Widget::ClearFocus(); })) {
-    return false;
-  }
-  return lume::Widget::Focused() == nullptr;
+  LUME_CHECK(BumpedBy([&detached] { detached->RequestFocus(); }));
+  LUME_CHECK(lume::Widget::Focused() == detached);
+  LUME_CHECK(lume::Widget::IsFocused(detached.get()));
+  LUME_CHECK(BumpedBy([] { lume::Widget::ClearFocus(); }));
+  LUME_CHECK(lume::Widget::Focused() == nullptr);
 }
 
-auto TestCrossTreeReparent() -> bool {
+LUME_TEST(cross_tree_reparent) {
   auto root_a = std::make_shared<lume::Column>();
   root_a->SetWidth(100.0F);
   root_a->SetHeight(100.0F);
@@ -486,26 +429,22 @@ auto TestCrossTreeReparent() -> bool {
   root_b->Layout(100.0F, 100.0F);
 
   child->RequestFocus();
-  if (tree_a.Focused() != child) {
-    return false;
-  }
+  LUME_CHECK(tree_a.Focused() == child);
 
   // Moving a focused child to another tree detaches it from the old tree.
   root_b->AddChild(child);
-  if (!root_a->Children().empty() || root_b->Children().size() != 1) {
-    return false;
-  }
-  if (child->Parent() != root_b || child->Tree() != &tree_b) {
-    return false;
-  }
-  if (tree_a.Focused() != nullptr || tree_b.Focused() != nullptr) {
-    return false;
-  }
+  LUME_CHECK(root_a->Children().empty());
+  LUME_CHECK_EQ(root_b->Children().size(), std::size_t{1});
+  LUME_CHECK(child->Parent() == root_b);
+  LUME_CHECK(child->Tree() == &tree_b);
+  LUME_CHECK(tree_a.Focused() == nullptr);
+  LUME_CHECK(tree_b.Focused() == nullptr);
   child->RequestFocus();
-  return tree_b.Focused() == child && tree_a.Focused() == nullptr;
+  LUME_CHECK(tree_b.Focused() == child);
+  LUME_CHECK(tree_a.Focused() == nullptr);
 }
 
-auto TestClickCallbackRemovalInTree() -> bool {
+LUME_TEST(click_callback_removal_in_tree) {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(400.0F);
   root->SetHeight(300.0F);
@@ -530,22 +469,21 @@ auto TestClickCallbackRemovalInTree() -> bool {
     card.reset();
   });
 
-  if (tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F))) {
-    return false;
-  }
-  if (tree.ClickTarget() != card.get() || tree.PointerCapture() != child) {
-    return false;
-  }
-  if (!tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 20.0F, 20.0F))) {
-    return false;
-  }
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F)));
+  LUME_CHECK(tree.ClickTarget() == card.get());
+  LUME_CHECK(tree.PointerCapture() == child);
+  LUME_CHECK(tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 20.0F, 20.0F)));
   // The click callback removed the subtree mid-gesture; the dispatch chain
   // kept the widgets alive until the event finished.
-  return clicks == 1 && card == nullptr && weak_card.expired() && root->Children().empty() &&
-         tree.PointerCapture() == nullptr && tree.ClickTarget() == nullptr;
+  LUME_CHECK_EQ(clicks, 1);
+  LUME_CHECK(card == nullptr);
+  LUME_CHECK(weak_card.expired());
+  LUME_CHECK(root->Children().empty());
+  LUME_CHECK(tree.PointerCapture() == nullptr);
+  LUME_CHECK(tree.ClickTarget() == nullptr);
 }
 
-auto TestPinnedBubbleSurvivesRemoval() -> bool {
+LUME_TEST(pinned_bubble_survives_removal) {
   auto parent = std::make_shared<RecordingParent>();
   parent->SetWidth(200.0F);
   parent->SetHeight(100.0F);
@@ -567,27 +505,16 @@ auto TestPinnedBubbleSurvivesRemoval() -> bool {
   // The child removes itself while handling the down event. The ancestor
   // chain was pinned before callbacks ran, so the parent still receives it.
   (void)tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F));
-  if (parent->downs != 1) {
-    return false;
-  }
-  return child == nullptr && weak_child.expired() && parent->Children().empty() &&
-         tree.PointerCapture() == nullptr && tree.ClickTarget() == nullptr;
+  LUME_CHECK_EQ(parent->downs, 1);
+  LUME_CHECK(child == nullptr);
+  LUME_CHECK(weak_child.expired());
+  LUME_CHECK(parent->Children().empty());
+  LUME_CHECK(tree.PointerCapture() == nullptr);
+  LUME_CHECK(tree.ClickTarget() == nullptr);
 }
 
 }  // namespace
 
 auto main() -> int {
-  const bool ok = TestReparenting() && TestConstructorTreeAdoption() && TestChildOutlivesParent() &&
-                  TestAncestorCycleRejected() && TestTextRejectsChildrenAndRollsBack() &&
-                  TestMountAdoptsParentLinks() && TestFocusAndSubtreeCleanup() &&
-                  TestPointerLifecycleCleanup() && TestUnmountCleanupAndRemount() &&
-                  TestPerTreeFocusIsolation() && TestStaticCompatibilityIsTreeAware() &&
-                  TestCrossTreeReparent() && TestClickCallbackRemovalInTree() &&
-                  TestPinnedBubbleSurvivesRemoval();
-  if (!ok) {
-    return 1;
-  }
-
-  std::println("test_widget_tree: ok");
-  return 0;
+  return lume::test::RunAll();
 }
