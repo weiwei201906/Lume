@@ -28,7 +28,7 @@ struct WindowCloser {
   }
 };
 
-void RenderFrame(NativeWindow& window, const Frame& frame) {
+void RenderFrame(NativeWindow& window, Frame& frame) {
   if (!window.BeginFrame(frame.clear_color)) {
     return;
   }
@@ -310,6 +310,9 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
     std::shared_ptr<Frame> frame;
     if (frames.TryPop(frame)) {
       RenderFrame(window, *frame);
+      // Clear the in-flight claim before releasing the UI thread, so its next
+      // BeginPass cannot race this marker.
+      frame->MarkPresented();
 
       const std::uint64_t number = frames_presented.fetch_add(1) + 1;
       frame_presented.Release();
@@ -350,6 +353,13 @@ RenderThread::~RenderThread() {
     return;
   }
   Stop();
+  Wait();
+}
+
+void RenderThread::Wait() {
+  if (impl_ == nullptr || !impl_->thread.joinable()) {
+    return;
+  }
   // The render thread releases the native window before it clears Running().
   // On macOS that release marshals to the main thread, so the joining thread
   // keeps pumping the platform main queue instead of blocking in join(). The

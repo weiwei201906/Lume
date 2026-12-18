@@ -109,6 +109,9 @@ class RenderThread {
   auto Start() -> bool;
   auto Submit(std::shared_ptr<Frame> frame) -> bool;
   void Stop();
+  // Waits for the render thread to finish and joins it. Call Stop() first.
+  // Pumps the platform main loop while waiting so macOS teardown can complete.
+  void Wait();
 
   // Blocks until the render thread presents one frame or the timeout expires.
   auto WaitFrame(std::chrono::milliseconds timeout) -> bool;

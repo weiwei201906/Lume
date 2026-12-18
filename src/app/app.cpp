@@ -51,6 +51,11 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     return 1;
   }
   RunningGuard guard(running_);
+  if (config_ == nullptr || !ValidateConfig(*config_)) {
+    LOG(ERROR) << (config_ == nullptr ? std::string_view{"configuration is null"}
+                                      : ConfigError(*config_));
+    return 1;
+  }
   if (root == nullptr) {
     return 1;
   }
@@ -69,6 +74,9 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   // The tree owns focus, click target, and pointer capture for this root and
   // repairs Parent() links for constructor-built subtrees before layout.
   widget_tree_.Mount(root);
+  // Build once before the first layout so a stateful root contributes its
+  // child before bounds are computed.
+  (void)widget_tree_.Build();
   root->SetWidth(static_cast<float>(config_->window_width));
   root->SetHeight(static_cast<float>(config_->window_height));
   root->Layout(static_cast<float>(config_->window_width),
@@ -87,6 +95,9 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   // One frame is in flight at a time, so the command buffer and its capacity
   // are reused after the render thread presents the previous frame.
   auto frame = std::make_shared<Frame>();
+
+  int exit_code = 0;
+  bool engine_error = false;
 
   auto drain_events = [&] {
     EngineEvent event;
@@ -124,6 +135,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
         flush_move();
         if (event.type == EngineEventType::kError) {
           LOG(ERROR) << "engine error: " << event.message;
+          engine_error = true;
         }
         stop_.store(true);
       }
@@ -163,6 +175,9 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     coroutines_.BeginFrame(
         std::chrono::duration_cast<std::chrono::nanoseconds>(tick_time.time_since_epoch()));
     const std::size_t coroutines_resumed = coroutines_.RunReady(256);
+    // Rebuild stateful/stateless nodes before sampling the scene generation,
+    // so a SetState during this tick is visible to ShouldPaint immediately.
+    (void)widget_tree_.Build();
     const std::uint64_t scene_generation = GlobalSceneGeneration().Value();
 
     if (!frame_governor_.ShouldPaint(scene_generation, animation_advanced, coroutines_resumed)) {
@@ -188,7 +203,11 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
                    << " commands and " << frame->dropped_text_bytes << " text bytes";
     }
 
+    frame->MarkInFlight();
     if (!render_thread.Submit(frame)) {
+      // The frame never entered the render queue; release the in-flight claim
+      // so the retry can reuse it.
+      frame->MarkPresented();
       NativeWindow::PumpMainThread();
       std::this_thread::yield();
       continue;
@@ -219,6 +238,7 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       // fatal presentation timeout so the caller sees a bounded failure.
       LOG(ERROR) << "render thread missed the frame presentation deadline";
       stop_.store(true);
+      exit_code = 1;
       break;
     }
 
@@ -230,14 +250,21 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   // before the render thread and caller-owned root are torn down.
   widget_tree_.Unmount();
   render_thread.Stop();
-  std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  // Wait for the render thread to publish its terminal event and exit; this
+  // also pumps the platform main loop for macOS teardown. Draining after the
+  // join ensures no error or stopped event is left unread.
+  render_thread.Wait();
+  drain_events();
+  if (engine_error) {
+    exit_code = 1;
+  }
   if (render_thread.DroppedEvents() > 0) {
     // Only droppable events (pointer moves and frame notices) are counted here;
     // control events either arrive or fail the engine.
     LOG(WARNING) << "engine dropped " << render_thread.DroppedEvents()
                  << " droppable events because the event channel was full";
   }
-  return 0;
+  return exit_code;
 }
 
 void Application::AddAnimation(std::shared_ptr<AnimationController> controller) {
