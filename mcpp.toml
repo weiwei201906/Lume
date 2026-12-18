@@ -17,8 +17,3 @@ kind = "lib"
 [build]
 include_dirs = ["src"]
 cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wsign-conversion"]
-
-
-
-
-
