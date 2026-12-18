@@ -35,6 +35,7 @@ AnimationController::AnimationController(float from, float to, std::chrono::mill
 void AnimationController::Start() {
   if (finished_) {
     finished_ = false;
+    cancelled_ = false;
     elapsed_ = std::chrono::nanoseconds{0};
     value_ = from_;
   }
@@ -43,6 +44,15 @@ void AnimationController::Start() {
 
 void AnimationController::Stop() {
   running_ = false;
+  if (finished_) {
+    // Already completed naturally or already cancelled: Stop is idempotent and
+    // does not turn a natural completion into a cancellation.
+    return;
+  }
+  cancelled_ = true;
+  finished_ = true;
+  auto waiters = std::move(waiters_);
+  ResumeWaiters(waiters);
 }
 
 auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
@@ -59,6 +69,11 @@ auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
   if (on_update_) {
     on_update_(value_);
   }
+  // A callback may Stop the controller. Stop already woke the waiters and
+  // marked the controller terminal, so Advance must not complete a second time.
+  if (cancelled_ || finished_) {
+    return true;
+  }
 
   if (progress >= 1.0F) {
     finished_ = true;
@@ -68,11 +83,7 @@ auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
     // either can destroy this controller or mutate the scheduler.
     auto waiters = std::move(waiters_);
     auto on_complete = std::move(on_complete_);
-    for (const Waiter& waiter : waiters) {
-      if (waiter.scheduler != nullptr && waiter.promise != nullptr) {
-        waiter.scheduler->Resume(*waiter.promise);
-      }
-    }
+    ResumeWaiters(waiters);
     if (on_complete) {
       on_complete();
     }
@@ -81,9 +92,45 @@ auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
   return false;
 }
 
-void AnimationController::AddWaiter(CoroutineScheduler* scheduler, PromiseBase* promise) {
-  if (scheduler != nullptr && promise != nullptr) {
-    waiters_.push_back(Waiter{scheduler, promise});
+void AnimationController::RemoveWaiter(PromiseBase& promise) noexcept {
+  std::erase_if(waiters_, [&promise](const Waiter& waiter) { return waiter.promise == &promise; });
+}
+
+void AnimationController::HandleSchedulerDestroyed(void* context, PromiseBase& promise) noexcept {
+  if (context == nullptr) {
+    return;
+  }
+  static_cast<AnimationController*>(context)->RemoveWaiter(promise);
+}
+
+void AnimationController::ResumeWaiters(std::vector<Waiter>& waiters) noexcept {
+  for (const Waiter& waiter : waiters) {
+    if (waiter.scheduler == nullptr || waiter.promise == nullptr) {
+      continue;
+    }
+    // A destroyed scheduler has already pruned its waiters; the token check is
+    // the last line of defence so a retained controller never dereferences a
+    // freed scheduler or promise.
+    if (waiter.liveness.expired()) {
+      continue;
+    }
+    waiter.scheduler->Resume(*waiter.promise);
+  }
+}
+
+AnimationController::~AnimationController() {
+  // A controller must not leave coroutines suspended on a dead waiter. Cancel
+  // any remaining waiters; a detached root frame is destroyed, and a frame
+  // owned by a parent Task is released by that owner.
+  auto waiters = std::move(waiters_);
+  for (const Waiter& waiter : waiters) {
+    if (waiter.scheduler == nullptr || waiter.promise == nullptr) {
+      continue;
+    }
+    if (waiter.liveness.expired()) {
+      continue;
+    }
+    waiter.scheduler->CancelExternalWaiter(*waiter.promise);
   }
 }
 
@@ -93,6 +140,10 @@ void AnimationController::SetOnUpdate(std::function<void(float)> callback) {
 
 void AnimationController::SetOnComplete(std::function<void()> callback) {
   on_complete_ = std::move(callback);
+}
+
+AnimationScheduler::~AnimationScheduler() {
+  Clear();
 }
 
 void AnimationScheduler::Add(std::shared_ptr<AnimationController> controller) {
@@ -124,7 +175,17 @@ auto AnimationScheduler::Tick(std::chrono::nanoseconds delta) -> bool {
 }
 
 void AnimationScheduler::Clear() {
+  // Move ownership out first so callbacks that re-enter Clear see an empty
+  // scheduler. Stopping each controller wakes its waiters while the controller
+  // is still alive; the snapshot in Tick keeps callback controllers alive until
+  // the tick ends.
+  auto controllers = std::move(controllers_);
   controllers_.clear();
+  for (const auto& controller : controllers) {
+    if (controller != nullptr) {
+      controller->Stop();
+    }
+  }
 }
 
 }  // namespace lume
