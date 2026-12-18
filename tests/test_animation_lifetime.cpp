@@ -281,6 +281,65 @@ auto TestClearFromCompletionCallback() -> bool {
          animations.Size() == 0;
 }
 
+// Stop from an update callback is a terminal cancel: Advance must not complete
+// the controller a second time, and no further value changes may occur.
+auto TestStopFromUpdateCallback() -> bool {
+  auto controller = MakeController();
+  lume::AnimationScheduler animations;
+  bool stopped = false;
+  controller->SetOnUpdate([&controller, &stopped](float /*value*/) {
+    if (!stopped) {
+      stopped = true;
+      controller->Stop();
+    }
+  });
+  animations.Add(controller);
+
+  animations.Tick(10ms);
+  if (!stopped || !controller->IsCancelled() || !controller->IsFinished() ||
+      animations.Size() != 0) {
+    return false;
+  }
+  const float value_at_stop = controller->Value();
+  animations.Tick(1000ms);
+  return controller->Value() == value_at_stop && animations.Size() == 0;
+}
+
+// Clear from an update callback is safe while Tick is iterating its snapshot:
+// every retained controller is cancelled and the scheduler is empty afterwards.
+auto TestClearFromUpdateCallback() -> bool {
+  auto first = MakeController();
+  auto second = MakeController();
+  lume::AnimationScheduler animations;
+  animations.Add(first);
+  animations.Add(second);
+  bool cleared = false;
+  first->SetOnUpdate([&animations, &cleared](float /*value*/) {
+    if (!cleared) {
+      cleared = true;
+      animations.Clear();
+    }
+  });
+
+  animations.Tick(10ms);
+  return cleared && animations.Size() == 0 && first->IsCancelled() && first->IsFinished() &&
+         second->IsCancelled() && second->IsFinished();
+}
+
+// Stopping a naturally completed controller is a no-op and must not reclassify
+// the completion as a cancellation.
+auto TestStopAfterCompletion() -> bool {
+  auto controller = MakeController();
+  lume::AnimationScheduler animations;
+  animations.Add(controller);
+  animations.Tick(200ms);
+  if (!controller->IsFinished() || controller->IsCancelled()) {
+    return false;
+  }
+  controller->Stop();
+  return controller->IsFinished() && !controller->IsCancelled() && animations.Size() == 0;
+}
+
 // Destroying the AnimationScheduler itself cancels retained controllers and
 // wakes their waiters before ownership is dropped.
 auto TestSchedulerDestructorCancelsAndWakes() -> bool {
@@ -333,8 +392,9 @@ auto main() -> int {
       !TestNestedWaiterResumes() || !TestStopCancelsAndExpires() ||
       !TestCancelledControllersDoNotAccumulate() || !TestStopWakesWaiter() ||
       !TestRestartAfterCancellation() || !TestClearCancelsAndWakes() ||
-      !TestClearFromCompletionCallback() || !TestSchedulerDestructorCancelsAndWakes() ||
-      !TestControllerDestructionCancelsWaiter()) {
+      !TestClearFromCompletionCallback() || !TestStopFromUpdateCallback() ||
+      !TestClearFromUpdateCallback() || !TestStopAfterCompletion() ||
+      !TestSchedulerDestructorCancelsAndWakes() || !TestControllerDestructionCancelsWaiter()) {
     return 1;
   }
 
