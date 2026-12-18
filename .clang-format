@@ -1,6 +1,8 @@
 ---
 # Lume uses the Google C++ style with a 100-column limit.
-Language: Cpp
+# There is deliberately no Language key: the same style applies to C++ and to
+# the Objective-C++ adapter (platform/macos.mm), which clang-format otherwise
+# rejects with "configuration does not support Objective-C".
 BasedOnStyle: Google
 ColumnLimit: 100
 DerivePointerAlignment: false

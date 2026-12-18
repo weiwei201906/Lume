@@ -14,16 +14,22 @@
 #                              (the interfaces are topologically sorted from
 #                              their imports, so new modules need no list edit)
 #   tests/*.cpp                one translation unit each
-#   #   platform/stub.cpp          portable adapter; one translation unit
-#   platform/macos_bridge.cpp  portable adapter; one translation unit
+#   platform/stub.cpp, platform/macos_bridge.cpp
+#                              portable adapters; one translation unit each
+#   platform/linux.cpp         linted when the X11/EGL/GLES headers are present
+#                              (the CI tidy job installs them); otherwise it is
+#                              a documented exclusion for this host
 #
 # Documented exclusions:
 #
 #   - platform/macos.mm is Objective-C++; the C++ tidy pass does not cover it.
-#   - platform/win32.cpp and platform/linux.cpp are the host-specific native
-#     adapters. They include the Windows SDK / X11 + EGL SDK headers, are
-#     compiled and exercised by the platform build, and are not portable enough
-#     for this host-agnostic gate.
+#   - platform/win32.cpp is the Windows native adapter. It needs the Windows
+#     SDK headers (windows.h, dwmapi.h, ...), is compiled and exercised by the
+#     Windows build, and is not portable enough for this host-agnostic gate.
+#   - platform/linux.cpp is excluded only when the X11/EGL/GLES development
+#     headers are unavailable (for example on a Windows host). Set
+#     LUME_LINUX_INCLUDE to the prefix that contains X11/, EGL/, and GLES2/ to
+#     lint it there; CI installs libx11-dev and libegl1-mesa-dev.
 #   - thirdparty/** is vendored or checked out as submodules; each project owns
 #     its own lint configuration.
 #
@@ -103,6 +109,21 @@ if [[ -z "${TGFX_INCLUDE}" ]]; then
   exit 1
 fi
 
+# The Linux adapter includes X11 and EGL headers from the host. Lint it when
+# they are installed (CI installs libx11-dev and libegl1-mesa-dev); without
+# them it stays in the documented exclusion list. LUME_LINUX_INCLUDE mirrors
+# build.mcpp, so a custom Linux sysroot can be linted too.
+LINUX_INCLUDE="${LUME_LINUX_INCLUDE:-/usr/include}"
+LINUX_ADAPTER_AVAILABLE=0
+if [[ -f "${LINUX_INCLUDE}/X11/Xlib.h" && -f "${LINUX_INCLUDE}/EGL/egl.h" &&
+      -f "${LINUX_INCLUDE}/EGL/eglext.h" && -f "${LINUX_INCLUDE}/GLES2/gl2.h" ]]; then
+  LINUX_ADAPTER_AVAILABLE=1
+fi
+LINUX_INCLUDE_ARGS=()
+if [[ "${LINUX_INCLUDE}" != "/usr/include" ]]; then
+  LINUX_INCLUDE_ARGS+=(-isystem "${LINUX_INCLUDE}")
+fi
+
 # --- Source discovery -------------------------------------------------------
 
 SOURCE_FILES=()
@@ -115,9 +136,13 @@ LIBRARY_IMPLEMENTATIONS=()
 PROGRAM_SOURCES=()
 ADAPTER_SOURCES=()
 
-# Adapters that only need the portable tgfx headers. The host-specific win32
-# and Linux adapters stay in the documented exclusion list above.
-PORTABLE_ADAPTERS=(platform/stub.cpp platform/macos_bridge.cpp)
+# Adapters linted on this host. The portable stub and bridge only need the
+# tgfx headers; the Linux adapter joins them when X11/EGL headers are
+# installed. The Windows adapter stays in the documented exclusion list above.
+ADAPTER_ALLOWLIST=(platform/stub.cpp platform/macos_bridge.cpp)
+if (( LINUX_ADAPTER_AVAILABLE )); then
+  ADAPTER_ALLOWLIST+=(platform/linux.cpp)
+fi
 
 for file in "${SOURCE_FILES[@]}"; do
   case "${file}" in
@@ -125,7 +150,7 @@ for file in "${SOURCE_FILES[@]}"; do
     src/*.cpp) LIBRARY_IMPLEMENTATIONS+=("${file}") ;;
     tests/*.cpp) PROGRAM_SOURCES+=("${file}") ;;
     platform/*.cpp)
-      if [[ " ${PORTABLE_ADAPTERS[*]} " == *" ${file} "* ]]; then
+      if [[ " ${ADAPTER_ALLOWLIST[*]} " == *" ${file} "* ]]; then
         ADAPTER_SOURCES+=("${file}")
       fi
       ;;
@@ -272,6 +297,7 @@ COMMON_ARGS=(
   -DGLOG_USE_GLOG_EXPORT
   "${PROJECT_INCLUDE_ARGS[@]}"
   "${INCLUDES[@]}"
+  "${LINUX_INCLUDE_ARGS[@]}"
 )
 
 status=0
@@ -314,6 +340,9 @@ TU_COUNT=$((1 + ${#ADAPTER_SOURCES[@]} + ${#PROGRAM_SOURCES[@]}))
 echo "clang-tidy: linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
 if (( ${#EXCLUDED_SOURCES[@]} > 0 )); then
   echo "clang-tidy: excluded ${#EXCLUDED_SOURCES[@]} tracked source files: ${EXCLUDED_SOURCES[*]}"
+fi
+if (( ! LINUX_ADAPTER_AVAILABLE )); then
+  echo "clang-tidy: platform/linux.cpp excluded: X11/EGL/GLES headers not found under ${LINUX_INCLUDE}"
 fi
 echo "clang-tidy: ok"
 

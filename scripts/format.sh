@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Format or check formatting of tracked C++ sources.
+#
+# The set includes the build program (build.mcpp) and the Objective-C++
+# platform adapter (platform/macos.mm), so new source kinds cannot bypass the
+# style gate. thirdparty is vendored and excluded.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,7 +15,7 @@ if [[ -z "${CLANG_FORMAT}" ]]; then
   exit 1
 fi
 
-FILES="$(git ls-files '*.cppm' '*.cpp' '*.h' '*.hpp' ':!:thirdparty/*')"
+FILES="$(git ls-files '*.cppm' '*.cpp' '*.h' '*.hpp' '*.mm' '*.mcpp' ':!:thirdparty/*')"
 MODE="${1:-format}"
 
 if [[ "${MODE}" == "--check" ]]; then

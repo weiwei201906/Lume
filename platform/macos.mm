@@ -187,6 +187,7 @@ class MacWindow final : public PlatformWindow {
   void HandlePointerEvent(NSEvent* event, int action, int button);
   void HandleKeyEvent(NSEvent* event, int action);
   void UpdateSizeFromView();
+
   void MarkClosed() {
     closed_.store(true);
   }
@@ -267,8 +268,8 @@ auto MacWindow::SetupOnMainThread(int width, int height, const std::string& titl
     g_application_ready = true;
   }
 
-  const NSRect content_rect = NSMakeRect(0.0, 0.0, static_cast<CGFloat>(width),
-                                         static_cast<CGFloat>(height));
+  const NSRect content_rect =
+      NSMakeRect(0.0, 0.0, static_cast<CGFloat>(width), static_cast<CGFloat>(height));
   const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                   NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
   window_ = AdoptCocoaObject([[NSWindow alloc] initWithContentRect:content_rect
@@ -280,10 +281,7 @@ auto MacWindow::SetupOnMainThread(int width, int height, const std::string& titl
   }
   [window_ setReleasedWhenClosed:NO];
   [window_ setTitle:ToNSString(title)];
-  [window_ setBackgroundColor:[NSColor colorWithCalibratedRed:0.06
-                                                        green:0.07
-                                                         blue:0.10
-                                                        alpha:1.0]];
+  [window_ setBackgroundColor:[NSColor colorWithCalibratedRed:0.06 green:0.07 blue:0.10 alpha:1.0]];
   [window_ setAcceptsMouseMovedEvents:YES];
 
   view_ = AdoptCocoaObject([[LumeNativeView alloc] initWithFrame:content_rect]);
@@ -358,9 +356,9 @@ void MacWindow::PumpEventsOnMainThread() {
   }
   while (true) {
     NSEvent* event = [application nextEventMatchingMask:NSEventMaskAny
-                                             untilDate:[NSDate distantPast]
-                                                inMode:NSDefaultRunLoopMode
-                                               dequeue:YES];
+                                              untilDate:[NSDate distantPast]
+                                                 inMode:NSDefaultRunLoopMode
+                                                dequeue:YES];
     if (event == nil) {
       break;
     }
@@ -531,9 +529,9 @@ auto MacWindow::PushCharacter(NSEvent* event) -> bool {
   if (CFStringIsSurrogateHighCharacter(first) && characters.length >= 2) {
     const unichar second = [characters characterAtIndex:1];
     if (CFStringIsSurrogateLowCharacter(second)) {
-      const char32_t code_point = static_cast<char32_t>(
-          0x10000 + ((static_cast<char32_t>(first) - 0xD800) << 10) +
-          (static_cast<char32_t>(second) - 0xDC00));
+      const char32_t code_point =
+          static_cast<char32_t>(0x10000 + ((static_cast<char32_t>(first) - 0xD800) << 10) +
+                                (static_cast<char32_t>(second) - 0xDC00));
       PushKey(2, 0, code_point);
       return true;
     }
@@ -771,9 +769,9 @@ void PumpPlatformMainThread() {
     }
     while (true) {
       NSEvent* event = [application nextEventMatchingMask:NSEventMaskAny
-                                               untilDate:[NSDate distantPast]
-                                                  inMode:NSDefaultRunLoopMode
-                                                 dequeue:YES];
+                                                untilDate:[NSDate distantPast]
+                                                   inMode:NSDefaultRunLoopMode
+                                                  dequeue:YES];
       if (event == nil) {
         break;
       }
@@ -798,4 +796,3 @@ extern "C" auto lume_create_macos_window() -> void* {
 // there.
 
 #endif  // defined(__APPLE__)
-

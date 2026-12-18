@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# macOS is intentionally not a CI job: the pinned Tgfx revision trips Apple
+# Clang's -Werror on FreeType pointer signedness, and the adapter shell in
+# platform/macos.mm has not been exercised on a real macOS host. The exclusion
+# is documented in docs/backends.md; re-enable a macos job once a fixed Tgfx
+# revision lands (issue #38). platform/macos.mm is still format-checked on
+# Linux by scripts/format.sh.
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -11,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install clang-format
         run: sudo apt-get update && sudo apt-get install -y clang-format
+      - name: Check version metadata
+        run: ./scripts/check-version.sh
       - name: Check ASCII
         run: ./scripts/check-ascii.sh
       - name: Check formatting
@@ -22,10 +30,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Install tools
+      - name: Install tools and Linux adapter headers
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-tidy cmake g++ make
+          sudo apt-get install -y clang-tidy cmake g++ make \
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
       - name: Generate gflags and glog headers
         run: |
           cmake -S thirdparty/gflags -B thirdparty/_build/gflags \
@@ -71,23 +80,51 @@ jobs:
       - name: Check mcpp package descriptor and consumer
         run: ./scripts/check-package.sh
 
-  macos:
-    # Temporarily disabled: the pinned Tgfx FreeType path fails Apple Clang's
-    # -Werror on pointer signedness. The fix is tracked upstream; re-enable
-    # once a Tgfx revision includes it.
-    if: false
-    continue-on-error: true
-    runs-on: macos-15
+  windows:
+    # Windows/MinGW coverage for the Win32 adapter and the MinGW build paths in
+    # build.mcpp and scripts/build-thirdparty.sh. The MSYS2 MINGW64 toolchain
+    # builds the native thirdparty stack and mcpp resolves its own GCC
+    # toolchain; Lume, the tests, and the release budget gate then run on
+    # Windows. The harness is headless, so no desktop session is needed.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Install tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          # Keep the runner's Python/mcpp tools on PATH inside the MSYS2 shell.
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+      - name: Install mcpp
+        shell: bash
         run: |
-          python3 -m pip install --user --break-system-packages "mcpp-bin==2026.10.24.1"
-      - name: Build native thirdparty
+          python -m pip install "mcpp-bin==2026.10.24.1"
+          scripts_dir="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "${scripts_dir}" >> "$GITHUB_PATH"
+      - name: Show toolchain
+        run: |
+          uname -s
+          g++ --version | head -n 1
+          mingw32-make --version | head -n 1
+          command -v mcpp
+          mcpp --version
+      - name: Build native thirdparty (MinGW/OpenGL)
         run: ./scripts/build-thirdparty.sh
       - name: Build Lume
         run: ./scripts/build.sh
       - name: Run tests
         run: ./scripts/test.sh
+      - name: Enforce performance budgets
+        run: ./scripts/bench.sh

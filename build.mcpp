@@ -28,14 +28,15 @@ auto FindThirdpartyRoot(const std::filesystem::path& project_root) -> std::files
   }
 
   std::filesystem::path parent = project_root.parent_path();
-  if (parent.filename() == "thirdparty" &&
-      std::filesystem::exists(parent / "tgfx" / "include")) {
+  if (parent.filename() == "thirdparty" && std::filesystem::exists(parent / "tgfx" / "include")) {
     return parent;
   }
   return project_root / "thirdparty";
 }
 
-void Emit(const std::string& line) { std::puts(line.c_str()); }
+void Emit(const std::string& line) {
+  std::puts(line.c_str());
+}
 
 }  // namespace
 
@@ -50,12 +51,13 @@ auto main() -> int {
   Emit("mcpp:rerun-if-changed=" + (project_root / "build.mcpp").string());
   Emit("mcpp:rerun-if-changed=" + (thirdparty / "_install" / "lib").string());
 
-  const std::filesystem::path install =
-      GetEnv("LUME_INSTALL_DIR").empty()
-          ? thirdparty / "_install"
-          : std::filesystem::path{GetEnv("LUME_INSTALL_DIR")};
+  const std::filesystem::path install = GetEnv("LUME_INSTALL_DIR").empty()
+                                            ? thirdparty / "_install"
+                                            : std::filesystem::path{GetEnv("LUME_INSTALL_DIR")};
   if (!std::filesystem::exists(install / "lib")) {
-    Emit("mcpp:warning=thirdparty is not built; run scripts/build-thirdparty.sh before building Lume");
+    Emit(
+        "mcpp:warning=thirdparty is not built; run scripts/build-thirdparty.sh before building "
+        "Lume");
     return 0;
   }
 
@@ -184,8 +186,8 @@ auto main() -> int {
   Emit("mcpp:include-dir-after=" + linux_include);
   std::string linux_libdir = GetEnv("LUME_LINUX_LIBDIR");
   if (linux_libdir.empty()) {
-    for (const char* candidate : {"/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu",
-                                  "/usr/lib64", "/usr/lib"}) {
+    for (const char* candidate :
+         {"/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"}) {
       if (std::filesystem::exists(candidate)) {
         linux_libdir = candidate;
         break;
@@ -219,4 +221,3 @@ auto main() -> int {
 
   return 0;
 }
-
