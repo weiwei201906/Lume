@@ -30,6 +30,11 @@ struct TextMetrics {
 
 class FontMetrics {
  public:
+  // Diagnostic bounds for the (face, pixel size, text) metrics cache.
+  static constexpr std::size_t kMaxCacheEntries = 4096;
+  static constexpr std::size_t kMaxCacheBytes = 128 * 1024;
+  static constexpr std::size_t kMaxTextBytes = 4096;
+
   static auto Instance() -> FontMetrics&;
 
   ~FontMetrics();
@@ -37,13 +42,30 @@ class FontMetrics {
   FontMetrics(const FontMetrics&) = delete;
   FontMetrics& operator=(const FontMetrics&) = delete;
 
-  // Loads a TTF/OTF face. An empty path tries the platform's usual fonts.
+  // Loads a TTF/OTF face and selects it as the default measurement face. An
+  // empty path tries the platform's usual fonts and keeps the current default
+  // when one is already selected. An invalid path leaves the current default
+  // face intact and returns false. Faces are cached per path, so reloading or
+  // re-selecting a path does not read the file again.
   auto Load(std::string_view path) -> bool;
 
   [[nodiscard]] auto IsLoaded() const noexcept -> bool;
 
-  // Measures one line. The result is in logical pixels.
+  // Measures one line with the default face. The result is in physical pixels.
   [[nodiscard]] auto Measure(std::string_view text, float font_size) -> TextMetrics;
+
+  // Measures one line with an explicit font path. An empty path selects the
+  // default face. A non-empty path is loaded and cached on demand; if it cannot
+  // be loaded, measurement falls back to the default face (or to fallback
+  // metrics when no default exists). This overload never changes the default.
+  [[nodiscard]] auto Measure(std::string_view text, float font_size, std::string_view font_path)
+      -> TextMetrics;
+
+  // Diagnostics for tests and benchmarks.
+  [[nodiscard]] auto FaceLoadCount() const noexcept -> std::size_t;
+  [[nodiscard]] auto FaceLoadAttempts() const noexcept -> std::size_t;
+  [[nodiscard]] auto CacheEntries() const noexcept -> std::size_t;
+  [[nodiscard]] auto CacheBytes() const noexcept -> std::size_t;
 
  private:
   FontMetrics();
