@@ -127,7 +127,23 @@ jobs:
           command -v mcpp
           mcpp --version
       - name: Build native thirdparty (MinGW/OpenGL)
-        run: ./scripts/build-thirdparty.sh
+        run: |
+          # Build the native stack with the same MinGW GCC runtime that mcpp
+          # uses; MSYS2's own GCC uses a different C++/CRT ABI.
+          MCPP_HOME="$(mcpp self env 2>/dev/null | sed -n 's/^mcpp home[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r')"
+          if [ -z "$MCPP_HOME" ]; then
+            MCPP_HOME="$HOME/.mcpp"
+          fi
+          GCC_BIN="$MCPP_HOME/registry/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin"
+          if [ ! -x "$GCC_BIN/g++.exe" ]; then
+            echo "mcpp MinGW GCC 16.2 not found at $GCC_BIN" >&2
+            exit 1
+          fi
+          export PATH="$GCC_BIN:$PATH"
+          export CC="$GCC_BIN/gcc.exe"
+          export CXX="$GCC_BIN/g++.exe"
+          echo "native compiler: $(g++ --version | head -n 1)"
+          ./scripts/build-thirdparty.sh
       - name: Build Lume
         run: ./scripts/build.sh
       - name: Run tests
