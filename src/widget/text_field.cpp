@@ -191,7 +191,11 @@ auto TextField::OnKeyEvent(const KeyEvent& event) -> bool {
       // Snapshot the callback so it may replace itself or destroy the field.
       auto submit = on_submit_;
       if (submit) {
-        submit(text_);
+        // The callback may call SetText, which replaces text_ and invalidates
+        // any view into it. Pass a view of an owned snapshot and touch no
+        // member after the callback returns.
+        std::string snapshot = text_;
+        submit(snapshot);
       }
       return true;
     }
@@ -216,13 +220,16 @@ void TextField::InsertCharacter(char32_t character) {
 
 void TextField::NotifyChanged() {
   // Snapshot the callback before invoking it: it may call SetOnChanged, edit
-  // the field re-entrantly, or remove/destroy it. No member is touched after
-  // the callback returns.
+  // the field re-entrantly through SetText, or remove/destroy it. The callback
+  // receives a view into an owned copy of text_, because SetText replaces
+  // text_ and would invalidate a view into the member. No member is touched
+  // after the callback returns.
   [[maybe_unused]] const auto self = weak_from_this().lock();
   cached_cursor_ = std::numeric_limits<std::size_t>::max();
   auto callback = on_changed_;
   if (callback) {
-    callback(text_);
+    std::string snapshot = text_;
+    callback(snapshot);
   }
 }
 
