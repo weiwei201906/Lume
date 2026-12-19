@@ -1,8 +1,8 @@
 // Lume configuration.
 //
 // Window identity and size are user-code decisions: set them on the Config
-// returned by CreateConfig. gflags only carries runtime knobs that are useful
-// to change without a rebuild.
+// returned by CreateConfig. mcpplibs.cmdline only carries runtime knobs that
+// are useful to change without a rebuild.
 export module lume.config;
 
 import std;
@@ -47,9 +47,13 @@ inline constexpr std::array<std::string_view, 6> kDefaultFontCandidates = {
   return ConfigError(config).empty();
 }
 
-// Parses gflags, validates the runtime knobs, and initializes glog. The caller
-// owns the returned mutable configuration and may set window fields before
-// constructing an Application.
+// Parses the runtime flags with mcpplibs.cmdline, validates the runtime knobs,
+// and initializes glog. `--help` and `--version` print and terminate the
+// process with status 0; a usage error (unknown option, missing value, or a
+// value that is not an unsigned integer) prints to stderr and terminates with
+// status 2. A semantic validation failure is logged and returns nullptr. The
+// caller owns the returned mutable configuration and may set window fields
+// before constructing an Application.
 auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config>;
 
 }  // namespace lume

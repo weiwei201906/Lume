@@ -133,6 +133,7 @@ cat > "${TIDY_DIR}/std.hpp" <<'EOF'
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <coroutine>
@@ -145,7 +146,11 @@ cat > "${TIDY_DIR}/std.hpp" <<'EOF'
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <fstream>
 #include <future>
+#include <iostream>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -156,6 +161,7 @@ cat > "${TIDY_DIR}/std.hpp" <<'EOF'
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <type_traits>
@@ -163,6 +169,48 @@ cat > "${TIDY_DIR}/std.hpp" <<'EOF'
 #include <utility>
 #include <variant>
 #include <vector>
+EOF
+
+# mcpplibs.cmdline is an external module resolved by mcpp. clang-tidy does not
+# build module BMIs, the tidy job has no mcpp package checkout, and
+# strip_source removes `import mcpplibs.cmdline;` from src/config/config.cpp.
+# Provide the small declaration surface that file uses so the unity TU
+# type-checks; the mcpp build remains the authority for the real API.
+cat > "${TIDY_DIR}/cmdline.hpp" <<'EOF'
+#pragma once
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace mcpplibs::cmdline {
+
+struct ParsedArgs {
+  [[nodiscard]] std::optional<std::string> value(std::string_view name) const;
+};
+
+class OptBuilder {
+ public:
+  OptBuilder& takes_value(bool takes = true);
+  OptBuilder& value_name(std::string_view value_name);
+  OptBuilder& help(std::string_view help);
+};
+
+class App {
+ public:
+  explicit App(std::string_view name);
+  App& version(std::string_view version);
+  App& description(std::string_view description);
+  OptBuilder option(std::string_view name);
+  template <typename Fn>
+  App& action(Fn&& fn) {
+    const ParsedArgs args;
+    (void)fn(args);
+    return *this;
+  }
+  [[nodiscard]] int run(int argc, char* argv[]) const;
+};
+
+}  // namespace mcpplibs::cmdline
 EOF
 
 # src/embedder/embedder_common.cpp includes the tgfx headers. Fail with an
@@ -331,6 +379,7 @@ done < "${ORDER_FILE}"
 {
   echo '#pragma once'
   echo '#include "std.hpp"'
+  echo '#include "cmdline.hpp"'
   for file in "${ORDERED_INTERFACES[@]}" "${LIBRARY_IMPLEMENTATIONS[@]}"; do
     echo "// ---- ${file} ----"
     strip_source "${file}"
@@ -362,8 +411,6 @@ COMMON_ARGS=(
   # -I above so quoted includes still resolve to the repository first.
   -isystem "${ROOT}/thirdparty/_install/include"
   -isystem "${ROOT}/thirdparty/tgfx/include"
-  -isystem "${ROOT}/thirdparty/_build/gflags/include"
-  -isystem "${ROOT}/thirdparty/gflags/src"
   -isystem "${ROOT}/thirdparty/glog/src"
   -isystem "${ROOT}/thirdparty/_build/glog"
   -isystem "${ROOT}/thirdparty/freetype/include"
@@ -596,4 +643,3 @@ if (( SUBSET )); then
 else
   echo "clang-tidy: ok"
 fi
-

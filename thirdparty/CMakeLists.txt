@@ -34,25 +34,14 @@ set(FT_ENABLE_ERROR_STRINGS OFF CACHE BOOL "" FORCE)
 add_subdirectory(freetype)
 
 # ---------------------------------------------------------------------------
-# gflags (command-line configuration for the application and tests).
+# glog (structured logging for the application and engine). Runtime flags are
+# parsed by mcpplibs.cmdline, so glog is built without gflags.
 # ---------------------------------------------------------------------------
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(INSTALL_HEADERS ON CACHE BOOL "" FORCE)
-set(INSTALL_STATIC_LIBS ON CACHE BOOL "" FORCE)
-set(GFLAGS_IS_SUBPROJECT ON CACHE BOOL "" FORCE)
-set(BUILD_gflags_LIB ON CACHE BOOL "" FORCE)
-set(BUILD_gflags_nothreads_LIB OFF CACHE BOOL "" FORCE)
-add_subdirectory(gflags)
-
-# ---------------------------------------------------------------------------
-# glog (structured logging for the application and engine).
-# ---------------------------------------------------------------------------
 set(WITH_GFLAGS OFF CACHE BOOL "" FORCE)
 set(WITH_UNWIND OFF CACHE BOOL "" FORCE)
 set(WITH_CUSTOM_PREFIX OFF CACHE BOOL "" FORCE)
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 add_subdirectory(glog)
 
 # ---------------------------------------------------------------------------
@@ -317,7 +306,7 @@ if(LUME_TGFX_SOURCES)
   set_target_properties(tgfx PROPERTIES SOURCES "${LUME_TGFX_SOURCES}")
 endif()
 
-install(TARGETS tgfx lume_pathkit lume_skcms lume_hwy gflags_static glog
+install(TARGETS tgfx lume_pathkit lume_skcms lume_hwy glog
   ARCHIVE DESTINATION lib
   RUNTIME DESTINATION bin
 )
@@ -337,6 +326,5 @@ if(LUME_BACKEND STREQUAL "vulkan" OR LUME_BACKEND STREQUAL "d3d12" OR
 endif()
 install(DIRECTORY "${LUME_VENDOR_DIR}/tgfx/include/" DESTINATION include)
 install(DIRECTORY "${LUME_VENDOR_DIR}/freetype/include/" DESTINATION include)
-install(DIRECTORY "${CMAKE_BINARY_DIR}/gflags/include/" DESTINATION include)
 install(DIRECTORY "${LUME_VENDOR_DIR}/glog/src/glog/" DESTINATION include/glog)
 install(FILES "${CMAKE_BINARY_DIR}/lume_backend.txt" DESTINATION .)

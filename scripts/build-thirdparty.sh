@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the native thirdparty stack (Tgfx, FreeType, gflags, and the small
+# Build the native thirdparty stack (Tgfx, FreeType, glog, and the small
 # vendor libraries Tgfx needs) and install it under thirdparty/_install.
 #
 # Environment:

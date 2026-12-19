@@ -19,9 +19,6 @@
 [submodule "thirdparty/highway"]
 	path = thirdparty/highway
 	url = https://github.com/google/highway.git
-[submodule "thirdparty/gflags"]
-	path = thirdparty/gflags
-	url = https://github.com/gflags/gflags.git
 [submodule "thirdparty/glog"]
 	path = thirdparty/glog
 	url = https://github.com/google/glog.git

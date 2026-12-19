@@ -168,8 +168,6 @@ auto main() -> int {
   link_archive("liblume_skcms.a");
   link_archive("liblume_hwy.a");
   link_archive("libfreetype.a");
-  link_archive("libgflags_static.a");
-  link_archive("libgflags.a");
   link_archive("libglog.a");
   if (backend != "opengl") {
     link_archive("libspirv-cross-hlsl.a");

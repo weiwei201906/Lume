@@ -14,6 +14,9 @@ path = "src/lume.cppm"
 [targets.lume]
 kind = "lib"
 
+[dependencies]
+mcpplibs.cmdline = "0.7.0"
+
 [build]
 include_dirs = ["src"]
 cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wsign-conversion"]

@@ -4,7 +4,7 @@
 #
 # Usage:
 #   scripts/check.sh --fast      version metadata, ASCII, formatting
-#   scripts/check.sh --tidy      generated gflags/glog headers, then clang-tidy
+#   scripts/check.sh --tidy      generated glog headers, then clang-tidy
 #   scripts/check.sh --package   clean-tree package/consumer check
 #   scripts/check.sh --all       fast, build, test, bench, tidy, then package
 #   scripts/check.sh --sandbox   published-package sandbox check (post-merge)
@@ -22,15 +22,8 @@ ensure_headers() {
     echo "check.sh: cmake is required for the tidy headers" >&2
     exit 1
   fi
-  if [[ ! -f thirdparty/_build/gflags/include/gflags/gflags.h ]]; then
-    cmake -S thirdparty/gflags -B thirdparty/_build/gflags \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-      -DBUILD_TESTING=OFF \
-      -DINSTALL_HEADERS=ON \
-      -DBUILD_SHARED_LIBS=OFF \
-      -DBUILD_STATIC_LIBS=ON
-  fi
+  # glog's generated export header is not committed; configure the submodule
+  # to produce it without building or linking anything.
   if [[ ! -f thirdparty/_build/glog/glog/export.h ]]; then
     cmake -S thirdparty/glog -B thirdparty/_build/glog \
       -DCMAKE_BUILD_TYPE=Release \
