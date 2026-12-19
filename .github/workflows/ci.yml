@@ -31,6 +31,7 @@ jobs:
         with:
           submodules: false
       - name: Initialize submodules with retry
+        shell: bash
         run: |
           for attempt in 1 2 3; do
             git submodule sync --recursive
@@ -73,6 +74,7 @@ jobs:
         with:
           submodules: false
       - name: Initialize submodules with retry
+        shell: bash
         run: |
           for attempt in 1 2 3; do
             git submodule sync --recursive
@@ -116,6 +118,7 @@ jobs:
         with:
           submodules: false
       - name: Initialize submodules with retry
+        shell: bash
         run: |
           for attempt in 1 2 3; do
             git submodule sync --recursive
