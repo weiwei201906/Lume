@@ -921,9 +921,11 @@ Coverage:
 CI jobs in `.github/workflows/ci.yml`:
 
 - **lint** - `scripts/check.sh --fast` (version metadata, ASCII, formatting).
-- **tidy** - `scripts/check.sh --tidy`: generated gflags/glog headers, then
-  `tidy.sh` with a bounded worker pool (`LUME_TIDY_JOBS=4` in CI) and the
-  Linux adapter headers installed; per-TU logs are uploaded on failure.
+- **tidy** - two parallel shards (`LUME_TIDY_SHARD=0/2`, `1/2`) run
+  `scripts/check.sh --tidy`: generated gflags/glog headers, then `tidy.sh` with
+  a bounded worker pool (`LUME_TIDY_JOBS=4` per shard) and the Linux adapter
+  headers installed. Each shard uploads its per-TU logs; together they cover
+  every translation unit.
 - **build** - calls the reusable `.github/workflows/build.yml` matrix: Linux
   and Windows each build native thirdparty, build Lume, run tests and release
   benchmark budgets; Linux also runs `check-package.sh`. The Windows leg

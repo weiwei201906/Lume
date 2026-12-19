@@ -25,8 +25,13 @@ jobs:
         run: ./scripts/check.sh --fast
 
   tidy:
+    name: tidy (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,12 +51,13 @@ jobs:
           # ubuntu-latest has 4 vCPUs; every clang-tidy process parses the
           # generated library.hpp, so more workers than cores only thrash.
           LUME_TIDY_JOBS: 4
+          LUME_TIDY_SHARD: ${{ matrix.shard }}/2
         run: ./scripts/check.sh --tidy
       - name: Upload clang-tidy per-TU logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tidy-logs
+          name: tidy-logs-${{ matrix.shard }}
           path: .tidy/logs
           if-no-files-found: ignore
           retention-days: 7

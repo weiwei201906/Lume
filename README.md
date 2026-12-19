@@ -54,6 +54,12 @@ The vertical slice is functional:
 - [x] Steady-state allocation checks and documented performance budgets
 - [x] Linux and Windows/MinGW CI, release preflight, and package consumer check
 - [x] Isolated mcpp sandbox consumer and public-package consistency check
+- [x] Sharded parallel clang-tidy and a reusable Linux+Windows build workflow
+- [x] Incremental text-cache eviction, O(1) build queue, and allocation-free
+      captured pointer dispatch
+- [x] One-command local preflight (`scripts/check.sh`) and CONTRIBUTING guide
+- [x] Distinct issue forms for bug, feature, performance, DevEx, docs, and
+      questions
 - [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive
 - [ ] Gesture arena and multi-pointer gestures
 - [ ] Offscreen render tests

@@ -57,6 +57,11 @@
 #                   coverage. Unset means every translation unit runs.
 #   LUME_TIDY_DIR   scratch directory (default: .tidy). Override it to run two
 #                   local tidy sessions side by side; CI uses the default.
+#   LUME_TIDY_SHARD optional "<index>/<total>" (zero-based) selecting one
+#                   deterministic shard of translation units, for parallel CI
+#                   jobs. Each shard still builds the shared library header and
+#                   reports its own subset; the union of all shards covers every
+#                   TU. Unset means no sharding.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -434,6 +439,31 @@ else
 fi
 RUN_COUNT=${#SELECTED[@]}
 
+SHARD_LABEL=""
+if [[ -n "${LUME_TIDY_SHARD:-}" ]]; then
+  if [[ ! "${LUME_TIDY_SHARD}" =~ ^([0-9]+)/([1-9][0-9]*)$ ]]; then
+    echo "tidy: LUME_TIDY_SHARD must look like <index>/<total>, got '${LUME_TIDY_SHARD}'" >&2
+    exit 1
+  fi
+  shard_index="${BASH_REMATCH[1]}"
+  shard_total="${BASH_REMATCH[2]}"
+  if (( shard_index >= shard_total )); then
+    echo "tidy: LUME_TIDY_SHARD index ${shard_index} is outside 0..$((shard_total - 1))" >&2
+    exit 1
+  fi
+  SHARDED_SELECTED=()
+  position=0
+  for index in "${SELECTED[@]}"; do
+    if (( position % shard_total == shard_index )); then
+      SHARDED_SELECTED+=("${index}")
+    fi
+    position=$((position + 1))
+  done
+  SELECTED=("${SHARDED_SELECTED[@]}")
+  RUN_COUNT=${#SELECTED[@]}
+  SHARD_LABEL="shard ${shard_index}/${shard_total}: "
+fi
+
 # --- Worker pool ------------------------------------------------------------
 
 LOG_DIR="${TIDY_DIR}/logs"
@@ -480,7 +510,7 @@ fi
 if (( SUBSET )); then
   echo "clang-tidy: subset run: ${RUN_COUNT} of ${TU_COUNT} translation units matched LUME_TIDY_ONLY='${LUME_TIDY_ONLY}'"
 fi
-echo "clang-tidy: running ${RUN_COUNT} translation units with ${TIDY_JOBS} worker(s) (available CPUs: ${AVAILABLE_CPUS})"
+echo "clang-tidy: ${SHARD_LABEL}running ${RUN_COUNT} translation units with ${TIDY_JOBS} worker(s) (available CPUs: ${AVAILABLE_CPUS})"
 
 wall_start="$(now_ms)"
 if (( TIDY_JOBS == 1 )); then
@@ -538,7 +568,7 @@ for index in "${SELECTED[@]}"; do
   fi
 done
 
-echo "clang-tidy: ${RUN_COUNT} translation units in $(format_seconds "${wall_ms}")s wall with ${TIDY_JOBS} worker(s); sum of TU durations $(format_seconds "${TOTAL_MS}")s"
+echo "clang-tidy: ${SHARD_LABEL}${RUN_COUNT} translation units in $(format_seconds "${wall_ms}")s wall with ${TIDY_JOBS} worker(s); sum of TU durations $(format_seconds "${TOTAL_MS}")s"
 echo "clang-tidy: per-TU logs: ${LOG_DIR#"${ROOT}/"}/<translation-unit>.log"
 if (( ${#FAILED_NAMES[@]} > 0 )); then
   echo "clang-tidy: failed ${#FAILED_NAMES[@]} translation unit(s): ${FAILED_NAMES[*]}" >&2
@@ -547,7 +577,7 @@ fi
 if (( SUBSET )); then
   echo "clang-tidy: subset: linted ${RUN_COUNT} of ${TU_COUNT} translation units; a full run covers ${#LINTED_SOURCES[@]} source files"
 else
-  echo "clang-tidy: linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
+  echo "clang-tidy: ${SHARD_LABEL}linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
 fi
 if (( ${#EXCLUDED_SOURCES[@]} > 0 )); then
   echo "clang-tidy: excluded ${#EXCLUDED_SOURCES[@]} tracked source files: ${EXCLUDED_SOURCES[*]}"
@@ -563,3 +593,4 @@ if (( SUBSET )); then
 else
   echo "clang-tidy: ok"
 fi
+

@@ -52,7 +52,10 @@ commit or stash before running it.
 Tidy is the slowest gate. `LUME_TIDY_JOBS` controls the worker count
 (`1` reproduces serial execution); the default uses available parallelism with
 a conservative cap. Use `LUME_TIDY_JOBS=4` on a laptop if the default is too
-aggressive. Report the job count and wall time when a tidy change is proposed.
+aggressive. `LUME_TIDY_SHARD=0/2` and `1/2` split the translation units across
+two CI jobs (`LUME_TIDY_ONLY` is a local subset filter); the union of all
+shards covers every TU. Report the job count and wall time when a tidy change
+is proposed.
 
 `scripts/check.sh --sandbox` is a post-merge public-package check: it needs the
 current version in the public mcpp-index and its release asset on GitHub. It is
