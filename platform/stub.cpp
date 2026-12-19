@@ -25,6 +25,10 @@ class UnsupportedWindow final : public PlatformWindow {
 
   void Close() override {}
 
+  void RunOnWindowThread(const std::function<void()>& task) override {
+    task();
+  }
+
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
     return nullptr;
   }

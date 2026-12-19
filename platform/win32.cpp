@@ -114,6 +114,10 @@ class Win32Window final : public PlatformWindow {
     }
   }
 
+  void RunOnWindowThread(const std::function<void()>& task) override {
+    task();
+  }
+
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
 #if defined(LUME_BACKEND_VULKAN)
     vulkan_device_ = tgfx::VulkanDevice::Make();

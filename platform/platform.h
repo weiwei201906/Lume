@@ -43,9 +43,11 @@ class PlatformWindow {
   // CGL require the main thread). The embedder uses this for surface creation;
   // adapters whose window thread is the caller's run the task directly. The
   // call is synchronous and the task must have completed before this returns.
-  virtual void RunOnWindowThread(const std::function<void()>& task) {
-    task();
-  }
+  // Runs a task on the thread that owns the native window. macOS AppKit/CGL
+  // requires the main thread for window and surface creation; Win32/Linux
+  // adapters run the task directly. The task must be synchronous and the
+  // caller keeps the platform window alive for its duration.
+  virtual void RunOnWindowThread(const std::function<void()>& task) = 0;
 };
 
 auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow>;

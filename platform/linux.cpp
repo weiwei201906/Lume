@@ -145,6 +145,10 @@ class LinuxWindow final : public PlatformWindow {
     closed_ = true;
   }
 
+  void RunOnWindowThread(const std::function<void()>& task) override {
+    task();
+  }
+
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
     return tgfx::EGLWindow::MakeFrom(static_cast<EGLNativeWindowType>(window_));
   }
