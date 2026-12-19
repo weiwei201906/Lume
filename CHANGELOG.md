@@ -4,6 +4,17 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-12-19
+
+### Fixed
+
+- The release archive now includes both the Linux native tree and a Windows
+  MinGW native tree (`thirdparty/_install-windows`); `build.mcpp` selects the
+  Windows tree on Windows. A clean Windows `mcpp add weiwei201906.lume` project
+  now builds and runs instead of linking Linux archives.
+- Added a CD job that builds the Windows payload with the mcpp MinGW GCC 16.2
+  toolchain and packs it into the same release archive.
+- `package-release.sh` accepts `PYTHON` and validates each platform payload.
 ## [0.1.6] - 2026-12-18
 
 A widget-architecture, safety, and tooling iteration on top of v0.1.5. See
@@ -179,4 +190,5 @@ summary and known limitations.
   backend.
 - macOS window adapter is a stub.
 - Gesture arena and multi-pointer gestures are not implemented.
+
 

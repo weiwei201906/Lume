@@ -1,17 +1,19 @@
 # Graphics backends
 
 Lume selects one Tgfx backend when the native thirdparty stack is configured.
-The backend is recorded in `thirdparty/_install/lume_backend.txt`, which
+The backend is recorded in `lume_backend.txt` in the selected install tree, which
 `build.mcpp` reads to define `LUME_BACKEND_*` and link the matching libraries.
-`LUME_BACKEND` configures the native stack; it does not configure the Lume
-module build.
+`build.mcpp` selects `thirdparty/_install-windows` on Windows when that tree
+exists; otherwise it uses `thirdparty/_install`, unless `LUME_INSTALL_DIR`
+overrides the prefix. `LUME_BACKEND` configures the native stack; it does not
+configure the Lume module build.
 
 ## Support matrix
 
 | Platform | Backend | Status |
 | --- | --- | --- |
 | Linux | OpenGL ES / EGL + X11 | default, CI-tested |
-| Windows | OpenGL / WGL | default, CI-tested (MinGW) and locally verified |
+| Windows | OpenGL / WGL | default, CI-tested (MinGW), shipped in the release archive |
 | Windows | Vulkan | builds and runs with the pinned payloads; local runs only |
 | Windows | D3D12 | builds and runs with the pinned payloads; local runs only |
 | macOS | OpenGL / CGL | adapter shell under `platform/macos.mm`; not built in CI |
@@ -33,6 +35,12 @@ on two platforms:
   native stack with the default OpenGL backend (MinGW Makefiles), builds Lume,
   runs the tests, and enforces the release benchmark budgets headlessly. The
   Windows job does not run the lint, tidy, or package-consumer steps.
+
+The CD `package-windows` job builds the Windows MinGW/OpenGL payload with the
+mcpp MinGW GCC 16.2 toolchain and uploads it for the release archive, where it
+is stored as `thirdparty/_install-windows`. The release job downloads that
+artifact before `package-release.sh` packs both native trees. The Linux release
+payload is the preflight Linux OpenGL tree in `thirdparty/_install`.
 
 There is no macOS CI job. The macOS job was removed because the pinned Tgfx
 revision trips Apple Clang's `-Werror` on FreeType pointer signedness, and the
@@ -137,5 +145,10 @@ which is the Linux OpenGL tree that CI builds.
   by local runs and are not automated in CI.
 - **Metal is an explicit macOS opt-in** and shares the shaderc/SPIRV-Cross
   payload; it is not built in CI.
+- **Release payloads are OpenGL only.** The archive carries the Linux EGL/X11
+  tree in `thirdparty/_install` and the Windows MinGW/WGL tree in
+  `thirdparty/_install-windows`; Vulkan, D3D12, and Metal require source builds
+  with a matching install tree. macOS has no embedded payload and consumers
+  must supply their own native tree.
 - **OpenGL remains the release-verified backend.** Linux EGL/X11 and
   Windows/MinGW WGL are the CI-tested paths.

@@ -1,6 +1,6 @@
 # Lume Architecture
 
-Status: current implementation for v0.1.6. This document is normative for the
+Status: current implementation for v0.1.7. This document is normative for the
 layout, threading, ownership, and data-flow rules. Code that violates an
 invariant here is a bug even if it compiles. Design ideas that are not
 implemented are collected in section 19; they are not part of the contract.
@@ -658,7 +658,7 @@ invariants are:
   high-level gesture sequences (the gesture awaiter is planned).
 - No coroutine may block, take a lock, or touch Tgfx.
 
-v0.1.6 lifetime rules that tests pin down:
+Lifetime rules pinned down in v0.1.6 that tests cover:
 
 - `AnimationController::Start` starts a new run on a terminal controller.
   `Stop` is a terminal cancel: it marks the controller finished/cancelled,
@@ -812,16 +812,22 @@ return app.Run(root);
 - Tgfx and its native dependencies are built once by
   `scripts/build-thirdparty.sh` into `thirdparty/_install` (default; there is
   no per-triple suffix). Separate trees are selected with `LUME_BUILD_DIR` and
-  `LUME_INSTALL_DIR`, and the backend with `LUME_BACKEND`.
+  `LUME_INSTALL_DIR`, and the backend with `LUME_BACKEND`. The release archive
+  carries two install trees: `thirdparty/_install` for Linux OpenGL and
+  `thirdparty/_install-windows` for Windows MinGW OpenGL.
 - `build.mcpp` locates the thirdparty root with this order:
   1. `LUME_THIRDPARTY_DIR` (absolute path),
   2. the parent directory of the package when the package is nested at
      `<project>/thirdparty/Lume` and that parent contains `tgfx/include`,
   3. `<package>/thirdparty` (standalone Lume development).
-- The install prefix is `LUME_INSTALL_DIR` or `<thirdparty>/_install`. If
-  `<install>/lib` is missing, `build.mcpp` emits a warning and contributes
-  nothing. The backend is read from `<install>/lume_backend.txt`; `LUME_BACKEND`
-  configures the native stack only.
+- The install prefix is `LUME_INSTALL_DIR` when set. Otherwise, on Windows,
+  `build.mcpp` uses `<thirdparty>/_install-windows` when it exists and falls
+  back to `<thirdparty>/_install`; on other platforms it uses
+  `<thirdparty>/_install`. An explicit `LUME_INSTALL_DIR` overrides the Windows
+  `_install-windows` selection. If `<install>/lib` is missing, `build.mcpp`
+  emits a warning and contributes nothing. The backend is read from
+  `<install>/lume_backend.txt` in the selected tree; `LUME_BACKEND` configures
+  the native stack only.
 - Taitank sources are compiled directly into the Lume library: `build.mcpp`
   uses `<thirdparty>/taitank/src` when present, else `<package>/taitank-src`
   (the release archive layout).
@@ -892,12 +898,15 @@ CI jobs in `.github/workflows/ci.yml`:
 - There is no macOS job. The macOS adapter is experimental and is not built in
   CI; see [backends.md](backends.md).
 
-`.github/workflows/cd.yml` runs a preflight job on the release tag (version
+`.github/workflows/cd.yml` runs a `preflight` job on the release tag (version
 check, ASCII, format, tidy, native build, tests, budgets, package/consumer
-check), then a release job that requires `docs/release-notes/v<version>.md`,
-repacks the archive with the Linux OpenGL payload, emits the Form A descriptor,
-checks the SHA-256, and publishes the namespaced assets. Details are in
-[packaging.md](packaging.md).
+check). A `package-windows` job (needs preflight) builds the Windows
+MinGW/OpenGL payload with the mcpp MinGW GCC 16.2 toolchain and uploads it as
+the `lume-windows-payload` artifact. The `release` job (needs preflight and
+package-windows) downloads that artifact into `thirdparty/_install-windows`,
+requires `docs/release-notes/v<version>.md`, repacks the archive with both
+OpenGL payloads, emits the Form A descriptor, checks the SHA-256, and publishes
+the namespaced assets. Details are in [packaging.md](packaging.md).
 
 ## 17. Performance budgets
 
@@ -991,7 +1000,7 @@ release-profile measurement exceeds the gated budget.
 ## 19. Planned design (not implemented)
 
 The following ideas are retained for future work. They are not part of the
-v0.1.6 contract and the current code does not contain them.
+v0.1.7 contract and the current code does not contain them.
 
 - **ElementTree, Element, RenderObject, and BuildContext.** A future
   declarative layer could separate a retained element tree (with build
@@ -1009,7 +1018,7 @@ v0.1.6 contract and the current code does not contain them.
   reconciler would preserve child State across rebuilds; today only retaining
   the child node preserves it.
 - **Multiple in-flight frames and frame slots.** The earlier plan used three
-  preallocated frame slots to pipeline presentation. The v0.1.6 design keeps
+  preallocated frame slots to pipeline presentation. The current design keeps
   one in-flight `Frame` and treats a missed presentation as fatal. Pipelining
   would need per-slot command buffers/text arenas and a non-fatal miss policy;
   it is deferred.
@@ -1031,7 +1040,7 @@ v0.1.6 contract and the current code does not contain them.
 
 ## 20. Roadmap
 
-Completed through v0.1.6:
+Completed through v0.1.7:
 
 1. Foundation: core types, SPSC ring, semaphore, Task and scheduler, state
    machine.
@@ -1045,6 +1054,8 @@ Completed through v0.1.6:
    text editing.
 6. Animation, gestures, stress tests, benchmarks, lint gates, packaging, and
    CI/CD.
+7. Packaging: dual Linux and Windows MinGW OpenGL payloads in the release
+   archive, built by separate Linux preflight and Windows payload CD jobs.
 
 Remaining work is tracked as the planned items in section 19 and the open
 decisions in section 21.

@@ -18,7 +18,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.1.6](docs/release-notes/v0.1.6.md); backend build instructions are in
+[v0.1.7](docs/release-notes/v0.1.7.md); backend build instructions are in
 [docs/backends.md](docs/backends.md), package/consumer instructions are in
 [docs/packaging.md](docs/packaging.md), and the v0.1.0 review snapshot (kept for
 history; see the release notes for current state) is in
@@ -53,6 +53,7 @@ The vertical slice is functional:
       and text
 - [x] Steady-state allocation checks and documented performance budgets
 - [x] Linux and Windows/MinGW CI, release preflight, and package consumer check
+- [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive
 - [ ] Gesture arena and multi-pointer gestures
 - [ ] Offscreen render tests
 
@@ -164,10 +165,13 @@ LUME_BACKEND=vulkan ./scripts/build.sh
 ```
 
 Windows Vulkan and D3D12 were built and smoke-tested locally with the MinGW
-toolchain and are not part of CI. The package consumer check exercises the
-library on native Linux. D3D12 needs the `dcomp` and `d3dcompiler` import
-libraries. The macOS Objective-C++ shell is in `platform/macos.mm` and remains
-experimental; macOS is not built in CI. See [docs/backends.md](docs/backends.md).
+toolchain and are not part of CI. The release archive carries OpenGL native
+trees for Linux and Windows/MinGW (`thirdparty/_install` and
+`thirdparty/_install-windows`); Vulkan and D3D12 remain source-build options.
+The package consumer check exercises the library on native Linux. D3D12 needs
+the `dcomp` and `d3dcompiler` import libraries. The macOS Objective-C++ shell is
+in `platform/macos.mm` and remains experimental; macOS has no native payload
+and is not built in CI. See [docs/backends.md](docs/backends.md).
 
 ## Conventions
 
@@ -185,15 +189,19 @@ same value. Pushing a `v*` tag runs
 [.github/workflows/cd.yml](.github/workflows/cd.yml). A `preflight` job must
 pass first: version consistency (`scripts/check-version.sh`), ASCII, formatting,
 clang-tidy, the native Linux build, tests, release benchmarks, and the package
-consumer check. The release job then requires
-`docs/release-notes/v<version>.md` (there is no CHANGELOG fallback), builds the
-native stack, repacks the source archive with the Linux OpenGL payload, and
-publishes namespaced assets: `weiwei201906.lume-<version>.tar.gz`,
-`weiwei201906.lume.lua`, and `SHA256SUMS`. The Form A descriptor is prepared for
-publication in [`mcpp-index`](https://github.com/mcpplibs/mcpp-index) under the
-package identity `weiwei201906.lume`; `scripts/check-package.sh` independently
-verifies the tarball digest and fails closed during preflight. Release notes are
-required and are used as the GitHub release body.
+consumer check. A `package-windows` job then builds the Windows MinGW/OpenGL
+payload with the mcpp MinGW GCC 16.2 toolchain and uploads it; the release job
+needs both jobs. It requires `docs/release-notes/v<version>.md` (there is no
+CHANGELOG fallback), builds the Linux stack, downloads the Windows payload into
+`thirdparty/_install-windows`, repacks the source archive with both OpenGL
+payloads, and publishes namespaced assets: `weiwei201906.lume-<version>.tar.gz`,
+`weiwei201906.lume.lua`, and `SHA256SUMS`. The archive carries Linux and Windows
+OpenGL payloads; Windows consumers need no `LUME_INSTALL_DIR`, while macOS still
+needs its own native tree. The Form A descriptor is prepared for publication in
+[`mcpp-index`](https://github.com/mcpplibs/mcpp-index) under the package identity
+`weiwei201906.lume`; `scripts/check-package.sh` independently verifies the
+tarball digest and fails closed during preflight. Release notes are required and
+are used as the GitHub release body.
 
 ## License
 
