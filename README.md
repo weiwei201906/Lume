@@ -306,8 +306,8 @@ and is not built in CI. See [docs/backends.md](docs/backends.md).
 ## Releases
 
 The project version is declared once in `mcpp.toml` and exposed at runtime as
-`lume::kLumeVersion`; gflags' `--version` and the glog startup banner use the
-same value. Pushing a `v*` tag runs
+`lume::kLumeVersion`; cmdline's `--version` (bare version) and the glog startup
+banner use the same value. Pushing a `v*` tag runs
 [.github/workflows/cd.yml](.github/workflows/cd.yml). A `preflight` job must
 pass first: version consistency, ASCII, formatting, and clang-tidy
 (`scripts/check.sh --tidy`). A reusable Linux+Windows build workflow then runs
