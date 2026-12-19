@@ -103,20 +103,31 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     EngineEvent event;
     std::optional<PointerEvent> pending_move;
     auto flush_move = [&] {
-      if (pending_move.has_value()) {
-        (void)widget_tree_.DispatchPointer(*pending_move);
-        pending_move.reset();
+      if (!pending_move.has_value()) {
+        return;
+      }
+      const std::uint64_t generation_before = GlobalSceneGeneration().Value();
+      const bool handled = widget_tree_.DispatchPointer(*pending_move);
+      pending_move.reset();
+      // An unhandled move over an unchanged scene has nothing to repaint; only
+      // a handled move or one that bumped the scene generation requests a
+      // frame. Down, up, keys, and resize keep forcing a frame below.
+      if (handled || GlobalSceneGeneration().Value() != generation_before) {
+        frame_governor_.RequestFrame();
       }
     };
     while (render_thread.TryPopEvent(event)) {
       if (event.type == EngineEventType::kPointer) {
-        frame_governor_.RequestFrame();
         if (event.pointer.action == PointerAction::kMove) {
           // Coalesce consecutive moves inside one drain; down/up flush first
           // so their ordering relative to the move is preserved.
           pending_move = event.pointer;
           continue;
         }
+        // Down and up keep forcing a frame even when no widget handles them:
+        // a widget can repaint its own press state without reporting handled
+        // or bumping the generation.
+        frame_governor_.RequestFrame();
         flush_move();
         (void)widget_tree_.DispatchPointer(event.pointer);
       } else if (event.type == EngineEventType::kKey) {

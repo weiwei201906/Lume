@@ -11,6 +11,69 @@ auto BumpedBy(const std::function<void()>& action) -> bool {
   return lume::GlobalSceneGeneration().Value() != before;
 }
 
+auto MakePointer(lume::PointerAction action, float x, float y) -> lume::PointerEvent {
+  lume::PointerEvent event;
+  event.action = action;
+  event.button = lume::PointerButton::kLeft;
+  event.x = x;
+  event.y = y;
+  return event;
+}
+
+// Mirrors Application::Run's move policy: a move requests a frame only when
+// the tree handled it or the scene generation advanced.
+auto DispatchMoveAndRequestFrame(lume::WidgetTree& tree, lume::FrameGovernor& governor,
+                                 const lume::PointerEvent& event) -> bool {
+  const std::uint64_t generation_before = lume::GlobalSceneGeneration().Value();
+  const bool handled = tree.DispatchPointer(event);
+  if (handled || lume::GlobalSceneGeneration().Value() != generation_before) {
+    governor.RequestFrame();
+  }
+  return handled;
+}
+
+// Runs one tick of the application loop's frame decision: submit when the
+// governor allows it, otherwise record a skipped frame.
+auto TickFrame(lume::FrameGovernor& governor) -> bool {
+  const std::uint64_t generation = lume::GlobalSceneGeneration().Value();
+  if (!governor.ShouldPaint(generation, false, 0)) {
+    governor.RecordSkipped();
+    return false;
+  }
+  governor.RecordPainted(generation);
+  return true;
+}
+
+// Reports moves as handled so the application keeps presenting frames for a
+// custom pointer gesture.
+class MoveHandler : public lume::Widget {
+ public:
+  auto OnPointerEvent(const lume::PointerEvent& event) -> bool override {
+    if (event.action == lume::PointerAction::kMove) {
+      ++moves;
+      return true;
+    }
+    return false;
+  }
+
+  int moves = 0;
+};
+
+// Repaints on every move but reports the event as unhandled: only the scene
+// generation tells the loop that the frame changed.
+class MoveBackground : public lume::Widget {
+ public:
+  auto OnPointerEvent(const lume::PointerEvent& event) -> bool override {
+    if (event.action == lume::PointerAction::kMove) {
+      ++moves;
+      SetBackground(lume::Color::FromRgba8(static_cast<std::uint8_t>(moves), 40, 80));
+    }
+    return false;
+  }
+
+  int moves = 0;
+};
+
 LUME_TEST(scene_generation_counter) {
   lume::SceneGeneration generation;
   LUME_CHECK_EQ(generation.Value(), std::uint64_t{0});
@@ -123,6 +186,163 @@ LUME_TEST(animation_scheduler_reports_activity) {
   LUME_CHECK(scheduler.Tick(std::chrono::milliseconds(10)));
   controller->Stop();
   LUME_CHECK(!scheduler.Tick(std::chrono::milliseconds(10)));
+}
+
+LUME_TEST(unhandled_moves_on_static_tree_submit_no_extra_frames) {
+  auto root = std::make_shared<lume::Column>();
+  root->SetWidth(300.0F);
+  root->SetHeight(200.0F);
+  auto button = std::make_shared<lume::Button>("Idle");
+  button->SetWidth(200.0F);
+  button->SetHeight(80.0F);
+  root->AddChild(button);
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  root->Layout(300.0F, 200.0F);
+  LUME_CHECK_EQ(button->Bounds().Width(), 200.0F);
+
+  lume::FrameGovernor governor;
+  // The initial scene is always presented; input that changes nothing must not
+  // request another frame.
+  governor.RequestFrame();
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{1});
+
+  // 300 hover moves over a stock button with no gesture in flight.
+  for (int index = 0; index < 300; ++index) {
+    const float x = 10.0F + static_cast<float>(index % 100);
+    const auto move = MakePointer(lume::PointerAction::kMove, x, 20.0F);
+    LUME_CHECK(!DispatchMoveAndRequestFrame(tree, governor, move));
+    LUME_CHECK(!TickFrame(governor));
+  }
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{1});
+
+  // A press captures the button. The down forces a frame; the stock button
+  // does not report moves as handled and changes nothing on them.
+  const auto down = MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F);
+  governor.RequestFrame();
+  LUME_CHECK(tree.DispatchPointer(down));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{2});
+  // 300 captured moves over the unchanged static tree.
+  for (int index = 0; index < 300; ++index) {
+    const float x = 30.0F + static_cast<float>(index % 100);
+    const auto move = MakePointer(lume::PointerAction::kMove, x, 20.0F);
+    LUME_CHECK(!DispatchMoveAndRequestFrame(tree, governor, move));
+    LUME_CHECK(!TickFrame(governor));
+  }
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{2});
+  LUME_CHECK_EQ(governor.SkippedFrames(), std::uint64_t{600});
+
+  // A release keeps forcing a frame.
+  const auto up = MakePointer(lume::PointerAction::kUp, 30.0F, 20.0F);
+  governor.RequestFrame();
+  LUME_CHECK(tree.DispatchPointer(up));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{3});
+  tree.Unmount();
+}
+
+LUME_TEST(handled_custom_move_requests_a_frame) {
+  auto root = std::make_shared<lume::Column>();
+  root->SetWidth(300.0F);
+  root->SetHeight(200.0F);
+  auto sink = std::make_shared<MoveHandler>();
+  sink->SetWidth(300.0F);
+  sink->SetHeight(200.0F);
+  root->AddChild(sink);
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  root->Layout(300.0F, 200.0F);
+
+  lume::FrameGovernor governor;
+  governor.RequestFrame();
+  LUME_CHECK(TickFrame(governor));
+  // A press captures the sink so moves are dispatched to it.
+  governor.RequestFrame();
+  (void)tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F));
+  LUME_CHECK(TickFrame(governor));
+  const std::uint64_t submitted = governor.SubmittedFrames();
+
+  // The handler returns true, so the move requests a frame even though it did
+  // not bump the scene generation.
+  LUME_CHECK(DispatchMoveAndRequestFrame(tree, governor,
+                                         MakePointer(lume::PointerAction::kMove, 20.0F, 20.0F)));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(sink->moves, 1);
+  LUME_CHECK_EQ(governor.SubmittedFrames(), submitted + 1);
+
+  LUME_CHECK(DispatchMoveAndRequestFrame(tree, governor,
+                                         MakePointer(lume::PointerAction::kMove, 30.0F, 20.0F)));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(sink->moves, 2);
+  LUME_CHECK_EQ(governor.SubmittedFrames(), submitted + 2);
+  LUME_CHECK(!TickFrame(governor));
+  tree.Unmount();
+}
+
+LUME_TEST(move_that_changes_scene_without_handling_requests_a_frame) {
+  auto root = std::make_shared<lume::Column>();
+  root->SetWidth(300.0F);
+  root->SetHeight(200.0F);
+  auto sink = std::make_shared<MoveBackground>();
+  sink->SetWidth(300.0F);
+  sink->SetHeight(200.0F);
+  root->AddChild(sink);
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  root->Layout(300.0F, 200.0F);
+
+  lume::FrameGovernor governor;
+  governor.RequestFrame();
+  LUME_CHECK(TickFrame(governor));
+  governor.RequestFrame();
+  (void)tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F));
+  LUME_CHECK(TickFrame(governor));
+  const std::uint64_t submitted = governor.SubmittedFrames();
+
+  const auto move = MakePointer(lume::PointerAction::kMove, 20.0F, 20.0F);
+  const std::uint64_t generation_before = lume::GlobalSceneGeneration().Value();
+  LUME_CHECK(!DispatchMoveAndRequestFrame(tree, governor, move));
+  LUME_CHECK_EQ(sink->moves, 1);
+  LUME_CHECK(lume::GlobalSceneGeneration().Value() != generation_before);
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), submitted + 1);
+  LUME_CHECK(!TickFrame(governor));
+  tree.Unmount();
+}
+
+LUME_TEST(unhandled_down_up_and_resize_keep_forcing_frames) {
+  auto root = std::make_shared<lume::Widget>();
+  root->SetWidth(200.0F);
+  root->SetHeight(100.0F);
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  root->Layout(200.0F, 100.0F);
+
+  lume::FrameGovernor governor;
+  governor.RequestFrame();
+  LUME_CHECK(TickFrame(governor));
+  const std::uint64_t submitted = governor.SubmittedFrames();
+
+  // An unhandled press does not bump the generation, but the loop still forces
+  // a frame for it.
+  governor.RequestFrame();
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F)));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), submitted + 1);
+
+  // The unhandled release keeps forcing too.
+  governor.RequestFrame();
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 10.0F, 10.0F)));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), submitted + 2);
+
+  // Resize is handled by the loop's explicit RequestFrame, not by dispatch.
+  governor.RequestFrame();
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), submitted + 3);
+  tree.Unmount();
 }
 
 LUME_TEST(application_counters_start_at_zero) {
