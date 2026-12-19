@@ -4,15 +4,16 @@
 // native thirdparty install tree and contributes the private include paths,
 // static libraries, and the Taitank translation units that Lume needs.
 //
+// The program is modules-first: the standard library comes from `import std;`
+// and the build directives, target OS, and manifest directory from the typed
+// API in `import mcpp;`. No C headers or preprocessor macros are used.
+//
 // The thirdparty root is resolved in this order:
 //   1. LUME_THIRDPARTY_DIR
 //   2. ../ when Lume is nested at <project>/thirdparty/Lume
 //   3. ./thirdparty for standalone Lume development
-#include <cstdio>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <string>
+import std;
+import mcpp;
 
 namespace {
 
@@ -34,49 +35,49 @@ auto FindThirdpartyRoot(const std::filesystem::path& project_root) -> std::files
   return project_root / "thirdparty";
 }
 
-void Emit(const std::string& line) {
-  std::puts(line.c_str());
-}
-
 }  // namespace
 
 auto main() -> int {
-  const std::string manifest = GetEnv("MCPP_MANIFEST_DIR");
+  const std::string manifest = mcpp::manifest_dir();
   const std::filesystem::path project_root =
       manifest.empty() ? std::filesystem::current_path() : std::filesystem::path{manifest};
   const std::filesystem::path thirdparty = FindThirdpartyRoot(project_root);
+  // mcpplibs.os would provide these platform checks as compile-time constants;
+  // until the mcpp pin can move to a version that resolves it (issue #55), the
+  // target OS comes from mcpp's typed build environment instead.
+  const std::string target_os = mcpp::target_os();
 
-  Emit("mcpp:rerun-if-env-changed=LUME_THIRDPARTY_DIR");
-  Emit("mcpp:rerun-if-env-changed=LUME_INSTALL_DIR");
-  Emit("mcpp:rerun-if-changed=" + (project_root / "build.mcpp").string());
-  Emit("mcpp:rerun-if-changed=" + (thirdparty / "_install" / "lib").string());
-  Emit("mcpp:rerun-if-changed=" + (thirdparty / "_install-windows" / "lib").string());
+  mcpp::rerun_if_env_changed("LUME_THIRDPARTY_DIR");
+  mcpp::rerun_if_env_changed("LUME_INSTALL_DIR");
+  mcpp::rerun_if_changed((project_root / "build.mcpp").string().c_str());
+  mcpp::rerun_if_changed((thirdparty / "_install" / "lib").string().c_str());
+  mcpp::rerun_if_changed((thirdparty / "_install-windows" / "lib").string().c_str());
 
   const std::string install_override = GetEnv("LUME_INSTALL_DIR");
   std::filesystem::path install =
       install_override.empty() ? thirdparty / "_install" : std::filesystem::path{install_override};
-#ifdef _WIN32
-  // A release archive carries the Linux payload in _install and the Windows
-  // payload in _install-windows. Select the matching native tree for the host.
-  if (install_override.empty()) {
-    const std::filesystem::path windows_install = thirdparty / "_install-windows";
-    if (std::filesystem::exists(windows_install / "lib")) {
-      install = windows_install;
+  if (target_os == "windows") {
+    // A release archive carries the Linux payload in _install and the Windows
+    // payload in _install-windows. Select the matching native tree for the target.
+    if (install_override.empty()) {
+      const std::filesystem::path windows_install = thirdparty / "_install-windows";
+      if (std::filesystem::exists(windows_install / "lib")) {
+        install = windows_install;
+      }
     }
   }
-#endif
   if (!std::filesystem::exists(install / "lib")) {
-    std::fprintf(stderr,
-                 "Lume native install tree is missing: %s (expected a lib/ directory)\n"
-                 "Run scripts/build-thirdparty.sh first, or set LUME_INSTALL_DIR to an existing "
-                 "native install tree (LUME_THIRDPARTY_DIR selects the thirdparty root that "
-                 "contains _install and _install-windows).\n",
-                 install.string().c_str());
+    std::cerr << std::format(
+        "Lume native install tree is missing: {} (expected a lib/ directory)\n"
+        "Run scripts/build-thirdparty.sh first, or set LUME_INSTALL_DIR to an existing "
+        "native install tree (LUME_THIRDPARTY_DIR selects the thirdparty root that "
+        "contains _install and _install-windows).\n",
+        install.string());
     return 1;
   }
 
-  Emit("mcpp:include-dir=" + (install / "include").string());
-  Emit("mcpp:include-dir=" + (project_root / "platform").string());
+  mcpp::include_dir((install / "include").string().c_str());
+  mcpp::include_dir((project_root / "platform").string().c_str());
 
   std::string backend = "opengl";
   const std::filesystem::path backend_path = install / "lume_backend.txt";
@@ -85,8 +86,7 @@ auto main() -> int {
     if (backend_file) {
       std::getline(backend_file, backend);
     } else if (std::filesystem::exists(backend_path)) {
-      std::fprintf(stderr, "Cannot read the Lume backend marker: %s\n",
-                   backend_path.string().c_str());
+      std::cerr << std::format("Cannot read the Lume backend marker: {}\n", backend_path.string());
       return 1;
     }
   }
@@ -97,29 +97,29 @@ auto main() -> int {
   if (backend.empty()) {
     backend = "opengl";
   }
-  Emit("mcpp:rerun-if-changed=" + backend_path.string());
+  mcpp::rerun_if_changed(backend_path.string().c_str());
   if (backend == "opengl") {
-    Emit("mcpp:cfg=LUME_BACKEND_OPENGL");
-    Emit("mcpp:cfg=TGFX_USE_OPENGL");
+    mcpp::define("LUME_BACKEND_OPENGL");
+    mcpp::define("TGFX_USE_OPENGL");
   } else if (backend == "vulkan") {
-    Emit("mcpp:cfg=LUME_BACKEND_VULKAN");
-    Emit("mcpp:cfg=TGFX_USE_VULKAN");
+    mcpp::define("LUME_BACKEND_VULKAN");
+    mcpp::define("TGFX_USE_VULKAN");
   } else if (backend == "d3d12") {
-    Emit("mcpp:cfg=LUME_BACKEND_D3D12");
-    Emit("mcpp:cfg=TGFX_USE_D3D12");
+    mcpp::define("LUME_BACKEND_D3D12");
+    mcpp::define("TGFX_USE_D3D12");
   } else if (backend == "metal") {
-    Emit("mcpp:cfg=LUME_BACKEND_METAL");
-    Emit("mcpp:cfg=TGFX_USE_METAL");
+    mcpp::define("LUME_BACKEND_METAL");
+    mcpp::define("TGFX_USE_METAL");
   } else {
-    std::fprintf(stderr,
-                 "Unknown Lume backend marker '%s' in %s; allowed values are opengl, vulkan, "
-                 "d3d12, and metal (leave the marker absent or empty for OpenGL).\n",
-                 backend.c_str(), backend_path.string().c_str());
+    std::cerr << std::format(
+        "Unknown Lume backend marker '{}' in {}; allowed values are opengl, vulkan, "
+        "d3d12, and metal (leave the marker absent or empty for OpenGL).\n",
+        backend, backend_path.string());
     return 1;
   }
-  Emit("mcpp:link-search=" + (install / "lib").string());
-  Emit("mcpp:runtime-search-dir=" + (install / "lib").string());
-  Emit("mcpp:cfg=GLOG_USE_GLOG_EXPORT");
+  mcpp::link_search((install / "lib").string().c_str());
+  mcpp::runtime_search_dir((install / "lib").string().c_str());
+  mcpp::define("GLOG_USE_GLOG_EXPORT");
 
   // Taitank is small and has no generated configuration; compile it directly
   // as part of the Lume library instead of keeping a second build target.
@@ -131,28 +131,28 @@ auto main() -> int {
     return project_root / "taitank-src";
   }();
   if (std::filesystem::exists(taitank_src / "taitank.h")) {
-    Emit("mcpp:include-dir=" + taitank_src.string());
+    mcpp::include_dir(taitank_src.string().c_str());
     for (const auto& entry : std::filesystem::directory_iterator(taitank_src)) {
       if (entry.is_regular_file() && entry.path().extension() == ".cc") {
-        Emit("mcpp:source=" + entry.path().string());
+        mcpp::source(entry.path().string().c_str());
       }
     }
   }
 
   // Exactly one native window adapter is part of this build.
   std::filesystem::path platform_source = project_root / "platform" / "stub.cpp";
-#ifdef _WIN32
-  platform_source = project_root / "platform" / "win32.cpp";
-#elifdef __linux__
-  platform_source = project_root / "platform" / "linux.cpp";
-#elifdef __APPLE__
-  platform_source = project_root / "platform" / "macos_bridge.cpp";
-  const std::filesystem::path macos_source = project_root / "platform" / "macos.mm";
-  Emit("mcpp:source=" + macos_source.string());
-  Emit("mcpp:rerun-if-changed=" + macos_source.string());
-#endif
-  Emit("mcpp:source=" + platform_source.string());
-  Emit("mcpp:rerun-if-changed=" + platform_source.string());
+  if (target_os == "windows") {
+    platform_source = project_root / "platform" / "win32.cpp";
+  } else if (target_os == "linux") {
+    platform_source = project_root / "platform" / "linux.cpp";
+  } else if (target_os == "macos") {
+    platform_source = project_root / "platform" / "macos_bridge.cpp";
+    const std::filesystem::path macos_source = project_root / "platform" / "macos.mm";
+    mcpp::source(macos_source.string().c_str());
+    mcpp::rerun_if_changed(macos_source.string().c_str());
+  }
+  mcpp::source(platform_source.string().c_str());
+  mcpp::rerun_if_changed(platform_source.string().c_str());
 
   // Static link order matters: tgfx first, then its vendor archives. Use the
   // archive paths directly because some targets (tgfx) do not carry the lib
@@ -160,7 +160,7 @@ auto main() -> int {
   const auto link_archive = [&install](const char* name) {
     const std::filesystem::path archive = install / "lib" / name;
     if (std::filesystem::exists(archive)) {
-      Emit("mcpp:link-flag=\"" + archive.string() + "\"");
+      mcpp::link_flag(("\"" + archive.string() + "\"").c_str());
     }
   };
   link_archive("tgfx.a");
@@ -181,75 +181,75 @@ auto main() -> int {
     link_archive("libshaderc_combined.a");
   }
 
-#ifdef _WIN32
-  // GCC 16 emits the libstdc++ make_shared tag as a strong local symbol in
-  // every module TU on MinGW. The tag is only used for type identification
-  // (RTTI is enabled), so a single COMDAT selection is safe.
-  Emit("mcpp:link-flag=-Wl,--allow-multiple-definition");
-  if (backend == "opengl") {
-    Emit("mcpp:link-lib=opengl32");
-  }
-  Emit("mcpp:link-lib=gdi32");
-  Emit("mcpp:link-lib=user32");
-  Emit("mcpp:link-lib=dwmapi");
-  Emit("mcpp:link-lib=imm32");
-  Emit("mcpp:link-lib=shlwapi");
-  Emit("mcpp:link-lib=ole32");
-  Emit("mcpp:link-lib=uuid");
-  Emit("mcpp:link-lib=windowscodecs");
-  Emit("mcpp:link-lib=dwrite");
-  Emit("mcpp:link-lib=bcrypt");
-  Emit("mcpp:link-lib=ws2_32");
-  Emit("mcpp:link-lib=d3d11");
-  Emit("mcpp:link-lib=dxgi");
-  if (backend == "d3d12") {
-    Emit("mcpp:link-lib=d3d12");
-    Emit("mcpp:link-lib=dcomp");
-    Emit("mcpp:link-lib=d3dcompiler");
-  }
-#endif
-#ifdef __linux__
-  // mcpp uses its own glibc sysroot; X11/EGL development headers live in the
-  // host's /usr/include. Search them after the sysroot so libc stays pinned.
-  std::string linux_include = GetEnv("LUME_LINUX_INCLUDE");
-  if (linux_include.empty()) {
-    linux_include = "/usr/include";
-  }
-  Emit("mcpp:include-dir-after=" + linux_include);
-  std::string linux_libdir = GetEnv("LUME_LINUX_LIBDIR");
-  if (linux_libdir.empty()) {
-    for (const char* candidate :
-         {"/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"}) {
-      if (std::filesystem::exists(candidate)) {
-        linux_libdir = candidate;
-        break;
-      }
+  if (target_os == "windows") {
+    // GCC 16 emits the libstdc++ make_shared tag as a strong local symbol in
+    // every module TU on MinGW. The tag is only used for type identification
+    // (RTTI is enabled), so a single COMDAT selection is safe.
+    mcpp::link_flag("-Wl,--allow-multiple-definition");
+    if (backend == "opengl") {
+      mcpp::link_lib("opengl32");
+    }
+    mcpp::link_lib("gdi32");
+    mcpp::link_lib("user32");
+    mcpp::link_lib("dwmapi");
+    mcpp::link_lib("imm32");
+    mcpp::link_lib("shlwapi");
+    mcpp::link_lib("ole32");
+    mcpp::link_lib("uuid");
+    mcpp::link_lib("windowscodecs");
+    mcpp::link_lib("dwrite");
+    mcpp::link_lib("bcrypt");
+    mcpp::link_lib("ws2_32");
+    mcpp::link_lib("d3d11");
+    mcpp::link_lib("dxgi");
+    if (backend == "d3d12") {
+      mcpp::link_lib("d3d12");
+      mcpp::link_lib("dcomp");
+      mcpp::link_lib("d3dcompiler");
     }
   }
-  if (!linux_libdir.empty()) {
-    Emit("mcpp:link-search=" + linux_libdir);
-    Emit("mcpp:runtime-search-dir=" + linux_libdir);
+  if (target_os == "linux") {
+    // mcpp uses its own glibc sysroot; X11/EGL development headers live in the
+    // host's /usr/include. Search them after the sysroot so libc stays pinned.
+    std::string linux_include = GetEnv("LUME_LINUX_INCLUDE");
+    if (linux_include.empty()) {
+      linux_include = "/usr/include";
+    }
+    mcpp::include_dir_after(linux_include.c_str());
+    std::string linux_libdir = GetEnv("LUME_LINUX_LIBDIR");
+    if (linux_libdir.empty()) {
+      for (const char* candidate :
+           {"/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"}) {
+        if (std::filesystem::exists(candidate)) {
+          linux_libdir = candidate;
+          break;
+        }
+      }
+    }
+    if (!linux_libdir.empty()) {
+      mcpp::link_search(linux_libdir.c_str());
+      mcpp::runtime_search_dir(linux_libdir.c_str());
+    }
+    mcpp::runtime_search_dir("/lib/x86_64-linux-gnu");
+    mcpp::link_lib("X11");
+    mcpp::link_lib("EGL");
+    mcpp::link_lib("GLESv2");
+    mcpp::link_lib("dl");
+    mcpp::link_lib("pthread");
+    mcpp::link_lib("crypto");
   }
-  Emit("mcpp:runtime-search-dir=/lib/x86_64-linux-gnu");
-  Emit("mcpp:link-lib=X11");
-  Emit("mcpp:link-lib=EGL");
-  Emit("mcpp:link-lib=GLESv2");
-  Emit("mcpp:link-lib=dl");
-  Emit("mcpp:link-lib=pthread");
-  Emit("mcpp:link-lib=crypto");
-#endif
-#ifdef __APPLE__
-  Emit("mcpp:link-flag=-Wl,-framework,Cocoa");
-  Emit("mcpp:link-flag=-Wl,-framework,Foundation");
-  Emit("mcpp:link-flag=-Wl,-framework,QuartzCore");
-  Emit("mcpp:link-flag=-Wl,-framework,CoreGraphics");
-  if (backend == "metal") {
-    Emit("mcpp:link-flag=-Wl,-framework,Metal");
-    Emit("mcpp:link-flag=-Wl,-framework,MetalKit");
-  } else {
-    Emit("mcpp:link-flag=-Wl,-framework,OpenGL");
+  if (target_os == "macos") {
+    mcpp::link_flag("-Wl,-framework,Cocoa");
+    mcpp::link_flag("-Wl,-framework,Foundation");
+    mcpp::link_flag("-Wl,-framework,QuartzCore");
+    mcpp::link_flag("-Wl,-framework,CoreGraphics");
+    if (backend == "metal") {
+      mcpp::link_flag("-Wl,-framework,Metal");
+      mcpp::link_flag("-Wl,-framework,MetalKit");
+    } else {
+      mcpp::link_flag("-Wl,-framework,OpenGL");
+    }
   }
-#endif
 
   return 0;
 }
