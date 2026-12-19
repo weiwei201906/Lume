@@ -135,11 +135,12 @@ which is the Linux OpenGL tree that CI builds.
 - **No macOS build in CI.** The pinned Tgfx revision trips Apple Clang's
   `-Werror` on FreeType pointer signedness, and the adapter shell in
   `platform/macos.mm` has not been compiled or run on a real macOS host. The
-  AppKit window is created on the render thread and marshalled to the main
-  queue; `Application` pumps the Cocoa main queue while the render thread starts
-  and while waiting for frame presentation. CGL render-target creation still
-  runs in the render loop and is the remaining macOS risk. `platform/macos.mm`
-  is retained and format-checked on Linux.
+  AppKit window and the Tgfx surface (CGL render target) are created through a
+  synchronous main-thread hook; `Application` pumps the Cocoa main queue while
+  the render thread starts, creates a surface, and waits for frame
+  presentation. The macOS adapter is retained and format-checked on Linux; real
+  CGL/Metal surface creation and presentation remain unverified until a macOS
+  host runs them.
 - **Vulkan and D3D12 are Windows adapters.** Linux Vulkan needs an X11
   `VulkanWindow`, which Tgfx does not expose. Both Windows paths were verified
   by local runs and are not automated in CI.

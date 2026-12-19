@@ -18,7 +18,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.1.7](docs/release-notes/v0.1.7.md); backend build instructions are in
+[v0.1.8](docs/release-notes/v0.1.8.md); backend build instructions are in
 [docs/backends.md](docs/backends.md), package/consumer instructions are in
 [docs/packaging.md](docs/packaging.md), and the v0.1.0 review snapshot (kept for
 history; see the release notes for current state) is in
@@ -53,6 +53,7 @@ The vertical slice is functional:
       and text
 - [x] Steady-state allocation checks and documented performance budgets
 - [x] Linux and Windows/MinGW CI, release preflight, and package consumer check
+- [x] Isolated mcpp sandbox consumer and public-package consistency check
 - [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive
 - [ ] Gesture arena and multi-pointer gestures
 - [ ] Offscreen render tests
@@ -163,7 +164,14 @@ class node_developer,node_tgfx toneIndigo
 
 CI runs the build, tests, and release benchmark budgets on Linux and on
 Windows/MinGW (MSYS2 MINGW64); Linux CI also runs the lint gates, clang-tidy,
-and the package consumer check. See [.github/workflows/ci.yml](.github/workflows/ci.yml).
+and the package consumer check. A post-merge `sandbox-consistency` job (Linux and
+Windows, plus manual `workflow_dispatch`) runs `scripts/check-sandbox.sh`: it
+initializes a fresh isolated mcpp home, checks `mcpp self doctor`, verifies the
+public mcpp-index descriptor and release asset SHA-256, then runs
+`mcpp new` + `mcpp add weiwei201906.lume@<version>` + `mcpp build` + `mcpp run`
+in that sandbox. If the public index does not yet carry the current version the
+job reports SKIP; it never falls back to a path dependency. See
+[.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 `PATH`, and set `CMAKE_MAKE_PROGRAM` to `mingw32-make` if CMake cannot find it.
@@ -297,7 +305,10 @@ needs its own native tree. The Form A descriptor is prepared for publication in
 [`mcpp-index`](https://github.com/mcpplibs/mcpp-index) under the package identity
 `weiwei201906.lume`; `scripts/check-package.sh` independently verifies the
 tarball digest and fails closed during preflight. Release notes are required and
-are used as the GitHub release body.
+are used as the GitHub release body. After the matching mcpp-index PR is
+merged, run the `sandbox-consistency` workflow (or push to main) to verify the
+public package in an isolated mcpp home; a version not yet in the index is
+reported as SKIP, not as a pass.
 
 ## License
 

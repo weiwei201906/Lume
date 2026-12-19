@@ -4,6 +4,25 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8] - 2026-12-19
+
+### Fixed
+
+- Snapshot `AnimationController::on_update_` before invocation; callbacks may
+  clear or replace themselves safely.
+- Pass owned pre-edit text snapshots to `TextField::on_changed` and
+  `on_submit`, so a callback that calls `SetText` can read its argument.
+- Converge all non-terminal engine states at shutdown through
+  `BeginShutdown`/`FinishShutdown`, including `kSuspended`.
+- Create the macOS Tgfx surface through a synchronous main-thread platform
+  hook; window and surface creation both run on AppKit's main thread.
+
+### CI
+
+- Add a `sandbox-consistency` job (Linux and Windows) that runs the published
+  package in an isolated mcpp home, checks `mcpp self doctor`, verifies the
+  public descriptor and release asset SHA-256, and builds/runs a fresh consumer.
+- Add `workflow_dispatch` and document the post-merge SKIP behavior.
 ## [0.1.7] - 2026-12-19
 
 ### Fixed
@@ -190,5 +209,3 @@ summary and known limitations.
   backend.
 - macOS window adapter is a stub.
 - Gesture arena and multi-pointer gestures are not implemented.
-
-

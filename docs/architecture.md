@@ -152,7 +152,10 @@ Exactly two long-lived threads:
   framework and the engine API on the command producer side.
 - **Render thread** owns the native window, the Tgfx device/context/surface,
   typeface/text caches, command replay, and the platform event pump. It may use
-  the embedder, the engine state machine, and the event producer side.
+  the embedder, the engine state machine, and the event producer side. On
+  macOS the native window and the Tgfx surface are created through
+  `PlatformWindow::RunOnWindowThread`, a synchronous main-thread hook; the
+  render thread still drives submission and presentation.
 
 Rules:
 
@@ -200,7 +203,9 @@ window/display (`src/embedder/native_window_teardown.h`). The render thread
 closes the window on every exit path, once through an explicit close and once
 through a destructor guard (`WindowCloser`), and `Close` is idempotent. On
 macOS the teardown marshals synchronously to the main thread; `Application`
-and `RenderThread::Wait` pump the platform main queue while waiting.
+and `RenderThread::Wait` pump the platform main queue while waiting. The same
+main-thread hook creates the CGL/Metal surface in `NativeWindow::BeginFrame`;
+Win32 and Linux run the hook directly on the render thread.
 
 The process has no third framework thread. A future worker pool is allowed only
 for tasks that return immutable results through the event channel.
@@ -294,7 +299,12 @@ Widget
 - Callbacks are snapshotted before invocation, and the widget is pinned for
   the duration of the call (`weak_from_this().lock()`), so a callback may
   replace itself, remove the widget, or drop the last external reference
-  without invalidating the rest of the call.
+  without invalidating the rest of the call. This includes
+  `AnimationController::on_update_`: the update callable is copied to a local
+  before it runs, so clearing or replacing it from inside itself is safe.
+- `TextField::on_changed` and `on_submit` receive a view into an owned snapshot
+  of the pre-edit text; `SetText` from inside the callback cannot invalidate
+  its argument. The view is only valid for that invocation.
 - `WidgetTree::DispatchPointer` builds and pins the full shared-ownership
   ancestor chain before any callback runs. `DispatchKey` pins the focused
   widget. Tree state (capture, click target, focus) is cleared before cancel
@@ -433,6 +443,14 @@ The render thread publishes frame, input, error, and stopped events through the
 event channel. Rejected commands are logged with the command and current state;
 they never assert in release builds. Frame submission itself is checked directly
 against `Running` in `RenderThread::Submit`.
+
+Shutdown does not special-case only `Running`: `BeginShutdown` sends `kStop`
+from every non-terminal state that is not already stopping (`Created` goes
+directly to `Stopped`; `Initializing`, `Running`, and `Suspended` go to
+`Stopping`), and `FinishShutdown` sends `kFinish` from `Stopping`. Terminal
+states stay terminal (`Failed` remains failed). `RenderThread::Impl::Run` calls
+these helpers before and after closing the window so a suspended or
+mid-initialization engine still reaches a defined final state.
 
 ### Semaphore protocol
 
@@ -864,7 +882,8 @@ checked-in scripts are:
   `build.sh`, `test.sh`, `bench.sh`.
 - Lint and metadata: `format.sh`, `check-ascii.sh`, `tidy.sh`,
   `check-version.sh`.
-- Packaging: `check-package.sh`, `package-release.sh`, `emit-xpkg.py`.
+- Packaging: `check-package.sh`, `package-release.sh`, `emit-xpkg.py`,
+  `check-sandbox.sh`.
 
 Coverage:
 
@@ -883,6 +902,12 @@ Coverage:
   `src/config/config.cppm`, the release-notes heading, the top `CHANGELOG.md`
   section, and the README current-release link all carry the same version.
 - `check-package.sh` fails closed; see [packaging.md](packaging.md).
+- `check-sandbox.sh` consumes the published `weiwei201906.lume@<version>` in a
+  fresh isolated `MCPP_HOME`: it asserts `mcpp self env` paths stay in the
+  sandbox, runs `mcpp self doctor` for home consistency, verifies the public
+  descriptor and release asset SHA-256, installs GCC 16.2, and builds/runs a
+  `mcpp new` consumer. A version absent from the public index is reported as
+  SKIP, never a pass.
 - One-off experiments are not committed.
 
 CI jobs in `.github/workflows/ci.yml`:
@@ -895,6 +920,11 @@ CI jobs in `.github/workflows/ci.yml`:
 - **windows** - MSYS2 MINGW64: native thirdparty (MinGW/OpenGL), build, tests,
   and release benchmark budgets. The Windows job does not run the lint, tidy,
   or package-consumer steps.
+- **sandbox-consistency (linux, windows)** - post-merge public-package gate on
+  pushes to main, `v*` tags, and `workflow_dispatch`: `check-sandbox.sh` in a
+  fresh mcpp home. It is deliberately not part of PR CI or CD preflight, because
+  the public release asset and index entry cannot exist before publication; a
+  version not yet in the index reports SKIP.
 - There is no macOS job. The macOS adapter is experimental and is not built in
   CI; see [backends.md](backends.md).
 

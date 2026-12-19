@@ -135,6 +135,14 @@ Widget-specific setters:
   paint and resets the cached caret width. `SetText` always invokes
   `on_changed`, even when the text is unchanged; layout is dirtied only when
   the text changed, and paint only when the caret moved.
+
+  `TextField::on_changed` and `on_submit` receive a `std::string_view` into an
+  owned snapshot of the field's text taken immediately before the callback
+  runs. The view is valid only for the duration of that invocation. A callback
+  may call `SetText` (which replaces the field's stored string) and still read
+  its argument afterwards: the argument remains the pre-edit snapshot. A
+  callback that keeps the text beyond its return must copy it into its own
+  storage.
 - `GestureDetector`: `SetChild` replaces the single child; the callbacks and
   threshold do not mark the tree dirty.
 
