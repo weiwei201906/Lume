@@ -56,12 +56,21 @@ auto TestHitMissAndClear() -> bool {
     return false;
   }
 
+  // The blob key keeps the exact float size: a fractional size is a distinct
+  // entry rather than truncating to the 12 px blob.
+  const auto fractional_size = cache.GetOrCreate("font", 12.5F, "hello", factory);
+  const auto fractional_hit = cache.GetOrCreate("font", 12.5F, "hello", factory);
+  if (fractional_size == first || fractional_hit != fractional_size || factory.calls != 4 ||
+      cache.size() != 4) {
+    return false;
+  }
+
   cache.Clear();
   if (cache.size() != 0 || cache.bytes() != 0) {
     return false;
   }
   const auto rebuilt = cache.GetOrCreate("font", 12.0F, "hello", factory);
-  return rebuilt != nullptr && rebuilt != first && factory.calls == 4 && cache.bytes() == 4 + 5;
+  return rebuilt != nullptr && rebuilt != first && factory.calls == 5 && cache.bytes() == 4 + 5;
 }
 
 auto TestNullResultIsNotCached() -> bool {

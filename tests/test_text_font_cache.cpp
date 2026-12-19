@@ -203,6 +203,40 @@ auto TestInvalidSizes() -> bool {
   return metrics.CacheEntries() > entries;
 }
 
+// The metrics cache keys on the full float font size. Fractional sizes that
+// used to truncate to the same integer pixel size must be separate misses with
+// their own ascent/height, and repeating either size must be a hit.
+auto TestFractionalSizesAreDistinctKeys() -> bool {
+  auto& metrics = lume::FontMetrics::Instance();
+  if (!metrics.IsLoaded()) {
+    return true;
+  }
+  constexpr std::string_view kRun = "Fractional size cache key probe";
+  const std::size_t entries_before = metrics.CacheEntries();
+  const std::size_t bytes_before = metrics.CacheBytes();
+  const std::size_t misses_before = metrics.CacheMisses();
+  const std::size_t hits_before = metrics.CacheHits();
+  const lume::TextMetrics whole = metrics.Measure(kRun, 25.0F);
+  const lume::TextMetrics fractional = metrics.Measure(kRun, 25.5F);
+  if (!FiniteMetrics(whole) || !FiniteMetrics(fractional) ||
+      metrics.CacheMisses() != misses_before + 2 || metrics.CacheHits() != hits_before ||
+      metrics.CacheEntries() != entries_before + 2 ||
+      metrics.CacheBytes() != bytes_before + (2 * kRun.size())) {
+    return false;
+  }
+  if (!(fractional.ascent > whole.ascent) || !(fractional.height > whole.height)) {
+    return false;
+  }
+
+  const std::size_t entries_after = metrics.CacheEntries();
+  const std::size_t bytes_after = metrics.CacheBytes();
+  const lume::TextMetrics fractional_again = metrics.Measure(kRun, 25.5F);
+  const lume::TextMetrics whole_again = metrics.Measure(kRun, 25.0F);
+  return SameMetrics(fractional_again, fractional) && SameMetrics(whole_again, whole) &&
+         metrics.CacheHits() == hits_before + 2 && metrics.CacheMisses() == misses_before + 2 &&
+         metrics.CacheEntries() == entries_after && metrics.CacheBytes() == bytes_after;
+}
+
 // Builds a unique run of exactly `size` bytes. Four-byte UTF-8 code points make
 // the byte bound reachable with a quarter as many glyph lookups as ASCII would
 // need; the leading index keeps every run distinct.
@@ -476,7 +510,8 @@ auto TestMeasureHitsDoNotAllocate() -> bool {
 
 auto main() -> int {
   const bool ok = TestInvalidPathKeepsDefault() && TestTwoAvailableFonts() && TestInvalidSizes() &&
-                  TestHugeStringsNotCached() && TestCacheBounds() && TestByteLimitMultiEviction() &&
+                  TestFractionalSizesAreDistinctKeys() && TestHugeStringsNotCached() &&
+                  TestCacheBounds() && TestByteLimitMultiEviction() &&
                   TestMeasureHitsDoNotAllocate() && TestRotatingHotSet();
   if (!ok) {
     return 1;

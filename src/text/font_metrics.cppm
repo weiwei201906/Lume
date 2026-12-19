@@ -30,7 +30,7 @@ struct TextMetrics {
 
 class FontMetrics {
  public:
-  // Diagnostic bounds for the (face, pixel size, text) metrics cache.
+  // Diagnostic bounds for the (face, float font size, text) metrics cache.
   static constexpr std::size_t kMaxCacheEntries = 4096;
   static constexpr std::size_t kMaxCacheBytes = 128 * 1024;
   static constexpr std::size_t kMaxTextBytes = 4096;
@@ -52,6 +52,10 @@ class FontMetrics {
   [[nodiscard]] auto IsLoaded() const noexcept -> bool;
 
   // Measures one line with the default face. The result is in physical pixels.
+  // Advances follow the embedder's Tgfx text model: one glyph advance per code
+  // point, no kerning or ligature substitution, and half the font size for an
+  // unmapped code point. The requested float size is used without truncation,
+  // matching the size the embedder shapes at.
   [[nodiscard]] auto Measure(std::string_view text, float font_size) -> TextMetrics;
 
   // Measures one line with an explicit font path. An empty path selects the
