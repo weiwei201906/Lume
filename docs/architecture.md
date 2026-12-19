@@ -854,6 +854,17 @@ return app.Run(root);
   means OpenGL, while an unknown non-empty marker is an error naming the allowed
   values (`opengl`, `vulkan`, `d3d12`, `metal`). `LUME_BACKEND` configures
   the native stack only.
+- `build.mcpp` is modules-first: it imports only `std` and the typed `mcpp`
+  build API (`import std; import mcpp;`) instead of C headers and raw `mcpp:`
+  directive strings. Platform selection reads the target OS from
+  `mcpp::target_os()` (`"windows"`, `"linux"`, or `"macos"`) and the project
+  root from `mcpp::manifest_dir()`; only `LUME_*` overrides use
+  `std::getenv`. Because selection follows the target OS, cross-compilation
+  picks the target's install tree and link set rather than the host's. The
+  `mcpplibs.os` alternative (`import mcpplibs.os;` with platform constants and
+  `os::env::get`) is tracked in issue #55: every mcpplibs.os release depends on
+  openkal, and openkal 0.27.1 requires mcpp >= 2026.12.13.1 while the project
+  pins mcpp 2026.10.24.1.
 - Taitank sources are compiled directly into the Lume library: `build.mcpp`
   uses `<thirdparty>/taitank/src` when present, else `<package>/taitank-src`
   (the release archive layout).

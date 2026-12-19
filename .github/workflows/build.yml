@@ -181,11 +181,14 @@ jobs:
           cmake_version="$(cmake --version | head -n 1)"
           arch="$(uname -m)"
           # Every input that can change the installed binaries: the driver
-          # script, the CMake project, the backend fetch/stub files, the
+          # scripts, the CMake project, the tracked shim/stub files, the
           # compiler and CMake versions, and all pinned (including nested)
           # submodule commits.
-          files_hash="$(sha256sum scripts/build-thirdparty.sh scripts/fetch-backend-deps.sh \
-            thirdparty/CMakeLists.txt thirdparty/stubs/vendor.cmake | sha256sum | awk '{print $1}')"
+          native_inputs="$(git ls-files scripts/build-thirdparty.sh scripts/fetch-backend-deps.sh \
+            thirdparty/CMakeLists.txt thirdparty/shims thirdparty/stubs)"
+          files_hash="$(printf '%s\n' "${native_inputs}" | while IFS= read -r file; do
+            sha256sum "${file}"
+          done | sha256sum | awk '{print $1}')"
           material="$(mktemp)"
           {
             echo "format=v1"

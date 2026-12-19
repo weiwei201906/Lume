@@ -58,6 +58,8 @@ The vertical slice is functional:
 - [x] Incremental text-cache eviction, O(1) build queue, and allocation-free
       captured pointer dispatch
 - [x] One-command local preflight (`scripts/check.sh`) and CONTRIBUTING guide
+- [x] Modules-first `build.mcpp` (`import std; import mcpp;`, no C headers or
+      platform macros; `mcpplibs.os` tracked in #55)
 - [x] Distinct issue forms for bug, feature, performance, DevEx, docs, and
       questions
 - [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive

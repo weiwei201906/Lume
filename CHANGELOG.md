@@ -34,6 +34,9 @@ All notable changes to Lume are documented here. The format follows
   unavailable allocation counter fail closed.
 - Add issue forms for performance, developer experience, documentation, and
   questions; improve the bug/feature forms and triage label.
+- Rewrite `build.mcpp` modules-first: typed `import mcpp;` directives,
+  `mcpp::target_os()` and `mcpp::manifest_dir()`, no C headers or platform
+  macros. `mcpplibs.os` migration tracked in #55 (mcpp pin constraint).
 
 ### CI
 

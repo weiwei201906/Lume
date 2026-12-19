@@ -578,6 +578,9 @@ if (( SUBSET )); then
   echo "clang-tidy: subset: linted ${RUN_COUNT} of ${TU_COUNT} translation units; a full run covers ${#LINTED_SOURCES[@]} source files"
 else
   echo "clang-tidy: ${SHARD_LABEL}linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
+if [[ -n "${SHARD_LABEL}" ]]; then
+  echo "clang-tidy: ${SHARD_LABEL}ran ${RUN_COUNT} of ${TU_COUNT} translation units; combine all shards for full coverage"
+fi
 fi
 if (( ${#EXCLUDED_SOURCES[@]} > 0 )); then
   echo "clang-tidy: excluded ${#EXCLUDED_SOURCES[@]} tracked source files: ${EXCLUDED_SOURCES[*]}"
