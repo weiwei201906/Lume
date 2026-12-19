@@ -128,8 +128,13 @@ Widget-specific setters:
   `SetText`, `SetFontPath`, and `SetFontSize` invalidate layout; `SetColor`
   invalidates paint only. `Text` is a measured leaf: `AddChild` is rejected.
 - `Button`: `SetLabel` (layout), `SetTextColor` (paint), `SetCornerRadius`
-  (paint; negative values clamp to 0), `SetFontSize` (paint). `Button` consumes
-  pointer down/up and tracks a pressed visual state.
+  (paint; negative values clamp to 0), `SetFontSize` (paint). A `Button` with an
+  `on_click` callback captures pointer down/up, tracks a pressed visual state,
+  and fires its callback. A callback-less `Button` is disabled: hit testing
+  skips it so a clickable ancestor or earlier sibling receives the gesture; it
+  never captures the pointer or consumes down/up. Setting a callback re-enables
+  it and clearing it disables it again. `Button` clips its paint and children to
+  its bounds by default (`SetClipToBounds(false)` opts out).
 - `TextField`: `SetText`, `SetPlaceholder`, `SetFontSize`, `SetOnChanged`,
   `SetOnSubmit`. `SetPlaceholder` invalidates layout; `SetFontSize` invalidates
   paint and resets the cached caret width. `SetText` always invokes
@@ -215,6 +220,7 @@ always apply.
 | `text_color` | text color | text color | ignored | ignored | ignored |
 | `corner_radius` | ignored | corner radius | ignored | ignored | ignored |
 | `on_changed`, `on_submit` | ignored | ignored | callbacks | ignored | ignored |
+| `clip_to_bounds` | clip own paint (opt-in) | clip own paint and children (default on) | clip own paint (opt-in) | clip own paint (opt-in) | applies to the built widget |
 | `children` | rejected (leaf) | attached | attached | attached | attached |
 
 `Text` is a measured layout leaf, so attaching a child through `WithChildren`
@@ -260,7 +266,9 @@ Main methods:
 Pointer routing:
 
 1. **Down:** any gesture still in flight is cancelled. The root hit-tests the
-   event position (invisible widgets and positions outside bounds are skipped).
+   event position (invisible widgets and positions outside bounds are skipped;
+   widgets whose `HitTestSelf()` returns false, such as a callback-less `Button`,
+   are skipped too while their children remain eligible).
    If nothing is hit, the event is unhandled. Otherwise the hit widget becomes
    the captured pointer target. The tree builds the ancestor chain from the hit
    target to the root and selects the nearest widget in that chain (starting at
@@ -278,8 +286,9 @@ Pointer routing:
 `Widget::OnPointerEvent` sets pressed state on down and requests focus when the
 widget is focusable. On up it invokes `on_click` only when the widget is the
 tree's click target (the nearest click target in the chain), the press started
-on it, and the pointer is still inside its bounds. `Button` consumes
-down/up and toggles its pressed visual state; `TextField` consumes down/up and
+on it, and the pointer is still inside its bounds. A `Button` with an `on_click`
+callback consumes down/up and toggles its pressed visual state; a callback-less
+`Button` is transparent to hit testing. `TextField` consumes down/up and
 requests focus; `GestureDetector` handles tap and drag through the same routing.
 
 Keyboard routing: key events go only to the tree's focused widget. A widget
@@ -478,6 +487,7 @@ expose, so the first explicit call always applies; later calls compare normally.
 | `Text::SetColor` | no-op | paint dirty |
 | `Button::SetLabel` | no-op | layout dirty |
 | `Button::SetTextColor` / `SetCornerRadius` / `SetFontSize` | no-op | paint dirty |
+| `SetClipToBounds` | no-op | paint dirty |
 | `TextField::SetPlaceholder` | no-op | layout dirty |
 | `TextField::SetFontSize` | no-op | paint dirty + caret cache reset |
 | `TextField::SetText` | calls `on_changed` | layout dirty if changed; paint if caret moved |
@@ -496,7 +506,12 @@ Layout and paint:
   runs Taitank; clean subtrees stay cached, but the bounds refresh walks the
   widget tree. See the leaf-dirty budget in [architecture.md](architecture.md).
 - `PaintTree` skips invisible widgets and widgets outside the viewport, then
-  paints the widget and recurses into children. A fully transparent background
+  paints the widget and recurses into children. A widget with
+  `SetClipToBounds(true)` brackets its paint and descendants with `Save` /
+  `ClipRect(Bounds())` / `Restore`; nested clips intersect and subtrees wholly
+  outside an inherited clip are skipped. Clipping is paint-only (no layout or
+  hit-test effect), opt-in, and off by default; `Button` enables it by default.
+  A fully transparent background
   emits no command; opacity below 1 scales the recorded color alpha. A pressed
   `Button` and a focused `TextField` bump the scene generation so their visual
   states repaint.

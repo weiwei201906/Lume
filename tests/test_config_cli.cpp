@@ -166,7 +166,8 @@ auto main(int argc, char** argv) -> int {
   {
     const RunResult result = RunChild(self, {"--help"}, out_path, err_path);
     check(result.exit_code == 0, "--help exits 0");
-    check(result.out.contains("lume 0.1.8"), "--help names lume 0.1.8");
+    check(result.out.contains(std::format("lume {}", lume::kLumeVersion)),
+          "--help names lume <version>");
     check(result.out.contains("Lume UI framework"), "--help prints the usage message");
     check(result.out.contains("USAGE:"), "--help prints a usage section");
     for (const std::string_view flag : {
@@ -185,7 +186,7 @@ auto main(int argc, char** argv) -> int {
   {
     const RunResult result = RunChild(self, {"--version"}, out_path, err_path);
     check(result.exit_code == 0, "--version exits 0");
-    check(TrimTrailingNewlines(result.out) == "0.1.8",
+    check(TrimTrailingNewlines(result.out) == std::string{lume::kLumeVersion},
           "--version prints exactly the version string");
   }
 

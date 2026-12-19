@@ -4,6 +4,44 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-12-19
+
+### Fixed
+
+- Disabled (callback-less) Buttons no longer swallow pointer down/up; add
+  `Widget::HitTestSelf()` and opt-in `SetClipToBounds` / `WithClipToBounds`
+  paint clipping (Button clips by default).
+- Grow the text arena on demand up to 16 MiB, count dropped text+font_path bytes
+  atomically, rate-limit drop warnings (first + every 60 dropped frames), and
+  expose `Application::DroppedCommands/DroppedTextBytes/DropWarnings`.
+- Replace the fixed 256 ms presentation wait with `Config::present_timeout_ms`
+  / `--present_timeout_ms` (default 5000 ms, 0 = unlimited) and report whether a
+  stalled frame began replay.
+- Mirror Tgfx's text advance model in `FontMetrics` (no kerning/GSUB, exact
+  pixel size, unmapped code points, full-float cache keys) and add render parity
+  tests.
+- Make coroutine/ring-queue contract violations deterministic with
+  `ResumeViolations`/`AwaitViolations` counters and conditional `noexcept`;
+  throwing T propagates with queue state unchanged.
+- Unify the command-budget default in `Config::kDefaultCommandBudget` and
+  document the unbounded `RenderThread::Wait()` contract.
+
+### CI and tooling
+
+- Publish rolling native payloads (`native-linux-x64-gl.tar.zst`,
+  `native-windows-x64-gl.tar.zst`, manifest and SHA256SUMS) to `native-rolling`;
+  build.yml verifies key/SHA-256/layout and falls back to cache/source.
+- Lint only diff-affected TUs on pull requests (`LUME_TIDY_DIFF_BASE`); full
+  tidy remains on main/tags/manual/CD and the nightly schedule.
+- Cancel superseded CI runs per ref and skip docs-only changes.
+
+### Known limitations
+
+- Element/key reuse (L-01), global state (L-10), incremental layout (L-11), and
+  input/accessibility gaps are v0.2.0 epics (#57, #65, #66, #71).
+- Windows DPI scaling (L-07, #69) and `mcpplibs.os` (#55, needs mcpp pin >=
+  2026.12.13.1) remain open.
+
 ## [0.1.8] - 2026-12-19
 
 ### Fixed

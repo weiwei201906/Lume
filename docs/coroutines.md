@@ -84,8 +84,17 @@ Properties:
   parent.
 - Single ownership: exactly one `Task` object owns the coroutine frame. A
   scheduled (detached) task transfers ownership to the scheduler. A
-  default-constructed or moved-from `Task` has no frame; awaiting it completes
-  immediately with a default value.
+  default-constructed `Task` has no frame; awaiting it completes immediately
+  with a default value. Awaiting a moved-from, released, or consumed `Task`, a
+  moved-from awaiter, or resuming before completion increments
+  `PromiseBase::AwaitViolations()` (thread-local) and still returns `T{}` /
+  completes for `Task<void>` instead of silently taking the normal path.
+- Invalid scheduler resumes - a `kFrame`/`kTimer` waiter passed to `Resume`,
+  another scheduler's waiter, or a null handle/owner - increment
+  `CoroutineScheduler::ResumeViolations()` and leave wait lists untouched.
+  `kFrame`/`kTimer` waiters still resume at their normal frame/timer time.
+  These counters are the release-build (NDEBUG) contract: no silent hang and no
+  abort. Valid external/ready/none resumes behave as before.
 - Non-throwing: `unhandled_exception` terminates. Fallible work returns a
   status value or error type as the task value; there is no built-in
   `Result<T>` alias in this revision.

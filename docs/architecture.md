@@ -349,20 +349,37 @@ render thread.
    Taitank from the root and refreshes absolute bounds down the tree. A dirty
    mutation propagates through `parent_raw_` to the root.
 7. **Paint** - `Frame::BeginPass(command_budget)` then a `PaintContext` and
-   `root->PaintTree(context)`. Text and font paths are copied into the frame
-   text arena. Commands past the budget and text past the arena are dropped and
-   counted; the loop logs a warning.
+   `root->PaintTree(context)`. Text and font paths are copied into the frame's
+   grow-on-demand text arena: it starts at 4 KiB, may grow during the pass
+   (geometrically, up to `Frame::text_arena_limit`, default
+   `Frame::kTextArenaCap` = 16 MiB), and each growth copies the used prefix and
+   re-points earlier text commands' views. `DrawText` admits `font_path` + text
+   as one unit: when the arena limit or the command budget refuses the run, no
+   bytes are copied, the run is dropped whole, `dropped_text_bytes` counts all
+   text + font_path bytes, and a budget refusal also increments
+   `dropped_commands`. The loop logs the first frame with drops and then at most
+   one warning per 60 dropped frames (`DropWarningLimiter`); clean frames do not
+   log or advance the interval. `Application::DroppedCommands()`,
+   `DroppedTextBytes()`, and `DropWarnings()` expose cumulative counts.
 8. **Submit** - `MarkInFlight()` then `RenderThread::Submit(frame)`. If the
    command ring is full or the engine is stopping, the submit fails; the loop
    calls `MarkPresented()`, pumps the main loop, yields, and retries on the next
    tick without allocating a new frame.
-9. **Wait** - wait for `frame_presented` in up to 32 attempts of 8 ms, pumping
-   the platform main loop between attempts. If the render thread has stopped,
-   leave the loop. If the render thread is still running after the attempts,
-   the presentation deadline was missed: log an error, stop the loop, and set
-   the exit code to 1. The submitted frame is not replaced and never reused
-   while in flight. After a successful wait, drain events and wait for the next
-   frame deadline.
+9. **Wait** - wait for the render thread to finish replaying and submitting
+   frame N and return ownership. This is a replay/GPU-submit barrier, not a
+   display vsync fence. Poll `WaitFrame` in 8 ms slices and pump the platform
+   main loop between slices. The deadline is `Config::present_timeout_ms`
+   (default 5000 ms; 0 = no deadline, still leaving the loop if the render
+   thread stops). If the render thread has stopped, leave the loop. If the
+   deadline expires while it is alive, log whether it began the frame
+   (`HasStartedFrame`: replay/driver stall) or never began it (queue/thread
+   stall), stop the loop, and set exit code 1; the submitted frame stays in
+   flight and is never replaced or queued again. Teardown calls
+   `RenderThread::Stop()`/`Wait()`; `Wait()` is unbounded (see 7.2). A failed
+   `Submit` is separate backpressure (ring full or engine stopping): release the
+   in-flight claim and retry next tick without consuming the presentation
+   deadline. After a completed frame, drain events and wait for the next
+   deadline.
 
 At startup, `Run` validates configuration and the root, creates the render
 thread, loads font metrics, mounts the root in the widget tree, builds once so a
@@ -385,6 +402,18 @@ is forced.
    in-flight marker. Then release the semaphore and push an advisory
    `FramePresented` event.
 
+Completion means replay + `EndFrame` submit finished (`EndFrame` flushes and
+submits GPU work without waiting for on-screen presentation). `WaitFrame`
+compares the submitted and completed counters, so an already-completed frame
+returns true while a Stop/fault semaphore release never counts as a completed
+frame. `RenderThread::Wait()` is unbounded by contract: no timeout, no
+cancellation, no in-process escape. `Stop()` only sets the stop flag and
+releases the frame semaphores; it cannot interrupt a render thread blocked
+inside a native window or graphics-driver call (hung swap, fence, or GPU
+submit). If the render thread never returns, `Wait()` (and the join, the
+destructor, and `Application::Run` teardown) blocks indefinitely; a truly
+wedged driver needs process termination or an external watchdog.
+
 On exit, the render thread applies `kStop` if running, drains queued frames
 without presenting them, closes the native window, applies `kFinish`, logs
 dropped droppable events, clears `Running()`, and publishes `kStopped`.
@@ -397,8 +426,16 @@ command storage or a text arena after warm-up.
 
 - `Frame::BeginPass` clears commands and text state, reserves a small command
   floor within the configured budget, and grows the text arena to the last
-  pass's high-water mark. The command buffer grows toward `command_budget`;
-  commands beyond `min(capacity, budget)` are dropped and counted.
+  pass's high-water mark. During a pass the arena grows on demand; `GrowArena`
+  copies the used prefix and repairs recorded text views. A text run refused by
+  the arena limit or command budget is dropped atomically and fully counted in
+  `dropped_text_bytes` (plus `dropped_commands` for a budget refusal), so no
+  font_path prefix is stranded. `Frame::kTextArenaCap` is 16 MiB: payload over
+  that in one frame is still dropped (bounded memory).
+  `Frame::kCommandBudgetDefault` is `Config::kDefaultCommandBudget` (16384), the
+  single source of truth. A missed presentation deadline is still fatal (exit
+  1), but a renderer slower than the old 256 ms default is allowed up to
+  `Config::present_timeout_ms` (default 5000 ms; 0 = no deadline).
 - `frame->in_flight` is the ownership marker. `MarkInFlight` asserts the frame
   is reusable; the render thread calls `MarkPresented` when replay finishes.
   `BeginPass` and `PaintContext` refuse to touch an in-flight frame and count a
@@ -533,7 +570,10 @@ producer/single consumer ring.
 - Producer and consumer cache the opposite index in their own cache line. This
   removes most cross-core loads from the push/pop fast path.
 - `TryPush` and `TryPop` are the only operations on the frame path. They never
-  allocate, never block, and never throw.
+  allocate and never block. They are conditionally `noexcept` on the operation
+  they perform: a throwing copy/move propagates out of a throwing `T` while
+  leaving the slot unconstructed or untouched, and queue indices do not
+  advance on failure. Existing nothrow types remain noexcept.
 - Each direction has its own queue; there is no bidirectional queue.
 
 Channels:
@@ -564,10 +604,14 @@ Channels:
   loses the newest event and increments `DroppedEvents()`; the semaphore is the
   authoritative presentation signal. `Application::Run` logs the dropped count
   at exit.
-- Command budget (`Config::command_budget`, default 16384, command-line flag
-  `command_budget`) is a per-frame recording limit, not a queue capacity.
-  Commands past the budget and text past the arena are dropped and counted;
-  `Run` logs a warning when either counter is nonzero.
+- Command budget (`Config::command_budget`, default `Config::kDefaultCommandBudget`
+  = 16384, command-line flag `command_budget`) is a per-frame recording limit,
+  not a queue capacity. The text arena grows on demand up to
+  `Frame::text_arena_limit` (default 16 MiB) and text is no longer permanently
+  dropped at the old 64 KiB cap. Runs refused by the arena limit or budget are
+  dropped atomically and fully counted in `dropped_text_bytes` (plus
+  `dropped_commands` for a budget refusal); the loop logs the first dropped
+  frame and at most one warning per 60 dropped frames.
 
 ## 10. Render command stream
 
@@ -590,10 +634,20 @@ Rules:
   `DrawText`, `Save`, `Restore`, and `ClipRect` append fully initialized
   commands; a command past the effective limit is dropped and counted.
 - Text is copied into the frame text arena before recording; an arena overflow
-  drops that text command and counts the bytes. The command is self-contained
-  with respect to the widget tree once recorded.
+  drops that text command atomically and counts the full text + font_path bytes.
+  The command is self-contained in the frame and is not re-read from widgets
+  once recorded.
 - Opacity is baked into the recorded color alpha; there is no separate opacity
   command. `PaintContext::Visible` culls rects fully outside the viewport.
+- `Widget::PaintTree` emits `Save` / `ClipRect(Bounds())` / `Restore` for a
+  widget with `SetClipToBounds(true)` (paint-only, opt-in; `Button` enables it
+  by default). Nested clipped widgets emit nested save/clip pairs; descendants
+  wholly outside an inherited clip record no commands. `ClipRect` intersects
+  the backend clip stack at replay.
+- `Widget::HitTestSelf()` lets a widget opt out of being the hit target while
+  keeping children eligible; `Button` returns `HasOnClick()`, so a callback-less
+  button is disabled and lets a clickable ancestor or sibling receive the
+  gesture. It never captures the pointer or consumes down/up.
 - `Save`/`Restore`/`ClipRect` are replayed in order by the embedder; the
   renderer does not recompute layout or call back into the framework.
 - There is no transform, image, path, or draw-line command in this revision,
@@ -667,9 +721,15 @@ The coroutine model is described in [coroutines.md](coroutines.md). The
 invariants are:
 
 - Coroutines run on the UI thread only.
-- `Task<T>` is lazy, move-only, and non-throwing. A default-constructed or
-  moved-from `Task` has no frame; awaiting it completes immediately with a
-  default value instead of dereferencing a null handle.
+- `Task<T>` is lazy and move-only. A default-constructed `Task` has no frame and
+  awaiting it completes immediately with a default value. Awaiting a
+  moved-from/released/consumed task or a moved-from awaiter increments
+  `PromiseBase::AwaitViolations()` and returns `T{}` (or completes for
+  `Task<void>`) instead of silently folding into the normal path.
+- Invalid scheduler resumes (wrong wake-up state, another scheduler's
+  `RunReady`, null handle/owner) increment
+  `CoroutineScheduler::ResumeViolations()` and never mutate wait lists, so a
+  release build (NDEBUG) cannot silently hang or corrupt the queue.
 - The scheduler is intrusive and allocation-free after warm-up for ready,
   frame, timer, and external waiters.
 - `co_await NextFrame()` is the only way a coroutine observes a frame.
@@ -705,7 +765,13 @@ fallback chain can be added without changing the widget API.
 
 - The UI thread measures with `FontMetrics` (FreeType). It never shapes or
   touches Tgfx. The render thread owns `tgfx::Typeface` and `tgfx::Font`
-  objects and shapes text runs.
+  objects and draws text runs. In this Tgfx revision `TextBlob::MakeFrom` maps
+  code points 1:1 without HarfBuzz/kerning/ligatures, so `FontMetrics` mirrors
+  that advance model (`FT_Set_Char_Size` at 72 DPI, the same load flags,
+  per-code-point advances, `size/2` for unmapped code points, UTF-8 tail
+  handling, and face-ratio line metrics). The metrics cache key uses the full
+  float bits of the pixel size rather than a truncated integer. If Tgfx later
+  enables HarfBuzz shaping, `FontMetrics` must adopt the same shaper.
 - `Text` accepts an optional font path at construction or through
   `SetFontPath`; an empty path selects the window's default face. `Button` and
   `TextField` use the default face.
@@ -776,8 +842,11 @@ struct Config {
   std::uint32_t target_fps{60};
   std::uint32_t max_frames{0};
   std::size_t command_capacity{64};   // render queue capacity (CLI flag)
-  std::size_t command_budget{16384};  // per-frame command limit
+  static constexpr std::size_t kDefaultCommandBudget = 16 * 1024;
+  std::size_t command_budget{kDefaultCommandBudget};
   std::size_t event_capacity{256};
+  static constexpr std::uint32_t kDefaultPresentTimeoutMs = 5000;
+  std::uint32_t present_timeout_ms{kDefaultPresentTimeoutMs};  // 0 = unlimited
   std::string font_path;
 };
 
@@ -804,8 +873,10 @@ class Application {
 }  // namespace lume
 ```
 
-Runtime flags, parsed by `mcpplibs.cmdline`, are `target_fps`, `max_frames`, `render_queue_capacity`,
-`command_budget`, `event_queue_capacity`, and `font_path`. Window identity and
+Runtime flags, parsed by `mcpplibs.cmdline`, are `target_fps`, `max_frames`,
+`render_queue_capacity`, `command_budget`, `event_queue_capacity`,
+`present_timeout_ms` (default 5000 ms, 0 = no deadline, max 600000), and
+`font_path`. Window identity and
 size are set by application code on the mutable `Config` returned by
 `CreateConfig`; they are not command-line flags.
 
@@ -917,6 +988,13 @@ Coverage:
   linted or matched by a documented exclusion. `platform/macos.mm` (Objective-
   C++) and `platform/win32.cpp` (Windows SDK headers) are documented exclusions;
   `platform/linux.cpp` is linted when the X11/EGL/GLES headers are available.
+  With `LUME_TIDY_DIFF_BASE`, it maps a committed diff to affected TUs:
+  `src/**` -> library unity TU, `tests/<name>.cpp` -> that test TU, linted
+  `platform/*.cpp` -> its adapter TU. Shared headers, tidy tooling, workflows,
+  and thirdparty changes fall back to the full set; no linted TU prints a skip.
+  `LUME_TIDY_DRY_RUN=1` prints the selection; PR CI is differential, while main
+  pushes, tags, manual dispatch, CD preflight, and the nightly schedule run the
+  full set.
 - `check-version.sh` verifies that `mcpp.toml`, `kLumeVersion` in
   `src/config/config.cppm`, the release-notes heading, the top `CHANGELOG.md`
   section, and the README current-release link all carry the same version.
@@ -936,13 +1014,25 @@ CI jobs in `.github/workflows/ci.yml`:
   `scripts/check.sh --tidy`: generated glog header, then `tidy.sh` with
   a bounded worker pool (`LUME_TIDY_JOBS=4` per shard) and the Linux adapter
   headers installed. Each shard uploads its per-TU logs; together they cover
-  every translation unit.
+  every translation unit. Pull requests set `LUME_TIDY_DIFF_BASE` to the base
+  SHA and lint only affected TUs; pushes, `workflow_dispatch`, and the nightly
+  schedule run the full set. A newer push/PR run for the same ref cancels the
+  previous run; docs-only changes (`**.md`, `docs/**`, `LICENSE`, issue
+  templates) are ignored by the workflow triggers. A nightly schedule
+  (`17 3 * * *` UTC) keeps full tidy coverage.
 - **build** - calls the reusable `.github/workflows/build.yml` matrix: Linux
-  and Windows each build native thirdparty, build Lume, run tests and release
+  and Windows each obtain native thirdparty, build Lume, run tests and release
   benchmark budgets; Linux also runs `check-package.sh`. The Windows leg
-  uploads its native install tree when CD requests it. Thirdparty installs are
-  cached by OS, backend, compiler/CMake versions, scripts, and pinned
-  submodule commits.
+  uploads its native install tree when CD requests it. Native thirdparty is
+  normally fetched from the `native-rolling` prerelease after key, SHA-256,
+  layout, and backend verification; the Actions cache is a guarded fallback and
+  a source build is the final fallback. `.github/workflows/payloads.yml`
+  rebuilds and publishes the Linux/Windows x64 OpenGL payloads on relevant main
+  pushes and manual dispatch (`native-<os>-x64-gl.tar.zst`,
+  `native-payloads.json`, `SHA256SUMS`). Only its publish job has
+  `contents: write`, and only main publishes. Native payloads change only when
+  native scripts, thirdparty inputs, compiler/CMake versions, or submodule
+  commits change, so ordinary PRs can reuse the rolling asset.
 - **sandbox-consistency (linux, windows)** - post-merge public-package gate on
   pushes to main, `v*` tags, and `workflow_dispatch`: `check-sandbox.sh` in a
   fresh mcpp home. It is deliberately not part of PR CI or CD preflight, because

@@ -57,6 +57,22 @@ two CI jobs (`LUME_TIDY_ONLY` is a local subset filter); the union of all
 shards covers every TU. Report the job count and wall time when a tidy change
 is proposed.
 
+Pull-request CI lints only the translation units affected by the diff. The
+tidy job sets `LUME_TIDY_DIFF_BASE` to the pull request's base SHA, and
+`scripts/tidy.sh` maps changed paths to TUs: `src/**` runs the library unity TU,
+`tests/<name>.cpp` runs `tests_<name>`, and a linted `platform/*.cpp` adapter
+runs its own TU. Shared or unmapped sources under `tests/` or `platform/`
+(`tests/*.h`, `platform/*.h`), tidy tooling (`.clang-tidy`, `scripts/tidy.sh`,
+`scripts/check.sh`, `.github/workflows/**`), and thirdparty or its tooling
+changes fall back to the full set; a diff with no linted TU prints a skip and
+exits 0. Full coverage stays on pushes to main and `v*` tags, manual dispatch,
+CD preflight, and the nightly schedule (`17 3 * * *` UTC), which is where
+cross-TU effects of a `src` change (for example on test TUs) are caught. Run
+the differential selection locally with
+`LUME_TIDY_DIFF_BASE=origin/main ./scripts/tidy.sh`; add `LUME_TIDY_DRY_RUN=1`
+to print the selected TUs without invoking clang-tidy. `LUME_TIDY_ONLY` and
+`LUME_TIDY_DIFF_BASE` cannot be combined.
+
 `scripts/check.sh --sandbox` is a post-merge public-package check: it needs the
 current version in the public mcpp-index and its release asset on GitHub. It is
 not part of pull-request CI.
@@ -71,9 +87,11 @@ not part of pull-request CI.
 | Release metadata / version bump | `--fast`, `--all`, then tag |
 | Package or workflow change | `--all` plus a manual workflow dispatch where possible |
 
-CI runs lint (`--fast`), tidy, a Linux+Windows build/test/bench matrix, and the
-package consumer check; CD reuses the build gates and requires release notes.
-Tidy failures print per-translation-unit logs under `.tidy/logs/`.
+CI runs lint (`--fast`), differential tidy on pull requests (full tidy on
+pushes, the nightly schedule, and manual dispatch), a Linux+Windows
+build/test/bench matrix, and the package consumer check; CD reuses the build
+gates, runs full tidy in its preflight, and requires release notes. Tidy
+failures print per-translation-unit logs under `.tidy/logs/`.
 
 ## Pull requests
 

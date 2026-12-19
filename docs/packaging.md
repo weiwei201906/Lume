@@ -203,9 +203,12 @@ same contributor scripts as CI:
 
 The `build` job needs preflight and calls the reusable
 `.github/workflows/build.yml` matrix with the release tag. The Linux and Windows
-legs each build native thirdparty, build Lume, run the tests and release
-benchmarks; Linux also runs `scripts/check-package.sh`. A failure on either
-platform stops the release. The Windows leg uploads `thirdparty/_install` as
+legs each obtain native thirdparty (normally from the `native-rolling`
+prerelease when its payload key, SHA-256, layout, and OpenGL marker verify;
+otherwise the Actions cache, then a source build), build Lume, run the tests
+and release benchmarks; Linux also runs `scripts/check-package.sh`. A failure on
+either platform stops the release. The Windows leg uploads
+`thirdparty/_install` as
 the `lume-windows-payload` workflow artifact when requested by CD; there is no
 separate Windows payload job and the native stack is not rebuilt for it.
 

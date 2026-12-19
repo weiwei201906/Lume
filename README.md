@@ -18,7 +18,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.1.8](docs/release-notes/v0.1.8.md); backend build instructions are in
+[v0.1.9](docs/release-notes/v0.1.9.md); backend build instructions are in
 [docs/backends.md](docs/backends.md), package/consumer instructions are in
 [docs/packaging.md](docs/packaging.md), and the v0.1.0 review snapshot (kept for
 history; see the release notes for current state) is in
@@ -61,6 +61,16 @@ The vertical slice is functional:
 - [x] Modules-first `build.mcpp` (`import std; import mcpp;`, no C headers or
       platform macros; `mcpplibs.os` tracked in #55)
 - [x] Runtime flags parsed by `mcpplibs.cmdline`; gflags dependency removed
+- [x] Callback-less Buttons are disabled in hit testing; opt-in clip-to-bounds
+      painting (`Button` clips by default)
+- [x] Text metrics mirror Tgfx's advance model; font-size cache keys use full
+      float bits
+- [x] Grow-on-demand 16 MiB text arena, bounded drop warnings, configurable
+      presentation timeout, single command-budget default
+- [x] Deterministic coroutine/ring-queue contract violations instead of
+      assert-only aborts
+- [x] Rolling native payload prerelease (`native-linux-x64-gl.tar.zst`,
+      `native-windows-x64-gl.tar.zst`) for CI and external `LUME_INSTALL_DIR`
 - [x] Distinct issue forms for bug, feature, performance, DevEx, docs, and
       questions
 - [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive
@@ -173,9 +183,18 @@ class node_developer,node_tgfx toneIndigo
 
 CI runs the build, tests, and release benchmark budgets on Linux and on
 Windows/MinGW (MSYS2 MINGW64); Linux CI also runs the lint gates, clang-tidy,
-and the package consumer check. Documentation-only pushes and pull requests
-(`**.md`, `docs/**`, `LICENSE`, issue templates) skip CI; newer runs for the same
-ref cancel the previous run. A post-merge `sandbox-consistency` job (Linux and
+and the package consumer check. Pull requests use differential clang-tidy: only
+translation units affected by the diff run (`src/**` runs the library unity TU,
+`tests/<name>.cpp` runs that test TU, a linted `platform/*.cpp` adapter runs its
+TU; tidy tooling, shared headers, and thirdparty changes fall back to the full
+set). Full clang-tidy coverage runs on pushes to main and `v*` tags, manual
+dispatch, CD preflight, and the nightly schedule (`17 3 * * *` UTC). Native
+thirdparty installs normally come from the `native-rolling` prerelease assets
+(verified by key/SHA-256/layout), with the Actions cache and a source build as
+fallbacks; `payloads.yml` refreshes them from main. Documentation-only pushes
+and pull requests (`**.md`, `docs/**`, `LICENSE`, issue templates) skip CI;
+newer runs for the same ref cancel the previous run (scheduled and push runs use
+separate concurrency groups). A post-merge `sandbox-consistency` job (Linux and
 Windows, plus manual `workflow_dispatch`) runs `scripts/check-sandbox.sh`: it
 initializes a fresh isolated mcpp home, checks `mcpp self doctor`, verifies the
 public mcpp-index descriptor and release asset SHA-256, then runs
@@ -204,6 +223,10 @@ On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 
 `scripts/check.sh --fast`, `--tidy`, `--package`, and `--all` wrap the gates
 above; `--tidy` generates the glog header a fresh checkout needs.
+`LUME_TIDY_DIFF_BASE=origin/main ./scripts/tidy.sh` lints only the translation
+units affected by the committed diff; add `LUME_TIDY_DRY_RUN=1` to print the
+selection without invoking clang-tidy. With the variable unset, every TU runs
+(the default for local runs, main pushes, and releases).
 See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and when to run which
 gate.
 
@@ -215,6 +238,34 @@ builds and runs a headless downstream consumer):
 ./scripts/check-package.sh
 ```
 
+### Rolling native payloads
+
+CI, CD, and external users can skip the native thirdparty source build by
+downloading the rolling OpenGL payload for Linux x64 or Windows x64 from the
+[`native-rolling`](https://github.com/weiwei201906/Lume/releases/tag/native-rolling)
+prerelease. Each archive contains a top-level `_install/` directory:
+
+```bash
+mkdir -p /tmp/lume-native
+curl -L -o /tmp/lume-native/native-linux-x64-gl.tar.zst \
+  https://github.com/weiwei201906/Lume/releases/download/native-rolling/native-linux-x64-gl.tar.zst
+zstd -dc /tmp/lume-native/native-linux-x64-gl.tar.zst | tar -xf - -C /tmp/lume-native
+export LUME_INSTALL_DIR=/tmp/lume-native/_install
+./scripts/build.sh
+```
+
+Windows users download `native-windows-x64-gl.tar.zst` (MinGW GCC 16.2, x64).
+Extracting into a checkout's `thirdparty/` restores `thirdparty/_install`
+directly, so `LUME_INSTALL_DIR` is then unnecessary. `native-payloads.json`
+records the source commit, payload key, compiler, CMake version, submodule
+revisions, and each asset's SHA-256/size; `SHA256SUMS` covers both payloads and
+the manifest. These are rolling, cache-like assets replaced in place on relevant
+main pushes, not versioned releases: compare the manifest's compiler, CMake, and
+submodule fields with your environment, and fall back to
+`scripts/build-thirdparty.sh` if they do not match. CI accepts a payload only
+when its key matches and verifies the SHA-256 and layout, otherwise it falls
+back to the guarded Actions cache and a source build.
+
 Lume is a library package: applications import `lume`, configure the window, and
 own their widget tree. `Application` owns a `WidgetTree` for the root passed to
 `Run`; tests can mount a `WidgetTree` directly. See
@@ -222,11 +273,12 @@ own their widget tree. `Application` owns a `WidgetTree` for the root passed to
 [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 Runtime flags, parsed by `mcpplibs.cmdline`, are `target_fps`, `max_frames`,
-`render_queue_capacity`, `command_budget`, `event_queue_capacity`, and
-`font_path`. `--help` and `--version` print and exit 0; usage errors print a
-message and exit 2; value-range checks still report `ConfigError` from
-`CreateConfig`. Window title and size are set by application code on the
-`Config` returned by `CreateConfig`.
+`render_queue_capacity`, `command_budget`, `event_queue_capacity`,
+`present_timeout_ms` (default 5000 ms, 0 = no deadline), and `font_path`.
+`--help` and `--version` print and exit 0; usage errors print a message and exit
+2; value-range checks still report `ConfigError` from `CreateConfig`. Window
+title and size are set by application code on the `Config` returned by
+`CreateConfig`.
 
 ## Configuration
 
@@ -236,6 +288,7 @@ config->window_title = "My App";
 config->window_width = 960;
 config->window_height = 600;
 config->target_fps = 120;
+config->present_timeout_ms = 5000;  // 0 = wait without a deadline
 
 lume::Application app(config);
 return app.Run(root);
@@ -334,5 +387,6 @@ index is reported as SKIP, not as a pass.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
 
 
