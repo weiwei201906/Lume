@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <clocale>
+#include <functional>
 #include <utility>
 #include <memory>
 #include <string>

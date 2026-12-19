@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -83,6 +84,14 @@ class TestPlatformWindowAdapter final : public detail::PlatformWindow {
 
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
     return nullptr;
+  }
+
+  void RunOnWindowThread(const std::function<void()>& task) override {
+    if (window_ != nullptr) {
+      window_->RunOnWindowThread(task);
+    } else {
+      task();
+    }
   }
 
   [[nodiscard]] auto Width() const -> int override {
@@ -194,8 +203,11 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
   Close();
 
   const auto test_factory = detail::GetTestPlatformWindowFactory();
+  bool test_render_ready = false;
   if (test_factory != nullptr) {
-    impl_->platform = std::make_unique<TestPlatformWindowAdapter>(test_factory());
+    auto test_window = test_factory();
+    test_render_ready = test_window != nullptr && test_window->IsRenderReady();
+    impl_->platform = std::make_unique<TestPlatformWindowAdapter>(std::move(test_window));
   } else {
     impl_->platform = detail::CreatePlatformWindow();
   }
@@ -203,6 +215,17 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
     LOG(ERROR) << "platform window creation failed";
     Close();
     return false;
+  }
+
+  if (test_render_ready) {
+    // Headless test seam: the fake stands in for the Tgfx window, device, and
+    // locked context so BeginFrame can reach the RunOnWindowThread
+    // surface-creation hook without a GPU. tgfx::Surface::MakeFrom(nullptr,
+    // nullptr) is a safe no-op, so a frame still cannot be rendered.
+    impl_->raw_pointer_events.reserve(32);
+    impl_->raw_key_events.reserve(16);
+    (void)impl_->typefaces.SetDefault(font_path, kDefaultFontCandidates);
+    return true;
   }
 
   impl_->tgfx_window = impl_->platform->CreateTgfxWindow();
@@ -274,14 +297,23 @@ void NativeWindow::Close() {
 }
 
 auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
-  if (impl_ == nullptr || impl_->context == nullptr || impl_->tgfx_window == nullptr) {
+  // A null platform means the window was never created or has been closed. A
+  // null context or Tgfx window cannot produce a surface either, but
+  // tgfx::Surface::MakeFrom() handles both by returning null, so the request
+  // still goes through the platform's window-thread hook.
+  if (impl_ == nullptr || impl_->platform == nullptr) {
     return false;
   }
   const int width = Width();
   const int height = Height();
   if (impl_->surface == nullptr || width != impl_->surface_width ||
       height != impl_->surface_height) {
-    impl_->surface = tgfx::Surface::MakeFrom(impl_->context, impl_->tgfx_window);
+    // On macOS the CGL/Metal render target is created inside Surface::MakeFrom
+    // and AppKit requires that to happen on the main thread. Ask the platform
+    // to run the creation on its window thread; every other adapter runs the
+    // task directly on the render thread.
+    impl_->platform->RunOnWindowThread(
+        [&] { impl_->surface = tgfx::Surface::MakeFrom(impl_->context, impl_->tgfx_window); });
     impl_->surface_width = width;
     impl_->surface_height = height;
   }

@@ -2,6 +2,7 @@
 // embedder. No tgfx header or platform header is included here.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -36,6 +37,15 @@ class PlatformWindow {
   virtual auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> = 0;
   [[nodiscard]] virtual auto Width() const -> int = 0;
   [[nodiscard]] virtual auto Height() const -> int = 0;
+
+  // Runs a task on the thread that owns the native window, which is the only
+  // thread allowed to create the platform's render target (on macOS, AppKit and
+  // CGL require the main thread). The embedder uses this for surface creation;
+  // adapters whose window thread is the caller's run the task directly. The
+  // call is synchronous and the task must have completed before this returns.
+  virtual void RunOnWindowThread(const std::function<void()>& task) {
+    task();
+  }
 };
 
 auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow>;

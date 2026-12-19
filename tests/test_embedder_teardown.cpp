@@ -4,9 +4,12 @@
 // private fake-platform seam. The first test drives the same ordering helper
 // NativeWindow::Close uses with fake Tgfx resources and a fake platform; the
 // rest check that NativeWindow releases the platform window on every Create
-// failure path and that Close stays idempotent.
+// failure path and that Close stays idempotent. A render-ready fake also lets
+// BeginFrame reach the window-thread hook used for surface creation without a
+// GPU, so the tests record that hook.
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -73,6 +76,10 @@ struct FakeWindowState {
   int create_count = 0;
   int close_count = 0;
   std::thread::id close_thread;
+  int run_on_window_thread_calls = 0;
+  int window_thread_tasks_run = 0;
+  bool render_ready = false;
+  bool forward_window_thread_task = true;
   int width = 0;
   int height = 0;
 };
@@ -107,6 +114,24 @@ class FakeTestPlatformWindow final : public lume::detail::TestPlatformWindow {
 
   [[nodiscard]] auto Height() const -> int override {
     return g_fake_state == nullptr ? 0 : g_fake_state->height;
+  }
+
+  void RunOnWindowThread(const std::function<void()>& task) override {
+    bool forward = true;
+    if (g_fake_state != nullptr) {
+      ++g_fake_state->run_on_window_thread_calls;
+      forward = g_fake_state->forward_window_thread_task;
+      if (forward) {
+        ++g_fake_state->window_thread_tasks_run;
+      }
+    }
+    if (forward) {
+      task();
+    }
+  }
+
+  [[nodiscard]] auto IsRenderReady() const -> bool override {
+    return g_fake_state != nullptr && g_fake_state->render_ready;
   }
 };
 
@@ -217,12 +242,81 @@ auto TestCloseBeforeCreate() -> bool {
   return window.Width() == 0 && state.create_count == 0 && state.close_count == 0;
 }
 
+// BeginFrame creates the surface inside PlatformWindow::RunOnWindowThread. A
+// render-ready fake lets Create succeed without a GPU, so the hook records the
+// call and forwards the task, which reaches Surface::MakeFrom with empty
+// render state and safely produces no surface.
+auto TestSurfaceCreationUsesWindowThread() -> bool {
+  FakeWindowState state;
+  state.create_result = true;
+  state.render_ready = true;
+  const SeamGuard guard(&state);
+  lume::NativeWindow window;
+  if (!window.Create(320, 200, "Lume", "")) {
+    return false;
+  }
+  // Create only sets up the window; the hook runs when a frame needs a surface.
+  if (state.run_on_window_thread_calls != 0) {
+    return false;
+  }
+  if (window.BeginFrame(lume::Color::FromRgba8(0, 0, 0))) {
+    return false;
+  }
+  if (state.run_on_window_thread_calls != 1 || state.window_thread_tasks_run != 1) {
+    return false;
+  }
+  // The task produced no surface, so the next frame requests creation again
+  // instead of reusing anything.
+  if (window.BeginFrame(lume::Color::FromRgba8(0, 0, 0))) {
+    return false;
+  }
+  if (state.run_on_window_thread_calls != 2 || state.window_thread_tasks_run != 2) {
+    return false;
+  }
+  // The hook owns execution of the creation task: when it withholds the task
+  // no surface is created, and BeginFrame still reports failure.
+  state.forward_window_thread_task = false;
+  if (window.BeginFrame(lume::Color::FromRgba8(0, 0, 0))) {
+    return false;
+  }
+  if (state.run_on_window_thread_calls != 3 || state.window_thread_tasks_run != 2) {
+    return false;
+  }
+  window.Close();
+  return state.close_count == 1;
+}
+
+// Without a platform window (before Create, or after a failed Create closed
+// it), BeginFrame returns false without invoking the window-thread hook.
+auto TestBeginFrameWithoutPlatformSkipsHook() -> bool {
+  FakeWindowState state;
+  state.render_ready = true;
+  const SeamGuard guard(&state);
+  lume::NativeWindow window;
+  if (window.BeginFrame(lume::Color::FromRgba8(0, 0, 0))) {
+    return false;
+  }
+  if (state.run_on_window_thread_calls != 0) {
+    return false;
+  }
+  state.create_result = true;
+  state.render_ready = false;
+  if (window.Create(320, 200, "Lume", "")) {
+    return false;
+  }
+  if (window.BeginFrame(lume::Color::FromRgba8(0, 0, 0))) {
+    return false;
+  }
+  return state.run_on_window_thread_calls == 0 && state.close_count == 1;
+}
+
 }  // namespace
 
 auto main() -> int {
   const bool ok = TestTeardownOrder() && TestCreateFailureClosesPlatform() &&
                   TestTgfxWindowFailureClosesPlatform() && TestCreateRetriesAfterFailure() &&
-                  TestCloseBeforeCreate();
+                  TestCloseBeforeCreate() && TestSurfaceCreationUsesWindowThread() &&
+                  TestBeginFrameWithoutPlatformSkipsHook();
   if (!ok) {
     return 1;
   }

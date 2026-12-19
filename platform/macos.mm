@@ -7,10 +7,13 @@
 // Threading: AppKit requires the main thread for windows, views, event
 // dispatch, and teardown, while Lume's embedder creates, polls, and closes the
 // platform window on its render thread. Every Cocoa entry point below checks
-// the calling thread and marshals to the main queue. Threads other than the
-// main thread block with dispatch_sync, so the main thread must keep pumping
-// the main queue while it waits: Application::Run, RenderThread::Start, and the
-// RenderThread join loop do that through NativeWindow::PumpMainThread.
+// the calling thread and marshals to the main queue. Window and Tgfx window
+// creation run on the main thread, and surface creation (which creates the CGL
+// or Metal render target) is routed through PlatformWindow::RunOnWindowThread
+// so it runs there as well. Threads other than the main thread block with
+// dispatch_sync, so the main thread must keep pumping the main queue while it
+// waits: Application::Run, RenderThread::Start, and the RenderThread join loop
+// do that through NativeWindow::PumpMainThread.
 //
 // Ownership: this file is normally compiled without ARC, matching Tgfx's
 // Objective-C++ sources. Cocoa pointers are stored as __unsafe_unretained and
@@ -26,6 +29,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -180,6 +184,25 @@ class MacWindow final : public PlatformWindow {
 
   [[nodiscard]] auto Height() const -> int override {
     return height_.load();
+  }
+
+  // AppKit and CGL require the main thread to create the window's render
+  // target, so surface creation is dispatched there synchronously for the
+  // CGL/Metal window modes. The block only uses `task`, which stays valid for
+  // the duration of this synchronous call; the main thread must pump its queue
+  // while the render thread waits.
+  void RunOnWindowThread(const std::function<void()>& task) override {
+    if ([NSThread isMainThread]) {
+      @autoreleasepool {
+        task();
+      }
+      return;
+    }
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      @autoreleasepool {
+        task();
+      }
+    });
   }
 
   // Called by the Cocoa view and the window delegate; both always run on the
@@ -408,11 +431,12 @@ auto MacWindow::CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> {
   if (view_ == nil) {
     return nullptr;
   }
-  // Tgfx creates the device and the platform window here. Note that
+  // Tgfx creates the device and the platform window here, on the main thread.
   // CGLWindow::onCreateRenderTarget() later runs inside Surface::MakeFrom() from
-  // the embedder's render loop; Tgfx requires the CGL render target to be
-  // created on the main thread as well, so a full Apple port also has to move
-  // surface creation to the main thread.
+  // the embedder's render loop; the embedder routes that call through
+  // PlatformWindow::RunOnWindowThread() above, so surface creation also runs on
+  // the main thread. Window and surface creation both happen on the main
+  // thread; only drawing and presentation run on the render thread.
   std::shared_ptr<tgfx::Window> tgfx_window;
   @autoreleasepool {
 #if defined(LUME_BACKEND_METAL)
