@@ -4,7 +4,8 @@ on:
   push:
   pull_request:
   # Manual runs are how the public-package gate is exercised after a release's
-  # mcpp-index entry is merged; see sandbox-consistency below.
+  # mcpp-index entry is merged; see sandbox-consistency below. A manual run also
+  # exercises the reusable build workflow on both Linux and Windows.
   workflow_dispatch:
 
 # macOS is intentionally not a CI job: the pinned Tgfx revision trips Apple
@@ -20,176 +21,45 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install clang-format
         run: sudo apt-get update && sudo apt-get install -y clang-format
-      - name: Check version metadata
-        run: ./scripts/check-version.sh
-      - name: Check ASCII
-        run: ./scripts/check-ascii.sh
-      - name: Check formatting
-        run: ./scripts/format.sh --check
+      - name: Check version metadata, ASCII, and formatting
+        run: ./scripts/check.sh --fast
 
   tidy:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: false
       - name: Initialize submodules with retry
         shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            git submodule sync --recursive
-            if git submodule update --init --recursive --jobs 4; then
-              exit 0
-            fi
-            sleep $((attempt * 10))
-          done
-          exit 1
+        run: ./scripts/bootstrap.sh
       - name: Install tools and Linux adapter headers
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-tidy cmake g++ make \
             libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
-      - name: Generate gflags and glog headers
-        run: |
-          cmake -S thirdparty/gflags -B thirdparty/_build/gflags \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DBUILD_TESTING=OFF \
-            -DINSTALL_HEADERS=ON \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DBUILD_STATIC_LIBS=ON
-          cmake -S thirdparty/glog -B thirdparty/_build/glog \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DBUILD_TESTING=OFF \
-            -DWITH_GFLAGS=OFF \
-            -DWITH_UNWIND=OFF
-      - name: Run clang-tidy
+      - name: Generate tidy headers and run clang-tidy
         env:
           CLANG_TIDY: clang-tidy
           CXX: g++
-        run: ./scripts/tidy.sh
+          # ubuntu-latest has 4 vCPUs; every clang-tidy process parses the
+          # generated library.hpp, so more workers than cores only thrash.
+          LUME_TIDY_JOBS: 4
+        run: ./scripts/check.sh --tidy
+      - name: Upload clang-tidy per-TU logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tidy-logs
+          path: .tidy/logs
+          if-no-files-found: ignore
+          retention-days: 7
 
   build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: false
-      - name: Initialize submodules with retry
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            git submodule sync --recursive
-            if git submodule update --init --recursive --jobs 4; then
-              exit 0
-            fi
-            sleep $((attempt * 10))
-          done
-          exit 1
-      - name: Install build tools and GL headers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake g++ make libssl-dev \
-            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
-      - name: Install mcpp
-        run: python3 -m pip install --user "mcpp-bin==2026.10.24.1"
-      - name: Build native thirdparty
-        run: ./scripts/build-thirdparty.sh
-      - name: Build Lume
-        run: ./scripts/build.sh
-      - name: Run tests
-        run: ./scripts/test.sh
-      - name: Enforce performance budgets
-        run: ./scripts/bench.sh
-      - name: Check mcpp package descriptor and consumer
-        run: ./scripts/check-package.sh
-
-  windows:
-    # Windows/MinGW coverage for the Win32 adapter and the MinGW build paths in
-    # build.mcpp and scripts/build-thirdparty.sh. The MSYS2 MINGW64 toolchain
-    # builds the native thirdparty stack and mcpp resolves its own GCC
-    # toolchain; Lume, the tests, and the release budget gate then run on
-    # Windows. The harness is headless, so no desktop session is needed.
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: false
-      - name: Initialize submodules with retry
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            git submodule sync --recursive
-            if git submodule update --init --recursive --jobs 4; then
-              exit 0
-            fi
-            sleep $((attempt * 10))
-          done
-          exit 1
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: false
-          # Keep the runner's Python/mcpp tools on PATH inside the MSYS2 shell.
-          path-type: inherit
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-make
-      - name: Install mcpp
-        shell: bash
-        run: |
-          python -m pip install "mcpp-bin==2026.10.24.1"
-          scripts_dir="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
-          echo "${scripts_dir}" >> "$GITHUB_PATH"
-      - name: Select the MinGW GCC toolchain
-        run: |
-          # mcpp's first run on Windows defaults to LLVM/MSVC; the native
-          # thirdparty stack and build.mcpp link against MinGW GCC.
-          mcpp toolchain install gcc@16.2.0
-          mcpp toolchain default gcc@16.2.0
-      - name: Show toolchain
-        run: |
-          uname -s
-          g++ --version | head -n 1
-          mingw32-make --version | head -n 1
-          command -v mcpp
-          mcpp --version
-      - name: Build native thirdparty (MinGW/OpenGL)
-        run: |
-          # Build the native stack with the same MinGW GCC runtime that mcpp
-          # uses; MSYS2's own GCC uses a different C++/CRT ABI.
-          # mcpp installs toolchains under %USERPROFILE%\.mcpp on Windows.
-          # MSYS2's $HOME is a different directory, so translate the Windows
-          # profile path instead of using $HOME.
-          if [ -n "${USERPROFILE:-}" ] && command -v cygpath >/dev/null 2>&1; then
-            MCPP_HOME="$(cygpath -u "$USERPROFILE")/.mcpp"
-          else
-            MCPP_HOME="$HOME/.mcpp"
-          fi
-          GCC_BIN="$MCPP_HOME/registry/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin"
-          if [ ! -x "$GCC_BIN/g++.exe" ]; then
-            echo "mcpp MinGW GCC 16.2 not found at $GCC_BIN" >&2
-            exit 1
-          fi
-          export PATH="$GCC_BIN:$PATH"
-          export CC="$GCC_BIN/gcc.exe"
-          export CXX="$GCC_BIN/g++.exe"
-          echo "native compiler: $(g++ --version | head -n 1)"
-          ./scripts/build-thirdparty.sh
-      - name: Build Lume
-        run: ./scripts/build.sh
-      - name: Run tests
-        run: ./scripts/test.sh
-      - name: Enforce performance budgets
-        run: ./scripts/bench.sh
+    # Reusable Linux+Windows build/test/bench workflow, shared with CD. The
+    # Linux leg also runs the mcpp package/consumer check. See build.yml.
+    uses: ./.github/workflows/build.yml
 
   sandbox-consistency:
     # Public-package gate (issue #44): build and run a real consumer of the

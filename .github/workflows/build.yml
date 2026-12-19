@@ -1,0 +1,272 @@
+name: build
+
+# Reusable native build/test/bench gate for Linux and Windows.
+#
+# CI calls this workflow for every push and pull request, and CD calls it to
+# validate a release tag. Both platforms run the same native build, tests,
+# performance budgets, and (on Linux) the mcpp package/consumer check, so a tag
+# release cannot ship unless the Windows Lume build and tests pass too.
+#
+# The Windows leg also uploads its native thirdparty install tree as the
+# `lume-windows-payload` artifact when `upload-windows-payload` is set; CD's
+# release job consumes that artifact instead of rebuilding the payload in a
+# separate job.
+#
+# The native thirdparty install tree (thirdparty/_install) is cached with a key
+# derived from the runner OS, backend, compiler/CMake versions, build scripts
+# and pinned submodule commits. A hit skips scripts/build-thirdparty.sh; a miss
+# builds it and saves the cache only after the build succeeded. A stale or
+# partial install tree therefore cannot poison a build: any change to one of
+# the key inputs produces a new key, and the build path always runs on a miss.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref to check out; defaults to the caller's ref"
+        required: false
+        type: string
+        default: ""
+      upload-windows-payload:
+        description: "Upload the Windows thirdparty install tree as lume-windows-payload"
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to check out; defaults to the selected ref"
+        required: false
+        type: string
+        default: ""
+      upload-windows-payload:
+        description: "Upload the Windows thirdparty install tree as lume-windows-payload"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    # No macOS job: the pinned Tgfx revision does not build cleanly with Apple
+    # Clang's -Werror and platform/macos.mm is not exercised on a macOS host
+    # (issue #38). See the comment at the top of ci.yml.
+    name: native (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            shell: bash
+            build_jobs: 4
+          - name: windows
+            os: windows-latest
+            # The MSYS2 shell provides make/gcc for the native stack; the
+            # runner's Python/mcpp tools stay on PATH via path-type: inherit.
+            shell: msys2 {0}
+            build_jobs: 4
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    env:
+      # Both platforms use the OpenGL backend, so key and build the cache for
+      # the same backend explicitly instead of relying on "auto".
+      LUME_BACKEND: opengl
+      # GitHub-hosted runners have 4 vCPUs / 16 GB RAM. Each tgfx translation
+      # unit is memory hungry, so 4 is the measured-safe default (was 2).
+      LUME_BUILD_JOBS: ${{ matrix.build_jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: false
+
+      # Before the MSYS2 environment exists on Windows, steps still need a
+      # shell that is available on the runner; Git Bash works on both platforms.
+      - name: Initialize submodules with retry
+        shell: bash
+        run: ./scripts/bootstrap.sh
+
+      # ---- Linux setup -----------------------------------------------------
+      - name: Install Linux build tools and GL headers
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ make libssl-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
+
+      - name: Install mcpp (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python3 -m pip install --user "mcpp-bin==2026.10.24.1"
+
+      # ---- Windows setup ---------------------------------------------------
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: MINGW64
+          update: false
+          # Keep the runner's Python/mcpp tools on PATH inside the MSYS2 shell.
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+
+      - name: Install mcpp (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install "mcpp-bin==2026.10.24.1"
+          scripts_dir="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "${scripts_dir}" >> "$GITHUB_PATH"
+
+      - name: Select the MinGW GCC toolchain
+        if: runner.os == 'Windows'
+        run: |
+          # mcpp's first run on Windows defaults to LLVM/MSVC; the native
+          # thirdparty stack and build.mcpp link against MinGW GCC.
+          mcpp toolchain install gcc@16.2.0
+          mcpp toolchain default gcc@16.2.0
+
+      - name: Expose the MinGW GCC toolchain to the build
+        if: runner.os == 'Windows'
+        run: |
+          # Build the native stack with the same MinGW GCC runtime that mcpp
+          # uses; MSYS2's own GCC uses a different C++/CRT ABI.
+          # mcpp installs toolchains under %USERPROFILE%\.mcpp on Windows.
+          # MSYS2's $HOME is a different directory, so translate the Windows
+          # profile path instead of using $HOME.
+          if [ -n "${USERPROFILE:-}" ] && command -v cygpath >/dev/null 2>&1; then
+            MCPP_HOME="$(cygpath -u "$USERPROFILE")/.mcpp"
+          else
+            MCPP_HOME="$HOME/.mcpp"
+          fi
+          GCC_BIN="$MCPP_HOME/registry/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin"
+          if [ ! -x "$GCC_BIN/g++.exe" ]; then
+            echo "mcpp MinGW GCC 16.2 not found at $GCC_BIN" >&2
+            exit 1
+          fi
+          # Persist Windows-style paths across steps: the runner adds
+          # GITHUB_PATH entries to PATH for the next MSYS2 shell, and CMake
+          # gets CC/CXX as native Windows paths.
+          cygpath -w "$GCC_BIN" >> "$GITHUB_PATH"
+          echo "CC=$(cygpath -w "$GCC_BIN/gcc.exe")" >> "$GITHUB_ENV"
+          echo "CXX=$(cygpath -w "$GCC_BIN/g++.exe")" >> "$GITHUB_ENV"
+
+      - name: Show toolchain
+        run: |
+          uname -s
+          g++ --version | head -n 1
+          cmake --version | head -n 1
+          command -v mcpp
+          mcpp --version
+
+      # ---- Native thirdparty cache ----------------------------------------
+      - name: Compute native thirdparty cache key
+        id: thirdparty-key
+        run: |
+          set -euo pipefail
+          backend="${LUME_BACKEND:-opengl}"
+          compiler="$(g++ --version | head -n 1)"
+          cmake_version="$(cmake --version | head -n 1)"
+          arch="$(uname -m)"
+          # Every input that can change the installed binaries: the driver
+          # script, the CMake project, the backend fetch/stub files, the
+          # compiler and CMake versions, and all pinned (including nested)
+          # submodule commits.
+          files_hash="$(sha256sum scripts/build-thirdparty.sh scripts/fetch-backend-deps.sh \
+            thirdparty/CMakeLists.txt thirdparty/stubs/vendor.cmake | sha256sum | awk '{print $1}')"
+          material="$(mktemp)"
+          {
+            echo "format=v1"
+            echo "os=${{ runner.os }}"
+            echo "arch=${arch}"
+            echo "backend=${backend}"
+            echo "compiler=${compiler}"
+            echo "cmake=${cmake_version}"
+            echo "files=${files_hash}"
+            git submodule status --recursive | awk '{print $1 " " $2}' | sort
+          } > "${material}"
+          material_hash="$(sha256sum "${material}" | awk '{print $1}')"
+          rm -f "${material}"
+          key="thirdparty-v1-${{ runner.os }}-${backend}-${material_hash}"
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+          echo "native thirdparty cache key: ${key}"
+
+      - name: Restore cached native thirdparty install tree
+        id: thirdparty-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: thirdparty/_install
+          key: ${{ steps.thirdparty-key.outputs.key }}
+
+      - name: Report native thirdparty cache result
+        env:
+          CACHE_HIT: ${{ steps.thirdparty-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.thirdparty-key.outputs.key }}
+        run: |
+          if [ "${CACHE_HIT}" = "true" ]; then
+            echo "native thirdparty cache: HIT (${CACHE_KEY}); skipping build"
+            echo "### Native thirdparty cache: HIT" >> "$GITHUB_STEP_SUMMARY"
+            echo "thirdparty build: skipped (cache hit)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "native thirdparty cache: MISS (${CACHE_KEY}); building from source"
+            echo "### Native thirdparty cache: MISS" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build native thirdparty
+        if: steps.thirdparty-cache.outputs.cache-hit != 'true'
+        run: |
+          start=$SECONDS
+          ./scripts/build-thirdparty.sh
+          elapsed=$((SECONDS - start))
+          echo "native thirdparty build: ${elapsed}s with LUME_BUILD_JOBS=${LUME_BUILD_JOBS}"
+          echo "thirdparty build: ${elapsed}s (LUME_BUILD_JOBS=${LUME_BUILD_JOBS})" >> "$GITHUB_STEP_SUMMARY"
+
+      # Save only after the build succeeded and only on a miss, so a failed or
+      # partial install tree is never cached under the key.
+      - name: Save native thirdparty install tree
+        if: success() && steps.thirdparty-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: thirdparty/_install
+          key: ${{ steps.thirdparty-key.outputs.key }}
+
+      # ---- Lume build, tests, budgets --------------------------------------
+      - name: Build Lume
+        run: |
+          start=$SECONDS
+          ./scripts/build.sh
+          echo "Lume build: $((SECONDS - start))s"
+
+      - name: Run tests
+        run: ./scripts/test.sh
+
+      - name: Enforce performance budgets
+        run: ./scripts/bench.sh
+
+      # Linux-only: descriptor, independent SHA-256 and the headless consumer
+      # build. Kept in CI and required by CD because release needs this job.
+      - name: Check mcpp package descriptor and consumer (Linux)
+        if: runner.os == 'Linux'
+        run: ./scripts/check-package.sh
+
+      # CD consumes this artifact in its release job. It is the same install
+      # tree the Windows build and tests above just used.
+      - name: Upload Windows native payload
+        if: runner.os == 'Windows' && inputs.upload-windows-payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: lume-windows-payload
+          path: thirdparty/_install
+          if-no-files-found: error

@@ -1,12 +1,50 @@
 #!/usr/bin/env bash
 # Build the native thirdparty stack (Tgfx, FreeType, gflags, and the small
 # vendor libraries Tgfx needs) and install it under thirdparty/_install.
+#
+# Environment:
+#   LUME_BUILD_JOBS  cmake --build parallelism. Defaults to the available CPUs
+#                    capped at 8 (the compile units are memory hungry, and CI
+#                    runners have 4 vCPUs / 16 GB). Any positive integer
+#                    overrides it; workflows pass an explicit value.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 THIRDPARTY="${LUME_THIRDPARTY_DIR:-${ROOT}/thirdparty}"
 BUILD_DIR="${LUME_BUILD_DIR:-${THIRDPARTY}/_build}"
 INSTALL_DIR="${LUME_INSTALL_DIR:-${THIRDPARTY}/_install}"
+
+detect_cpus() {
+  local count=""
+  if command -v nproc >/dev/null 2>&1; then
+    count="$(nproc 2>/dev/null || true)"
+  fi
+  if [[ ! "${count}" =~ ^[1-9][0-9]*$ ]] && command -v getconf >/dev/null 2>&1; then
+    count="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  fi
+  if [[ ! "${count}" =~ ^[1-9][0-9]*$ ]] && command -v sysctl >/dev/null 2>&1; then
+    count="$(sysctl -n hw.ncpu 2>/dev/null || true)"
+  fi
+  if [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s' "${count}"
+  else
+    printf '2'
+  fi
+}
+
+if [[ -z "${LUME_BUILD_JOBS:-}" ]]; then
+  BUILD_JOBS="$(detect_cpus)"
+  if (( BUILD_JOBS > 8 )); then
+    BUILD_JOBS=8
+  fi
+else
+  BUILD_JOBS="${LUME_BUILD_JOBS}"
+  if [[ ! "${BUILD_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "thirdparty: LUME_BUILD_JOBS must be a positive integer, got '${LUME_BUILD_JOBS}'" >&2
+    exit 1
+  fi
+fi
+export LUME_BUILD_JOBS="${BUILD_JOBS}"
 
 if [[ ! -d "${THIRDPARTY}/tgfx" ]]; then
   echo "thirdparty/tgfx is missing; run scripts/bootstrap.sh first" >&2
@@ -75,8 +113,9 @@ if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then
   fi
 fi
 
+started=$SECONDS
 cmake "${CMAKE_ARGS[@]}"
-cmake --build "${BUILD_DIR}" --parallel "${LUME_BUILD_JOBS:-2}"
+cmake --build "${BUILD_DIR}" --parallel "${BUILD_JOBS}"
 cmake --install "${BUILD_DIR}"
 
-echo "thirdparty installed at ${INSTALL_DIR}"
+echo "thirdparty installed at ${INSTALL_DIR} in $((SECONDS - started))s with ${BUILD_JOBS} job(s)"
