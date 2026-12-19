@@ -71,6 +71,8 @@ The vertical slice is functional:
       assert-only aborts
 - [x] Rolling native payload prerelease (`native-linux-x64-gl.tar.zst`,
       `native-windows-x64-gl.tar.zst`) for CI and external `LUME_INSTALL_DIR`
+- [x] Differential PR clang-tidy with nightly full coverage, run cancellation,
+      and docs-only CI skips
 - [x] Distinct issue forms for bug, feature, performance, DevEx, docs, and
       questions
 - [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive
