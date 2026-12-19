@@ -36,10 +36,6 @@
 #   MCPP_EXPECTED_VERSION  mcpp version to require (default 2026.10.24.1, the
 #                          pin in ci.yml/cd.yml and the package's floor)
 #   LUME_KEEP_SANDBOX=1    keep the temporary sandbox for inspection
-#   LUME_SANDBOX_ARCHIVES  optional local archive directory passed to mcpp as
-#                          MCPP_ARCHIVES for the toolchain download (a local
-#                          network workaround; CI leaves it unset and lets mcpp
-#                          fetch the toolchain)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -133,10 +129,6 @@ export MCPP_HOME
 unset MCPP_OFFLINE MCPP_LOCKED MCPP_ARCHIVES MCPP_DENY_EFFECTS \
   MCPP_ALLOW_HOST_LIBS MCPP_ALLOW_HOST_TOOLS XLINGS_HOME \
   XLINGS_MIRROR XLINGS_INSTALL_MIRROR 2>/dev/null || true
-if [[ -n "${LUME_SANDBOX_ARCHIVES:-}" ]]; then
-  export MCPP_ARCHIVES="$LUME_SANDBOX_ARCHIVES"
-  say "using local archive directory ${MCPP_ARCHIVES} for the toolchain download"
-fi
 
 # Stay outside the Lume checkout: doctor and the consumer must not see the
 # repository's own project state, target directory or toolchain.
