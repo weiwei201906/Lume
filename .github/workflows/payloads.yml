@@ -1,0 +1,466 @@
+name: native-payloads
+
+# Rolling native thirdparty payloads for Linux x64 and Windows x64 (OpenGL).
+#
+# This workflow publishes the native thirdparty install tree (thirdparty/_install)
+# as rolling release assets on the `native-rolling` prerelease, so CI, CD, and
+# external users do not depend on the Actions cache (which is branch-scoped,
+# capped at 10 GB, and evicted after inactivity). A push to main that can change
+# the native stack, or a manual dispatch from main, rebuilds both payloads and
+# publishes:
+#
+#   native-linux-x64-gl.tar.zst
+#   native-windows-x64-gl.tar.zst
+#   native-payloads.json
+#   SHA256SUMS
+#
+# Each archive contains a top-level _install/ directory. CI extracts it with
+# `tar -C thirdparty -xf -`, which restores thirdparty/_install; external users
+# can extract it anywhere and set LUME_INSTALL_DIR to the extracted _install
+# directory. native-payloads.json records the source commit, per-leg payload key
+# (the same key build.yml computes), compiler, CMake, file-set hash, and
+# submodule commits, plus each asset's SHA-256 and size.
+#
+# build.yml downloads these assets only when the manifest's payload key matches
+# the key for its own checkout; otherwise (or on any download, checksum, or
+# layout failure) it falls back to building from source. The rolling assets are
+# best-effort, cache-like artifacts: a missing, stale, or rejected asset costs
+# build time, never correctness. The publish job is the only job with
+# contents: write, and it only runs for refs/heads/main.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/payloads.yml"
+      - ".github/workflows/build.yml"
+      - ".gitmodules"
+      - "scripts/bootstrap.sh"
+      - "scripts/build-thirdparty.sh"
+      - "scripts/fetch-backend-deps.sh"
+      - "thirdparty/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Serialize rolling publishes so an older run can never overwrite the assets
+  # produced by a newer main commit. A queued run still executes after the
+  # current one; the latest commit wins.
+  group: native-payloads-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: payload (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            shell: bash
+            asset: native-linux-x64-gl.tar.zst
+            meta: native-linux-x64-gl.json
+            build_jobs: 4
+          - name: windows
+            os: windows-latest
+            shell: msys2 {0}
+            asset: native-windows-x64-gl.tar.zst
+            meta: native-windows-x64-gl.json
+            build_jobs: 4
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    env:
+      # OpenGL is the only backend with published payloads; this matches the
+      # backend build.yml requests for both OS legs.
+      LUME_BACKEND: opengl
+      LUME_BUILD_JOBS: ${{ matrix.build_jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Initialize submodules with retry
+        shell: bash
+        run: ./scripts/bootstrap.sh
+
+      # ---- Toolchain setup (kept in sync with build.yml) -------------------
+      - name: Install Linux build tools, GL headers, and zstd
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ make libssl-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev zstd
+
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: MINGW64
+          update: false
+          # Keep the runner's Python/mcpp tools on PATH inside the MSYS2 shell.
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+            zstd
+
+      - name: Install mcpp (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install "mcpp-bin==2026.10.24.1"
+          scripts_dir="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "${scripts_dir}" >> "$GITHUB_PATH"
+
+      - name: Select the MinGW GCC toolchain
+        if: runner.os == 'Windows'
+        run: |
+          # Same MinGW GCC 16.2 toolchain build.yml uses for the Windows leg.
+          mcpp toolchain install gcc@16.2.0
+          mcpp toolchain default gcc@16.2.0
+
+      - name: Expose the MinGW GCC toolchain to the build
+        if: runner.os == 'Windows'
+        run: |
+          # Keep this block in sync with build.yml: it determines both the
+          # compiler string recorded in the payload key and the binaries in
+          # the published payload.
+          if [ -n "${USERPROFILE:-}" ] && command -v cygpath >/dev/null 2>&1; then
+            MCPP_HOME="$(cygpath -u "$USERPROFILE")/.mcpp"
+          else
+            MCPP_HOME="$HOME/.mcpp"
+          fi
+          GCC_BIN="$MCPP_HOME/registry/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin"
+          if [ ! -x "$GCC_BIN/g++.exe" ]; then
+            echo "mcpp MinGW GCC 16.2 not found at $GCC_BIN" >&2
+            exit 1
+          fi
+          cygpath -w "$GCC_BIN" >> "$GITHUB_PATH"
+          echo "CC=$(cygpath -w "$GCC_BIN/gcc.exe")" >> "$GITHUB_ENV"
+          echo "CXX=$(cygpath -w "$GCC_BIN/g++.exe")" >> "$GITHUB_ENV"
+
+      - name: Show toolchain
+        run: |
+          uname -s
+          uname -m
+          g++ --version | head -n 1
+          cmake --version | head -n 1
+          zstd --version
+          command -v python3 || command -v python
+
+      # ---- Payload key and build -------------------------------------------
+      - name: Compute native payload key
+        id: key
+        run: |
+          set -euo pipefail
+          backend="${LUME_BACKEND:-opengl}"
+          compiler="$(g++ --version | head -n 1)"
+          cmake_version="$(cmake --version | head -n 1)"
+          arch="$(uname -m)"
+          if [ "${arch}" != "x86_64" ]; then
+            echo "rolling native payloads are x86_64 only; runner reports ${arch}" >&2
+            exit 1
+          fi
+          # Keep this material exactly in sync with build.yml: the resulting
+          # key is the compatibility marker stored in native-payloads.json.
+          # Every input that can change the installed binaries: driver scripts,
+          # thirdparty CMake/shims/stubs, compiler and CMake versions, and all
+          # pinned (including nested) submodule commits.
+          native_inputs="$(git ls-files scripts/build-thirdparty.sh scripts/fetch-backend-deps.sh \
+            thirdparty/CMakeLists.txt thirdparty/shims thirdparty/stubs)"
+          files_hash="$(printf '%s\n' "${native_inputs}" | while IFS= read -r file; do
+            sha256sum "${file}"
+          done | sha256sum | awk '{print $1}')"
+          material="$(mktemp)"
+          {
+            echo "format=v1"
+            echo "os=${{ runner.os }}"
+            echo "arch=${arch}"
+            echo "backend=${backend}"
+            echo "compiler=${compiler}"
+            echo "cmake=${cmake_version}"
+            echo "files=${files_hash}"
+            git submodule status --recursive | awk '{print $1 " " $2}' | sort
+          } > "${material}"
+          material_hash="$(sha256sum "${material}" | awk '{print $1}')"
+          rm -f "${material}"
+          key="thirdparty-v1-${{ runner.os }}-${backend}-${material_hash}"
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+          mkdir -p target/payload
+          {
+            printf 'payload_key=%q\n' "${key}"
+            printf 'payload_compiler=%q\n' "${compiler}"
+            printf 'payload_cmake=%q\n' "${cmake_version}"
+            printf 'payload_files_sha256=%q\n' "${files_hash}"
+          } > target/payload/key.env
+          echo "native payload key: ${key}"
+
+      - name: Build native thirdparty
+        run: |
+          start=$SECONDS
+          ./scripts/build-thirdparty.sh
+          echo "native thirdparty build: $((SECONDS - start))s with LUME_BUILD_JOBS=${LUME_BUILD_JOBS}"
+
+      - name: Pack payload and write metadata
+        run: |
+          set -euo pipefail
+          source target/payload/key.env
+          asset="${{ matrix.asset }}"
+          meta="target/payload/${{ matrix.meta }}"
+          platform="${{ matrix.name }}"
+          out="target/payload/${asset}"
+          mkdir -p target/payload
+
+          # Archive from thirdparty so the root entry is _install/: extracting in
+          # thirdparty restores thirdparty/_install, and external users can set
+          # LUME_INSTALL_DIR to <extract-dir>/_install.
+          tar -C thirdparty -cf - _install | zstd -T0 -19 -q -f -o "${out}"
+
+          listing="$(zstd -dc "${out}" | tar -tf -)"
+          if printf '%s\n' "${listing}" | grep -Evq '^_install(/|$)'; then
+            echo "payload archive contains entries outside _install/" >&2
+            exit 1
+          fi
+
+          # Round-trip the archive before publishing it. A payload that cannot
+          # be extracted, or that lacks the install layout build.mcpp expects,
+          # must never become a rolling asset.
+          stage="$(mktemp -d)"
+          trap 'rm -rf "${stage}"' EXIT
+          zstd -dc "${out}" | tar -xf - -C "${stage}"
+          test -f "${stage}/_install/lib/tgfx.a"
+          test -d "${stage}/_install/include"
+          test -f "${stage}/_install/lume_backend.txt"
+          if [ "$(tr -d '\r' < "${stage}/_install/lume_backend.txt")" != "opengl" ]; then
+            echo "payload backend marker is not opengl" >&2
+            exit 1
+          fi
+          rm -rf "${stage}"
+          trap - EXIT
+
+          PYTHON_BIN=python3
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            PYTHON_BIN=python
+          fi
+          PAYLOAD_PLATFORM="${platform}" \
+          PAYLOAD_ASSET="${asset}" \
+          PAYLOAD_ARCH="$(uname -m)" \
+          PAYLOAD_BACKEND="${LUME_BACKEND}" \
+          PAYLOAD_KEY="${payload_key}" \
+          PAYLOAD_COMPILER="${payload_compiler}" \
+          PAYLOAD_CMAKE="${payload_cmake}" \
+          PAYLOAD_FILES_SHA256="${payload_files_sha256}" \
+          SOURCE_REPOSITORY="${{ github.repository }}" \
+          SOURCE_REF="${{ github.ref }}" \
+          SOURCE_COMMIT="$(git rev-parse HEAD)" \
+          SOURCE_COMMIT_DATE="$(git show -s --format=%cI HEAD)" \
+          WORKFLOW_RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+          GENERATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          "${PYTHON_BIN}" - "${out}" "${meta}" <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          asset_path = pathlib.Path(sys.argv[1])
+          meta_path = pathlib.Path(sys.argv[2])
+
+          submodules = []
+          status = subprocess.run(
+              ["git", "submodule", "status", "--recursive"],
+              check=True,
+              capture_output=True,
+              text=True,
+              encoding="utf-8",
+          ).stdout
+          for line in status.splitlines():
+              fields = line.strip().split()
+              if len(fields) >= 2:
+                  submodules.append(
+                      {"path": fields[1], "commit": fields[0].lstrip("+-")}
+                  )
+          submodules.sort(key=lambda item: item["path"])
+
+          digest = hashlib.sha256()
+          with asset_path.open("rb") as handle:
+              for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                  digest.update(chunk)
+
+          payload = {
+              "asset": os.environ["PAYLOAD_ASSET"],
+              "layout": "_install",
+              "key": os.environ["PAYLOAD_KEY"],
+              "os": os.environ["RUNNER_OS"],
+              "arch": os.environ["PAYLOAD_ARCH"],
+              "backend": os.environ["PAYLOAD_BACKEND"],
+              "compiler": os.environ["PAYLOAD_COMPILER"],
+              "cmake": os.environ["PAYLOAD_CMAKE"],
+              "files_sha256": os.environ["PAYLOAD_FILES_SHA256"],
+              "submodules": submodules,
+              "sha256": digest.hexdigest(),
+              "size": asset_path.stat().st_size,
+          }
+          leg = {
+              "schema": 1,
+              "platform": os.environ["PAYLOAD_PLATFORM"],
+              "repository": os.environ["SOURCE_REPOSITORY"],
+              "source_commit": os.environ["SOURCE_COMMIT"],
+              "source_ref": os.environ["SOURCE_REF"],
+              "source_commit_date": os.environ["SOURCE_COMMIT_DATE"],
+              "workflow_run": os.environ["WORKFLOW_RUN"],
+              "generated_at": os.environ["GENERATED_AT"],
+              "payload": payload,
+          }
+          meta_path.write_text(json.dumps(leg, indent=2) + "\n", encoding="utf-8")
+          print(
+              f"wrote {asset_path} ({payload['size']} bytes, sha256 {payload['sha256']})"
+          )
+          print(f"wrote {meta_path} for {payload['key']}")
+          PY
+
+      - name: Upload native payload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-payload-${{ matrix.name }}
+          path: |
+            target/payload/${{ matrix.asset }}
+            target/payload/${{ matrix.meta }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish native-rolling
+    needs: build
+    # Only main updates the rolling release, so a manual dispatch from a feature
+    # branch can exercise the build but cannot replace main's payloads.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download built payload artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-payload-*
+          path: dist
+          merge-multiple: true
+
+      - name: Assemble manifest and checksums
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          dist = pathlib.Path("dist")
+          expected = {
+              "linux": ("native-linux-x64-gl.tar.zst", "native-linux-x64-gl.json"),
+              "windows": ("native-windows-x64-gl.tar.zst", "native-windows-x64-gl.json"),
+          }
+          common_fields = (
+              "repository",
+              "source_commit",
+              "source_ref",
+              "source_commit_date",
+              "workflow_run",
+          )
+          payloads = {}
+          common = None
+          for platform, (asset, meta) in expected.items():
+              asset_path = dist / asset
+              meta_path = dist / meta
+              if not asset_path.is_file() or not meta_path.is_file():
+                  sys.exit(f"missing {platform} artifact: {asset} or {meta}")
+              leg = json.loads(meta_path.read_text(encoding="utf-8"))
+              payload = leg.get("payload")
+              if not isinstance(payload, dict) or payload.get("asset") != asset:
+                  sys.exit(f"{meta}: payload asset mismatch")
+              if payload.get("layout") != "_install":
+                  sys.exit(f"{meta}: unexpected payload layout {payload.get('layout')!r}")
+              digest = hashlib.sha256()
+              with asset_path.open("rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              if payload.get("sha256") != digest.hexdigest():
+                  sys.exit(f"{asset}: SHA-256 does not match {meta}")
+              if payload.get("size") != asset_path.stat().st_size:
+                  sys.exit(f"{asset}: size does not match {meta}")
+              source = {field: leg.get(field) for field in common_fields}
+              if any(value in (None, "") for value in source.values()):
+                  sys.exit(f"{meta}: incomplete source metadata")
+              if common is None:
+                  common = source
+              elif source != common:
+                  sys.exit(f"{platform} leg source metadata disagrees with the other leg")
+              payloads[platform] = payload
+
+          manifest = {
+              "schema": 1,
+              "release": "native-rolling",
+              "description": (
+                  "Rolling native thirdparty payloads for Lume: Linux x64 and Windows x64, "
+                  "OpenGL. Each archive contains a top-level _install/ directory; extract it "
+                  "and set LUME_INSTALL_DIR to the extracted _install directory."
+              ),
+              **common,
+              "generated_at": datetime.datetime.now(
+                  datetime.timezone.utc
+              ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "payloads": payloads,
+          }
+          (dist / "native-payloads.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+          print(f"wrote dist/native-payloads.json for {common['source_commit']}")
+          PY
+          ( cd dist && sha256sum native-linux-x64-gl.tar.zst \
+              native-windows-x64-gl.tar.zst native-payloads.json > SHA256SUMS )
+          cat dist/SHA256SUMS
+          ( cd dist && sha256sum -c SHA256SUMS )
+
+      - name: Publish rolling prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: native-rolling
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "updating existing release ${TAG}"
+          else
+            echo "creating prerelease ${TAG} at ${GITHUB_SHA}"
+            gh release create "${TAG}" \
+              --prerelease \
+              --target "${GITHUB_SHA}" \
+              --title "Native payloads (rolling)" \
+              --notes "Rolling native thirdparty payloads for Lume: Linux x64 and Windows x64, OpenGL. Rebuilt by the native-payloads workflow on main. See native-payloads.json for the source commit, compiler, and submodule revisions. These assets are not versioned release artifacts."
+          fi
+          # Assets, manifest, and checksums are replaced with --clobber. Consumers
+          # verify the manifest key and SHA-256 before extracting, so a download
+          # that races this replacement falls back to a source build rather than
+          # using a mismatched tree.
+          gh release upload "${TAG}" \
+            dist/native-linux-x64-gl.tar.zst \
+            dist/native-windows-x64-gl.tar.zst \
+            dist/native-payloads.json \
+            dist/SHA256SUMS \
+            --clobber
+          gh release view "${TAG}" --json url,isPrerelease,assets \
+            --jq '{url, isPrerelease, assets: [.assets[] | {name, size, updatedAt}]}'

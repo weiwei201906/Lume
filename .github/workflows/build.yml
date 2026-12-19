@@ -10,14 +10,21 @@ name: build
 # The Windows leg also uploads its native thirdparty install tree as the
 # `lume-windows-payload` artifact when `upload-windows-payload` is set; CD's
 # release job consumes that artifact instead of rebuilding the payload in a
-# separate job.
+# separate job. The uploaded tree is either the rolling payload extracted below
+# or the source build, and both use the same thirdparty/_install layout.
 #
-# The native thirdparty install tree (thirdparty/_install) is cached with a key
-# derived from the runner OS, backend, compiler/CMake versions, build scripts
-# and pinned submodule commits. A hit skips scripts/build-thirdparty.sh; a miss
-# builds it and saves the cache only after the build succeeded. A stale or
-# partial install tree therefore cannot poison a build: any change to one of
-# the key inputs produces a new key, and the build path always runs on a miss.
+# The native thirdparty install tree (thirdparty/_install) is normally fetched
+# from the `native-rolling` prerelease that .github/workflows/payloads.yml
+# refreshes on relevant main pushes. The asset is used only when the manifest's
+# payload key matches the key computed here from runner OS, backend,
+# compiler/CMake versions, build scripts, shims/stubs, and pinned submodule
+# commits; its SHA-256, archive layout, and OpenGL backend marker are verified
+# after download. Any failure (no release, missing asset, key mismatch,
+# checksum or extraction failure) falls back to the Actions cache and then to
+# scripts/build-thirdparty.sh, so the rolling asset is a cache-like speedup
+# and never a correctness dependency. The Actions cache is kept only as a
+# secondary fallback for keys the rolling asset does not cover (for example a
+# PR that changes native inputs) and is never populated on a rolling hit.
 on:
   workflow_call:
     inputs:
@@ -62,12 +69,14 @@ jobs:
           - name: linux
             os: ubuntu-latest
             shell: bash
+            asset: native-linux-x64-gl.tar.zst
             build_jobs: 4
           - name: windows
             os: windows-latest
             # The MSYS2 shell provides make/gcc for the native stack; the
             # runner's Python/mcpp tools stay on PATH via path-type: inherit.
             shell: msys2 {0}
+            asset: native-windows-x64-gl.tar.zst
             build_jobs: 4
     defaults:
       run:
@@ -98,7 +107,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ make libssl-dev \
-            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev zstd
 
       - name: Install mcpp (Linux)
         if: runner.os == 'Linux'
@@ -121,6 +130,7 @@ jobs:
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-make
+            zstd
 
       - name: Install mcpp (Windows)
         if: runner.os == 'Windows'
@@ -171,8 +181,12 @@ jobs:
           command -v mcpp
           mcpp --version
 
-      # ---- Native thirdparty cache ----------------------------------------
-      - name: Compute native thirdparty cache key
+      # ---- Native thirdparty payload (rolling release) ----------------------
+      # The key material is the compatibility marker carried in
+      # native-payloads.json. Keep it in sync with payloads.yml: the same recipe
+      # produces the key stored for each published asset. If the two ever drift,
+      # keys fail to match and this job falls back to the cache/source build.
+      - name: Compute native payload key
         id: thirdparty-key
         run: |
           set -euo pipefail
@@ -204,31 +218,185 @@ jobs:
           rm -f "${material}"
           key="thirdparty-v1-${{ runner.os }}-${backend}-${material_hash}"
           echo "key=${key}" >> "$GITHUB_OUTPUT"
-          echo "native thirdparty cache key: ${key}"
+          echo "native payload key: ${key}"
 
+      # Best-effort fetch of the rolling asset. This step does not fail on a
+      # missing release, download error, key mismatch, checksum mismatch, or bad
+      # archive: it reports hit=false and leaves thirdparty/_install absent, so
+      # the cache/source build below can run. The manifest is checked against
+      # the key computed above; the asset is checked against the manifest SHA-256
+      # and the extracted tree against the layout build.mcpp expects.
+      - name: Fetch rolling native payload
+        id: thirdparty-asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PAYLOAD_KEY: ${{ steps.thirdparty-key.outputs.key }}
+          PAYLOAD_PLATFORM: ${{ matrix.name }}
+          PAYLOAD_ASSET: ${{ matrix.asset }}
+        run: |
+          set -uo pipefail
+          hit=false
+          reason=""
+          work="$(mktemp -d)"
+          trap 'rm -rf "${work}"' EXIT
+
+          # Python only reads the release manifest. Linux runners have python3;
+          # the Windows leg installed Python above and exposes `python` in MSYS2.
+          PYTHON_BIN=python3
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            PYTHON_BIN=python
+          fi
+
+          if [ "$(uname -m)" != "x86_64" ]; then
+            reason="rolling payloads are x86_64 only (runner reports $(uname -m))"
+          elif ! command -v gh >/dev/null 2>&1; then
+            reason="gh CLI is not available"
+          elif ! ( cd "${work}" && gh release download native-rolling --pattern native-payloads.json ); then
+            reason="release native-rolling with native-payloads.json is unavailable"
+          else
+            detail="$("${PYTHON_BIN}" - "${work}/native-payloads.json" \
+              "${PAYLOAD_KEY}" "${PAYLOAD_PLATFORM}" "${PAYLOAD_ASSET}" <<'PY'
+          import json
+          import re
+          import sys
+
+          manifest_path, expected_key, platform, expected_asset = sys.argv[1:5]
+          try:
+              with open(manifest_path, encoding="utf-8") as handle:
+                  manifest = json.load(handle)
+          except (OSError, ValueError) as exc:
+              print(f"MALFORMED: cannot read manifest: {exc}")
+              sys.exit(0)
+          if manifest.get("schema") != 1:
+              print(f"MALFORMED: unsupported manifest schema {manifest.get('schema')!r}")
+              sys.exit(0)
+          payloads = manifest.get("payloads")
+          entry = payloads.get(platform) if isinstance(payloads, dict) else None
+          if not isinstance(entry, dict):
+              print(f"MISMATCH: manifest has no {platform!r} payload")
+              sys.exit(0)
+          if entry.get("layout") != "_install":
+              print(f"MISMATCH: unexpected payload layout {entry.get('layout')!r}")
+              sys.exit(0)
+          if entry.get("asset") != expected_asset:
+              print(
+                  f"MISMATCH: manifest asset {entry.get('asset')!r} != {expected_asset!r}"
+              )
+              sys.exit(0)
+          if entry.get("key") != expected_key:
+              print(
+                  f"MISMATCH: manifest key {entry.get('key')!r} != expected {expected_key!r}"
+              )
+              sys.exit(0)
+          digest = entry.get("sha256")
+          if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+              print(f"MALFORMED: invalid sha256 for {platform}: {digest!r}")
+              sys.exit(0)
+          source_commit = manifest.get("source_commit")
+          if not isinstance(source_commit, str) or not re.fullmatch(
+              r"[0-9a-f]{40}", source_commit
+          ):
+              print(f"MALFORMED: invalid source_commit: {source_commit!r}")
+              sys.exit(0)
+          print(f"OK\t{digest}\t{source_commit}")
+          PY
+            )"
+            IFS=$'\t' read -r verdict expected_sha asset_commit <<< "${detail}"
+            if [ "${verdict:-}" != "OK" ]; then
+              reason="manifest rejected: ${detail}"
+            elif ! ( cd "${work}" && gh release download native-rolling --pattern "${PAYLOAD_ASSET}" ); then
+              reason="asset ${PAYLOAD_ASSET} could not be downloaded from native-rolling"
+            elif [ ! -f "${work}/${PAYLOAD_ASSET}" ]; then
+              reason="asset ${PAYLOAD_ASSET} is missing after download"
+            else
+              actual_sha="$(sha256sum "${work}/${PAYLOAD_ASSET}" | awk '{print $1}')"
+              if [ "${actual_sha}" != "${expected_sha}" ]; then
+                reason="SHA-256 mismatch for ${PAYLOAD_ASSET}: manifest ${expected_sha}, downloaded ${actual_sha}"
+              else
+                rm -rf thirdparty/_install
+                if zstd -dc "${work}/${PAYLOAD_ASSET}" | tar -xf - -C thirdparty; then
+                  marker=""
+                  if [ -f thirdparty/_install/lume_backend.txt ]; then
+                    marker="$(tr -d '\r' < thirdparty/_install/lume_backend.txt)"
+                  fi
+                  if [ -f thirdparty/_install/lib/tgfx.a ] \
+                    && [ -d thirdparty/_install/include ] \
+                    && [ "${marker}" = "opengl" ]; then
+                    hit=true
+                  else
+                    reason="extracted ${PAYLOAD_ASSET} is incomplete or not the OpenGL layout"
+                    rm -rf thirdparty/_install
+                  fi
+                else
+                  reason="failed to unpack ${PAYLOAD_ASSET}"
+                  rm -rf thirdparty/_install
+                fi
+              fi
+            fi
+          fi
+
+          echo "hit=${hit}" >> "$GITHUB_OUTPUT"
+          if [ "${hit}" = "true" ]; then
+            echo "native payload: HIT ${PAYLOAD_ASSET} from release native-rolling"
+            echo "  payload source commit: ${asset_commit}"
+            echo "  payload sha256: ${expected_sha}"
+            echo "  payload key: ${PAYLOAD_KEY}"
+            {
+              echo "### Native thirdparty payload: HIT (rolling release)"
+              echo "- asset: \`${PAYLOAD_ASSET}\`"
+              echo "- source commit: \`${asset_commit}\`"
+              echo "- sha256: \`${expected_sha}\`"
+              echo "- key: \`${PAYLOAD_KEY}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "native payload: MISS (${reason}); trying the Actions cache and source build"
+            {
+              echo "### Native thirdparty payload: MISS"
+              echo "- reason: ${reason}"
+              echo "- expected key: \`${PAYLOAD_KEY}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # ---- Native thirdparty fallback cache --------------------------------
+      # Secondary only: consulted when the rolling asset was unavailable or
+      # incompatible, which in practice means a PR that changes native inputs
+      # (or a run before the first rolling asset exists). continue-on-error
+      # keeps cache-service trouble from blocking the source build.
       - name: Restore cached native thirdparty install tree
         id: thirdparty-cache
+        if: steps.thirdparty-asset.outputs.hit != 'true'
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: thirdparty/_install
           key: ${{ steps.thirdparty-key.outputs.key }}
 
-      - name: Report native thirdparty cache result
+      - name: Report native thirdparty payload result
         env:
+          ASSET_HIT: ${{ steps.thirdparty-asset.outputs.hit }}
           CACHE_HIT: ${{ steps.thirdparty-cache.outputs.cache-hit }}
           CACHE_KEY: ${{ steps.thirdparty-key.outputs.key }}
         run: |
-          if [ "${CACHE_HIT}" = "true" ]; then
-            echo "native thirdparty cache: HIT (${CACHE_KEY}); skipping build"
-            echo "### Native thirdparty cache: HIT" >> "$GITHUB_STEP_SUMMARY"
-            echo "thirdparty build: skipped (cache hit)" >> "$GITHUB_STEP_SUMMARY"
-          else
+          if [ "${ASSET_HIT}" = "true" ]; then
+            echo "thirdparty build: skipped (rolling release payload)"
+            echo "thirdparty build: skipped (rolling release payload)" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${CACHE_HIT}" = "true" ]; then
+            echo "native thirdparty cache: HIT (${CACHE_KEY}); skipping source build"
+            {
+              echo "### Native thirdparty Actions cache fallback: HIT"
+              echo "thirdparty build: skipped (Actions cache fallback)"
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${CACHE_HIT}" = "false" ]; then
             echo "native thirdparty cache: MISS (${CACHE_KEY}); building from source"
-            echo "### Native thirdparty cache: MISS" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Native thirdparty Actions cache fallback: MISS" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "native thirdparty cache: not consulted; building from source"
+            echo "### Native thirdparty Actions cache fallback: not consulted" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build native thirdparty
-        if: steps.thirdparty-cache.outputs.cache-hit != 'true'
+        if: steps.thirdparty-asset.outputs.hit != 'true' && steps.thirdparty-cache.outputs.cache-hit != 'true'
         run: |
           start=$SECONDS
           ./scripts/build-thirdparty.sh
@@ -236,10 +404,11 @@ jobs:
           echo "native thirdparty build: ${elapsed}s with LUME_BUILD_JOBS=${LUME_BUILD_JOBS}"
           echo "thirdparty build: ${elapsed}s (LUME_BUILD_JOBS=${LUME_BUILD_JOBS})" >> "$GITHUB_STEP_SUMMARY"
 
-      # Save only after the build succeeded and only on a miss, so a failed or
-      # partial install tree is never cached under the key.
+      # Save only after a source build succeeded on a rolling-asset and cache
+      # miss, so a failed or partial install tree is never stored under the key.
       - name: Save native thirdparty install tree
-        if: success() && steps.thirdparty-cache.outputs.cache-hit != 'true'
+        if: success() && steps.thirdparty-asset.outputs.hit != 'true' && steps.thirdparty-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: thirdparty/_install
