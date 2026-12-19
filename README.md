@@ -41,7 +41,7 @@ The vertical slice is functional:
 - [x] Window resize events and UI relayout
 - [x] FreeType CPU text metrics and per-path font caches
 - [x] Taitank flex layout and base widgets (Widget, Row, Column, Spacer, Text)
-- [x] Widget registry and gflags-backed configuration
+- [x] Widget registry and mcpplibs.cmdline-backed configuration
 - [x] Widget subclassing and typed registration (`Button`, custom cards)
 - [x] Animation controllers and a frame-driven animation scheduler
 - [x] UI coroutine scheduler with awaitable animation completion
@@ -60,6 +60,7 @@ The vertical slice is functional:
 - [x] One-command local preflight (`scripts/check.sh`) and CONTRIBUTING guide
 - [x] Modules-first `build.mcpp` (`import std; import mcpp;`, no C headers or
       platform macros; `mcpplibs.os` tracked in #55)
+- [x] Runtime flags parsed by `mcpplibs.cmdline`; gflags dependency removed
 - [x] Distinct issue forms for bug, feature, performance, DevEx, docs, and
       questions
 - [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive
@@ -200,7 +201,7 @@ On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 ```
 
 `scripts/check.sh --fast`, `--tidy`, `--package`, and `--all` wrap the gates
-above; `--tidy` generates the gflags/glog headers a fresh checkout needs.
+above; `--tidy` generates the glog header a fresh checkout needs.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and when to run which
 gate.
 
@@ -218,9 +219,12 @@ own their widget tree. `Application` owns a `WidgetTree` for the root passed to
 [docs/widgets.md](docs/widgets.md) for the widget API and
 [CHANGELOG.md](CHANGELOG.md) for the release history.
 
-Runtime gflags are `target_fps`, `max_frames`, `render_queue_capacity`,
-`command_budget`, `event_queue_capacity`, and `font_path`. Window title and size
-are set by application code on the `Config` returned by `CreateConfig`.
+Runtime flags, parsed by `mcpplibs.cmdline`, are `target_fps`, `max_frames`,
+`render_queue_capacity`, `command_budget`, `event_queue_capacity`, and
+`font_path`. `--help` and `--version` print and exit 0; usage errors print a
+message and exit 2; value-range checks still report `ConfigError` from
+`CreateConfig`. Window title and size are set by application code on the
+`Config` returned by `CreateConfig`.
 
 ## Configuration
 
@@ -246,7 +250,7 @@ engine error. Directly constructed `Config` values are checked with
 platform/     native Win32, X11, and macOS window adapters
 src/
   core/       geometry, color, input events, value types
-  config/     gflags-backed immutable configuration
+  config/     cmdline-backed immutable configuration
   foundation/ SPSC rings, semaphores, tasks, scheduler
   render/     command stream, Frame, PaintContext
   layout/     Taitank wrapper
@@ -328,3 +332,4 @@ index is reported as SKIP, not as a pass.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+

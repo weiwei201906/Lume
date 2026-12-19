@@ -99,7 +99,7 @@ no `Element` or `RenderObject` layer in the current implementation.
 ```
 lume                     public root, re-exports the stable surface
 lume.core                geometry, color, events, Result, logging
-lume.config              gflags-backed immutable configuration
+lume.config              cmdline-backed immutable configuration
 lume.foundation          SPSC ring, semaphore, Task, scheduler
 lume.foundation.ring_queue
 lume.foundation.scheduler
@@ -180,7 +180,7 @@ Rules:
 - Resize messages become `EngineEventType::kResize` values. The UI thread
   updates the viewport, sets the root width and height, and reruns layout before
   painting the next frame.
-- Configuration is parsed once by gflags into an immutable `Config` snapshot.
+- Configuration is parsed once by `mcpplibs.cmdline` into an immutable `Config` snapshot.
   No layer reads argv or global flags after startup. Directly constructed
   `Config` values are checked with `ValidateConfig` before `Run` uses them.
 - The UI thread submits one frame and then waits for presentation. This is the
@@ -804,10 +804,10 @@ class Application {
 }  // namespace lume
 ```
 
-Runtime gflags are `target_fps`, `max_frames`, `render_queue_capacity`,
+Runtime flags, parsed by `mcpplibs.cmdline`, are `target_fps`, `max_frames`, `render_queue_capacity`,
 `command_budget`, `event_queue_capacity`, and `font_path`. Window identity and
 size are set by application code on the mutable `Config` returned by
-`CreateConfig`; they are not gflags.
+`CreateConfig`; they are not command-line flags.
 
 Widgets are mutable nodes with a strong child / weak parent tree. A
 `WidgetTree` owns focus, click target, capture, and dispatch for one mounted
@@ -933,7 +933,7 @@ CI jobs in `.github/workflows/ci.yml`:
 
 - **lint** - `scripts/check.sh --fast` (version metadata, ASCII, formatting).
 - **tidy** - two parallel shards (`LUME_TIDY_SHARD=0/2`, `1/2`) run
-  `scripts/check.sh --tidy`: generated gflags/glog headers, then `tidy.sh` with
+  `scripts/check.sh --tidy`: generated glog header, then `tidy.sh` with
   a bounded worker pool (`LUME_TIDY_JOBS=4` per shard) and the Linux adapter
   headers installed. Each shard uploads its per-TU logs; together they cover
   every translation unit.
@@ -1144,3 +1144,4 @@ These are intentionally unresolved and will be settled with measurements:
 7. **Frame pipelining.** The single in-flight frame with a fatal presentation
    timeout is the current safety choice. Revisit only if a real workload needs
    more than one frame in flight and the timeout policy is redesigned.
+

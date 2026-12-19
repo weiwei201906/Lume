@@ -104,10 +104,10 @@ The archive carries two install trees, both built by
 `scripts/build-thirdparty.sh` with the OpenGL backend:
 
 - `thirdparty/_install/` is the Linux OpenGL payload:
-  - `lib/`: `tgfx.a`, `libfreetype.a`, gflags/glog, PathKit, skcms, and
+  - `lib/`: `tgfx.a`, `libfreetype.a`, glog, PathKit, skcms, and
     Highway archives;
   - `lume_backend.txt`: the backend marker;
-  - `include/`: Tgfx, FreeType, gflags, glog, and related headers;
+  - `include/`: Tgfx, FreeType, glog, and related headers;
   - on Linux, `X11/`, `GL/`, `EGL/`, `GLES2/`, `GLES3/`, and `KHR/`
     development headers plus `libX11`, `libXext`, `libEGL`, `libGLESv2`,
     `libGL`, and `libcrypto` shared libraries, so a clean consumer does not
@@ -126,9 +126,9 @@ validates `thirdparty/_install-windows/lib/tgfx.a`. The script accepts `PYTHON`
 Windows payload artifact before packaging, so the published v0.1.8 archive
 contains both trees.
 
-The archive is still a source archive. The nine native dependency submodules
+The archive is still a source archive. The eight native dependency submodules
 (`tgfx`, `taitank`, `freetype`, `pathkit`, `skcms`, `concurrentqueue`,
-`highway`, `gflags`, `glog`) do not travel as submodule sources, so rebuilding
+`highway`, `glog`) do not travel as submodule sources, so rebuilding
 the native stack from scratch still needs a git checkout with submodules. The
 archive carries enough to build Lume against the embedded Linux and Windows
 OpenGL payloads; it does not carry macOS native libraries. The Windows payload
@@ -160,7 +160,7 @@ remedies.
 - Taitank is compiled directly into the library: it uses
   `<thirdparty>/taitank/src` when present, else `<package>/taitank-src`.
 - It links `tgfx.a`, `liblume_pathkit.a`, `liblume_skcms.a`, `liblume_hwy.a`,
-  `libfreetype.a`, `libgflags_static.a`/`libgflags.a`, and `libglog.a`. For
+  `libfreetype.a`, and `libglog.a`. For
   every backend other than OpenGL it also links the SPIRV-Cross archives and
   `libshaderc_combined.a`.
 - It compiles exactly one window adapter: `platform/win32.cpp` on Windows,
@@ -195,7 +195,7 @@ The `preflight` job runs the tag metadata and quality gates on Linux, using the
 same contributor scripts as CI:
 
 - `scripts/check-version.sh <version>`;
-- `scripts/check.sh --tidy` (ASCII, formatting, gflags/glog headers, and
+- `scripts/check.sh --tidy` (ASCII, formatting, glog header, and
   clang-tidy in a bounded worker pool);
 - uploads the per-TU tidy logs when present.
 
@@ -555,3 +555,4 @@ build of the archive. CI definitions run `check-package.sh` on Linux and the
 Windows/MinGW OpenGL build; the CD `Windows build-matrix leg` job builds the Windows
 payload. macOS builds/consumers, index publication, and the public GitHub git
 URL are not verified here.
+

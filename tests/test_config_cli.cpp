@@ -62,7 +62,7 @@ auto RunChild(const std::filesystem::path& self, const std::vector<std::string>&
 
   // Spawn directly instead of through a shell, so arguments with spaces stay
   // one word on every platform and no quoting rules get in the way.
-  std::fflush(nullptr);
+  (void)std::fflush(nullptr);
   RunResult result;
 #ifdef _WIN32
   const int out_fd = _open(out_path.string().c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_TEXT,
@@ -166,14 +166,13 @@ auto main(int argc, char** argv) -> int {
   {
     const RunResult result = RunChild(self, {"--help"}, out_path, err_path);
     check(result.exit_code == 0, "--help exits 0");
-    check(result.out.find("lume 0.1.8") != std::string::npos, "--help names lume 0.1.8");
-    check(result.out.find("Lume UI framework") != std::string::npos,
-          "--help prints the usage message");
-    check(result.out.find("USAGE:") != std::string::npos, "--help prints a usage section");
-    for (const std::string_view flag : {"--target_fps", "--max_frames", "--render_queue_capacity",
-                                        "--command_budget", "--event_queue_capacity",
-                                        "--font_path"}) {
-      check(result.out.find(flag) != std::string::npos, std::format("--help lists {}", flag));
+    check(result.out.contains("lume 0.1.8"), "--help names lume 0.1.8");
+    check(result.out.contains("Lume UI framework"), "--help prints the usage message");
+    check(result.out.contains("USAGE:"), "--help prints a usage section");
+    for (const std::string_view flag :
+         {"--target_fps", "--max_frames", "--render_queue_capacity", "--command_budget",
+          "--event_queue_capacity", "--font_path",}) {
+      check(result.out.contains(flag), std::format("--help lists {}", flag));
     }
   }
 
@@ -191,15 +190,13 @@ auto main(int argc, char** argv) -> int {
     const RunResult result = RunChild(self, {"--bogus"}, out_path, err_path);
     check(result.exit_code == 2, "--bogus exits 2");
     check(result.out.empty(), "--bogus prints nothing to stdout");
-    check(result.err.find("unknown option: --bogus") != std::string::npos,
-          "--bogus reports an unknown option");
-    check(result.err.find("lume --help") != std::string::npos, "--bogus points at --help");
+    check(result.err.contains("unknown option: --bogus"), "--bogus reports an unknown option");
+    check(result.err.contains("lume --help"), "--bogus points at --help");
   }
   {
     const RunResult result = RunChild(self, {"-x"}, out_path, err_path);
     check(result.exit_code == 2, "-x exits 2");
-    check(result.err.find("unknown option: -x") != std::string::npos,
-          "-x reports an unknown option");
+    check(result.err.contains("unknown option: -x"), "-x reports an unknown option");
   }
 
   // A value-taking option with no value is a usage error.
@@ -207,25 +204,24 @@ auto main(int argc, char** argv) -> int {
     const RunResult result = RunChild(self, {"--target_fps"}, out_path, err_path);
     check(result.exit_code == 2, "--target_fps without a value exits 2");
     check(result.out.empty(), "--target_fps without a value prints nothing to stdout");
-    check(result.err.find("option --target_fps requires a value") != std::string::npos,
+    check(result.err.contains("option --target_fps requires a value"),
           "--target_fps without a value names the option");
   }
 
   // Numeric flags reject non-numbers, negatives, and overflow at their gflags
   // widths (uint32 for target_fps/max_frames, uint64 for the rest).
-  for (const std::string_view arguments : {"--target_fps=abc", "--target_fps=-1",
-                                           "--max_frames=4294967296",
-                                           "--render_queue_capacity=18446744073709551616"}) {
+  for (const std::string_view arguments :
+       {"--target_fps=abc", "--target_fps=-1", "--max_frames=4294967296",
+        "--render_queue_capacity=18446744073709551616",}) {
     const RunResult result = RunChild(self, {std::string{arguments}}, out_path, err_path);
     check(result.exit_code == 2, std::format("{} exits 2", arguments));
     check(result.out.empty(), std::format("{} prints nothing to stdout", arguments));
-    check(result.err.find("takes a non-negative integer") != std::string::npos,
+    check(result.err.contains("takes a non-negative integer"),
           std::format("{} reports an invalid unsigned value", arguments));
   }
   {
     const RunResult result = RunChild(self, {"--target_fps=abc"}, out_path, err_path);
-    check(result.err.find("not `abc`") != std::string::npos,
-          "--target_fps=abc echoes the rejected value");
+    check(result.err.contains("not `abc`"), "--target_fps=abc echoes the rejected value");
   }
 
   // cmdline is POSIX-style: a long option needs two dashes. gflags also took
@@ -233,16 +229,15 @@ auto main(int argc, char** argv) -> int {
   {
     const RunResult result = RunChild(self, {"-target_fps=31"}, out_path, err_path);
     check(result.exit_code == 2, "single-dash long option exits 2");
-    check(result.err.find("unknown option: -t") != std::string::npos,
-          "single-dash long option is rejected");
+    check(result.err.contains("unknown option: -t"), "single-dash long option is rejected");
   }
 
   // No flags: the child prints the documented defaults.
   {
     const RunResult result = RunChild(self, {}, out_path, err_path);
     check(result.exit_code == 0, "no flags exits 0");
-    check(result.out.find("target_fps=60 max_frames=0 render_queue_capacity=64 command_budget=16384 "
-                          "event_queue_capacity=256 font_path=[]") != std::string::npos,
+    check(result.out.contains("target_fps=60 max_frames=0 render_queue_capacity=64 "
+                              "command_budget=16384 event_queue_capacity=256 font_path=[]"),
           "no flags keeps the documented defaults");
   }
 
@@ -251,9 +246,8 @@ auto main(int argc, char** argv) -> int {
     const RunResult result = RunChild(
         self, {"--target_fps", "30", "--font_path", "C:/Fonts/font.ttf"}, out_path, err_path);
     check(result.exit_code == 0, "space-separated flags exit 0");
-    check(result.out.find("target_fps=30 ") != std::string::npos,
-          "--target_fps takes the next word");
-    check(result.out.find("font_path=[C:/Fonts/font.ttf]") != std::string::npos,
+    check(result.out.contains("target_fps=30 "), "--target_fps takes the next word");
+    check(result.out.contains("font_path=[C:/Fonts/font.ttf]"),
           "--font_path takes the next word");
   }
 
@@ -264,23 +258,21 @@ auto main(int argc, char** argv) -> int {
         RunChild(self, {"--target_fps=0x1E", "--max_frames=+7", "--render_queue_capacity", " 32"},
                  out_path, err_path);
     check(result.exit_code == 0, "gflags-compatible unsigned values exit 0");
-    check(result.out.find("target_fps=30 max_frames=7 render_queue_capacity=32 ") !=
-              std::string::npos,
+    check(result.out.contains("target_fps=30 max_frames=7 render_queue_capacity=32 "),
           "hex, plus, and leading-space values parse like gflags");
   }
 
   // Positional words are left alone, flags after them still parse, and "--"
   // ends option parsing.
   {
-    const RunResult result =
-        RunChild(self,
-                 {"--target_fps=31", "positional", "--max_frames=7", "--",
-                  "--font_path=ignored.ttf"},
-                 out_path, err_path);
+    const RunResult result = RunChild(
+        self,
+        {"--target_fps=31", "positional", "--max_frames=7", "--", "--font_path=ignored.ttf",},
+        out_path, err_path);
     check(result.exit_code == 0, "positional words exit 0");
-    check(result.out.find("target_fps=31 max_frames=7 ") != std::string::npos,
+    check(result.out.contains("target_fps=31 max_frames=7 "),
           "flags after a positional still parse");
-    check(result.out.find("font_path=[]") != std::string::npos, "-- ends flag parsing");
+    check(result.out.contains("font_path=[]"), "-- ends flag parsing");
   }
 
   // A semantic validation failure does not exit: CreateConfig logs ConfigError
@@ -290,7 +282,7 @@ auto main(int argc, char** argv) -> int {
     check(result.exit_code == kChildConfigNull,
           "semantic validation returns nullptr from CreateConfig");
     check(result.out.empty(), "semantic validation prints no configuration");
-    check(result.err.find("command budget must be at least 64") != std::string::npos,
+    check(result.err.contains("command budget must be at least 64"),
           "semantic validation logs ConfigError");
   }
 

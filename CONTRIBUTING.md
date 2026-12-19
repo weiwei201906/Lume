@@ -44,7 +44,7 @@ Fast feedback while editing:
 ```
 
 `scripts/build-thirdparty.sh` must have been run, and the submodules must be
-present, before `--tidy` works. `--tidy` generates the gflags/glog headers
+present, before `--tidy` works. `--tidy` generates the glog header
 itself so a fresh checkout does not need to copy the commands from CI.
 `--package` requires a clean Git tree because it publishes the committed HEAD;
 commit or stash before running it.
@@ -86,3 +86,4 @@ Tidy failures print per-translation-unit logs under `.tidy/logs/`.
   wrong or the spelling is required by the standard/library.
 - Update `docs/` when behavior or contracts change. `docs/architecture.md` is
   the normative design; the README GitDiagram is a generated overview.
+

@@ -37,6 +37,9 @@ All notable changes to Lume are documented here. The format follows
 - Rewrite `build.mcpp` modules-first: typed `import mcpp;` directives,
   `mcpp::target_os()` and `mcpp::manifest_dir()`, no C headers or platform
   macros. `mcpplibs.os` migration tracked in #55 (mcpp pin constraint).
+- Replace gflags with `mcpplibs.cmdline` 0.7.0 for runtime flags; remove the
+  gflags submodule, native build block, link archives, and header setup; keep
+  glog. Help/version exit 0 and usage errors exit 2.
 
 ### CI
 
