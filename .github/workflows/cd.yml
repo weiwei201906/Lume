@@ -21,7 +21,7 @@ concurrency:
 jobs:
   # Linux-only quality gate against the tag: version metadata, ASCII,
   # formatting, and clang-tidy (via scripts/check.sh --tidy, the same script CI
-  # uses, so the gflags/glog header setup is not duplicated here). The native
+  # uses, so the glog header setup is not duplicated here). The native
   # build, tests, performance budgets, and the Linux package/consumer check run
   # in the reusable build workflow below; release depends on that workflow and
   # therefore on both the Linux and the Windows legs passing.
@@ -202,3 +202,4 @@ jobs:
             target/dist/SHA256SUMS \
             --clobber
           gh release view "$TAG" --json url,assets --jq '{url, assets: [.assets[].name]}'
+

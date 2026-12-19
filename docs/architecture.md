@@ -550,8 +550,8 @@ Channels:
 
 - `Config::command_capacity` is the number of frame references the command ring
   can hold. The UI still keeps at most one frame in flight, so this bounds the
-  hand-off, not pipelining. The runtime gflag is `render_queue_capacity`.
-- `Config::event_capacity` is the control ring capacity (gflag
+  hand-off, not pipelining. The runtime flag is `render_queue_capacity`.
+- `Config::event_capacity` is the control ring capacity (command-line flag
   `event_queue_capacity`). It is validated to be at least 16.
 - The two event rings share one global sequence number. The consumer stages one
   event from each ring and yields the lower sequence first, so a later move can
@@ -564,7 +564,7 @@ Channels:
   loses the newest event and increments `DroppedEvents()`; the semaphore is the
   authoritative presentation signal. `Application::Run` logs the dropped count
   at exit.
-- Command budget (`Config::command_budget`, default 16384, gflag
+- Command budget (`Config::command_budget`, default 16384, command-line flag
   `command_budget`) is a per-frame recording limit, not a queue capacity.
   Commands past the budget and text past the arena are dropped and counted;
   `Run` logs a warning when either counter is nonzero.
@@ -751,7 +751,7 @@ fallback chain can be added without changing the widget API.
   rely on counters and fail closed: skip the command, drop the frame, count the
   reuse violation, or stop the run rather than corrupt state.
 - Configuration is validated at two boundaries: `CreateConfig` rejects invalid
-  gflag values and returns null; `ValidateConfig` checks a directly constructed
+  command-line values and returns null; `ValidateConfig` checks a directly constructed
   `Config`. `Application::Run` validates its config and root and returns 1 on
   failure.
 - A presentation timeout is a fatal error, not a deferred frame. The UI stops
@@ -775,7 +775,7 @@ struct Config {
   std::uint32_t window_height{720};
   std::uint32_t target_fps{60};
   std::uint32_t max_frames{0};
-  std::size_t command_capacity{64};   // render queue capacity (gflag)
+  std::size_t command_capacity{64};   // render queue capacity (CLI flag)
   std::size_t command_budget{16384};  // per-frame command limit
   std::size_t event_capacity{256};
   std::string font_path;
@@ -1144,4 +1144,5 @@ These are intentionally unresolved and will be settled with measurements:
 7. **Frame pipelining.** The single in-flight frame with a fatal presentation
    timeout is the current safety choice. Revisit only if a real workload needs
    more than one frame in flight and the timeout policy is redesigned.
+
 
