@@ -169,9 +169,14 @@ auto main(int argc, char** argv) -> int {
     check(result.out.contains("lume 0.1.8"), "--help names lume 0.1.8");
     check(result.out.contains("Lume UI framework"), "--help prints the usage message");
     check(result.out.contains("USAGE:"), "--help prints a usage section");
-    for (const std::string_view flag :
-         {"--target_fps", "--max_frames", "--render_queue_capacity", "--command_budget",
-          "--event_queue_capacity", "--font_path",}) {
+    for (const std::string_view flag : {
+             "--target_fps",
+             "--max_frames",
+             "--render_queue_capacity",
+             "--command_budget",
+             "--event_queue_capacity",
+             "--font_path",
+         }) {
       check(result.out.contains(flag), std::format("--help lists {}", flag));
     }
   }
@@ -210,9 +215,12 @@ auto main(int argc, char** argv) -> int {
 
   // Numeric flags reject non-numbers, negatives, and overflow at their gflags
   // widths (uint32 for target_fps/max_frames, uint64 for the rest).
-  for (const std::string_view arguments :
-       {"--target_fps=abc", "--target_fps=-1", "--max_frames=4294967296",
-        "--render_queue_capacity=18446744073709551616",}) {
+  for (const std::string_view arguments : {
+           "--target_fps=abc",
+           "--target_fps=-1",
+           "--max_frames=4294967296",
+           "--render_queue_capacity=18446744073709551616",
+       }) {
     const RunResult result = RunChild(self, {std::string{arguments}}, out_path, err_path);
     check(result.exit_code == 2, std::format("{} exits 2", arguments));
     check(result.out.empty(), std::format("{} prints nothing to stdout", arguments));
@@ -247,8 +255,7 @@ auto main(int argc, char** argv) -> int {
         self, {"--target_fps", "30", "--font_path", "C:/Fonts/font.ttf"}, out_path, err_path);
     check(result.exit_code == 0, "space-separated flags exit 0");
     check(result.out.contains("target_fps=30 "), "--target_fps takes the next word");
-    check(result.out.contains("font_path=[C:/Fonts/font.ttf]"),
-          "--font_path takes the next word");
+    check(result.out.contains("font_path=[C:/Fonts/font.ttf]"), "--font_path takes the next word");
   }
 
   // gflags-compatible unsigned syntax: 0x hexadecimal, a leading '+', and
@@ -265,10 +272,15 @@ auto main(int argc, char** argv) -> int {
   // Positional words are left alone, flags after them still parse, and "--"
   // ends option parsing.
   {
-    const RunResult result = RunChild(
-        self,
-        {"--target_fps=31", "positional", "--max_frames=7", "--", "--font_path=ignored.ttf",},
-        out_path, err_path);
+    const RunResult result = RunChild(self,
+                                      {
+                                          "--target_fps=31",
+                                          "positional",
+                                          "--max_frames=7",
+                                          "--",
+                                          "--font_path=ignored.ttf",
+                                      },
+                                      out_path, err_path);
     check(result.exit_code == 0, "positional words exit 0");
     check(result.out.contains("target_fps=31 max_frames=7 "),
           "flags after a positional still parse");
