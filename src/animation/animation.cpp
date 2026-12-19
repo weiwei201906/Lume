@@ -67,7 +67,12 @@ auto AnimationController::Advance(std::chrono::nanoseconds delta) -> bool {
   const float curved = ApplyCurve(curve_, progress);
   value_ = from_ + (to_ - from_) * curved;
   if (on_update_) {
-    on_update_(value_);
+    // Snapshot the callback before invoking it: the callback may replace or
+    // clear itself through SetOnUpdate, which destroys the member's old target
+    // and its captures while the callback is still running. Invoke only the
+    // local snapshot and never reach on_update_ through the old storage again.
+    auto on_update = on_update_;
+    on_update(value_);
   }
   // A callback may Stop the controller. Stop already woke the waiters and
   // marked the controller terminal, so Advance must not complete a second time.
