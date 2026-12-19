@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"))["package"]["version"])')"
+VERSION="$("${PYTHON:-python3}" -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"))["package"]["version"])')"
 if [[ ! -d thirdparty/_install/lib || ! -d thirdparty/taitank/src ]]; then
   echo "native install tree is missing; run scripts/build-thirdparty.sh first" >&2
   exit 1
@@ -31,6 +31,11 @@ tar -xzf "$SOURCE" -C "$TMP"
 PACKAGE_ROOT="$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 mkdir -p "$PACKAGE_ROOT/thirdparty"
 cp -a thirdparty/_install "$PACKAGE_ROOT/thirdparty/_install"
+if [[ -d thirdparty/_install-windows ]]; then
+  # A release built from the combined payload carries the Windows native tree
+  # beside the Linux one; build.mcpp selects _install-windows on Windows.
+  cp -a thirdparty/_install-windows "$PACKAGE_ROOT/thirdparty/_install-windows"
+fi
 cp -a thirdparty/taitank "$PACKAGE_ROOT/thirdparty/taitank"
 cp -a thirdparty/taitank/src "$PACKAGE_ROOT/taitank-src"
 rm -rf "$PACKAGE_ROOT/thirdparty/taitank/.git"
@@ -59,9 +64,18 @@ if [[ "$(uname -s)" == "Linux" ]]; then
 fi
 
 if [[ ! -f "$PACKAGE_ROOT/thirdparty/_install/lib/tgfx.a" ||
-      ! -f "$PACKAGE_ROOT/thirdparty/_install/lib/libX11.so" ||
       ! -f "$PACKAGE_ROOT/taitank-src/taitank.h" ]]; then
   echo "repacked archive is missing its native payload" >&2
+  exit 1
+fi
+if [[ "$(uname -s)" == "Linux" ]] &&
+   [[ ! -f "$PACKAGE_ROOT/thirdparty/_install/lib/libX11.so" ]]; then
+  echo "repacked archive is missing the Linux X11 development payload" >&2
+  exit 1
+fi
+if [[ -d thirdparty/_install-windows ]] &&
+   [[ ! -f "$PACKAGE_ROOT/thirdparty/_install-windows/lib/tgfx.a" ]]; then
+  echo "repacked archive is missing the Windows native payload" >&2
   exit 1
 fi
 

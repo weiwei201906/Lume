@@ -124,8 +124,80 @@ jobs:
       - name: Check mcpp package descriptor and consumer
         run: ./scripts/check-package.sh
 
-  release:
+  # Build the Windows native payload with the same MinGW GCC mcpp consumers
+  # use. The release archive carries it as thirdparty/_install-windows; build.mcpp
+  # selects that tree only on Windows. This job does not publish anything.
+  package-windows:
     needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+          submodules: false
+          fetch-depth: 0
+      - name: Initialize submodules with retry
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            git submodule sync --recursive
+            if git submodule update --init --recursive --jobs 4; then
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          exit 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+      - name: Install mcpp
+        shell: bash
+        run: |
+          python -m pip install "mcpp-bin==2026.10.24.1"
+          scripts_dir="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "${scripts_dir}" >> "$GITHUB_PATH"
+      - name: Select the MinGW GCC toolchain
+        run: |
+          mcpp toolchain install gcc@16.2.0
+          mcpp toolchain default gcc@16.2.0
+      - name: Build native thirdparty (MinGW/OpenGL)
+        run: |
+          if [ -n "${USERPROFILE:-}" ] && command -v cygpath >/dev/null 2>&1; then
+            MCPP_HOME="$(cygpath -u "$USERPROFILE")/.mcpp"
+          else
+            MCPP_HOME="$HOME/.mcpp"
+          fi
+          GCC_BIN="$MCPP_HOME/registry/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin"
+          if [ ! -x "$GCC_BIN/g++.exe" ]; then
+            echo "mcpp MinGW GCC 16.2 not found at $GCC_BIN" >&2
+            exit 1
+          fi
+          export PATH="$GCC_BIN:$PATH"
+          export CC="$GCC_BIN/gcc.exe"
+          export CXX="$GCC_BIN/g++.exe"
+          ./scripts/build-thirdparty.sh
+      - name: Upload Windows native payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: lume-windows-payload
+          path: thirdparty/_install
+          if-no-files-found: error
+
+  release:
+    needs: [preflight, package-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -177,6 +249,12 @@ jobs:
 
       - name: Build Lume
         run: ./scripts/build.sh
+
+      - name: Download Windows native payload
+        uses: actions/download-artifact@v4
+        with:
+          name: lume-windows-payload
+          path: thirdparty/_install-windows
 
       - name: Package source tarball
         env:
