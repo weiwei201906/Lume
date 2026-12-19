@@ -16,16 +16,17 @@ auto MakeController() -> std::shared_ptr<lume::AnimationController> {
 // heap-allocated capture stays alive for the rest of the callback.
 LUME_TEST(update_callback_can_clear_itself) {
   auto controller = MakeController();
-  auto captured = std::make_shared<std::string>("heap-captured-state");
   int calls = 0;
   float seen_value = -1.0F;
   std::string seen_after_clear;
   controller->SetOnUpdate(
-      [&controller, &calls, &seen_value, &seen_after_clear, captured](float value) {
+      [&controller, &calls, &seen_value, &seen_after_clear,
+       captured = std::make_shared<std::string>("heap-captured-state")](float value) {
         ++calls;
         seen_value = value;
         controller->SetOnUpdate(nullptr);
-        // The member callback was just destroyed; read the heap capture after it.
+        // The member callback was just destroyed and its capture was the last
+        // owner of the string; read it through the snapshot's copy.
         seen_after_clear = *captured;
       });
 
@@ -52,24 +53,24 @@ LUME_TEST(update_callback_can_clear_itself) {
 // replacement must take over from the next tick.
 LUME_TEST(update_callback_can_replace_itself) {
   auto controller = MakeController();
-  auto first_capture = std::make_shared<std::string>("first-generation");
-  auto second_capture = std::make_shared<std::string>("second-generation");
   int first_calls = 0;
   int second_calls = 0;
   std::string first_seen_after_replace;
   std::string second_seen;
 
-  controller->SetOnUpdate([&controller, &first_calls, &second_calls, &first_seen_after_replace,
-                           &second_seen, first_capture, second_capture](float) {
-    ++first_calls;
-    controller->SetOnUpdate([&second_calls, &second_seen, second_capture](float) {
-      ++second_calls;
-      second_seen = *second_capture;
-    });
-    // The old callback object was destroyed by SetOnUpdate; its snapshot copy
-    // and the heap-allocated capture must still be alive here.
-    first_seen_after_replace = *first_capture;
-  });
+  controller->SetOnUpdate(
+      [&controller, &first_calls, &second_calls, &first_seen_after_replace, &second_seen,
+       first_capture = std::make_shared<std::string>("first-generation"),
+       second_capture = std::make_shared<std::string>("second-generation")](float) {
+        ++first_calls;
+        controller->SetOnUpdate([&second_calls, &second_seen, second_capture](float) {
+          ++second_calls;
+          second_seen = *second_capture;
+        });
+        // The old callback object was destroyed by SetOnUpdate, taking its
+        // heap capture with it; the snapshot's copy must still be alive here.
+        first_seen_after_replace = *first_capture;
+      });
 
   controller->Start();
   LUME_CHECK(!controller->Advance(25ms));
@@ -96,17 +97,16 @@ LUME_TEST(update_callback_can_replace_itself) {
 // snapshot runs once, on_complete runs once, and the new callback never runs.
 LUME_TEST(update_callback_replacement_preserves_completion) {
   auto controller = MakeController();
-  auto captured = std::make_shared<std::string>("completion-state");
   int first_calls = 0;
   int second_calls = 0;
   int completions = 0;
   std::string seen_after_replace;
-  controller->SetOnUpdate(
-      [&controller, &first_calls, &second_calls, &seen_after_replace, captured](float) {
-        ++first_calls;
-        controller->SetOnUpdate([&second_calls](float) { ++second_calls; });
-        seen_after_replace = *captured;
-      });
+  controller->SetOnUpdate([&controller, &first_calls, &second_calls, &seen_after_replace,
+                           captured = std::make_shared<std::string>("completion-state")](float) {
+    ++first_calls;
+    controller->SetOnUpdate([&second_calls](float) { ++second_calls; });
+    seen_after_replace = *captured;
+  });
   controller->SetOnComplete([&completions] { ++completions; });
 
   controller->Start();
@@ -131,18 +131,17 @@ LUME_TEST(update_callback_replacement_preserves_completion) {
 // callback is suppressed, and the old callback can still read its capture.
 LUME_TEST(update_callback_can_replace_and_stop) {
   auto controller = MakeController();
-  auto captured = std::make_shared<std::string>("stopped-state");
   int first_calls = 0;
   int replacement_calls = 0;
   int completions = 0;
   std::string seen_after_stop;
-  controller->SetOnUpdate(
-      [&controller, &first_calls, &replacement_calls, &seen_after_stop, captured](float) {
-        ++first_calls;
-        controller->SetOnUpdate([&replacement_calls](float) { ++replacement_calls; });
-        controller->Stop();
-        seen_after_stop = *captured;
-      });
+  controller->SetOnUpdate([&controller, &first_calls, &replacement_calls, &seen_after_stop,
+                           captured = std::make_shared<std::string>("stopped-state")](float) {
+    ++first_calls;
+    controller->SetOnUpdate([&replacement_calls](float) { ++replacement_calls; });
+    controller->Stop();
+    seen_after_stop = *captured;
+  });
   controller->SetOnComplete([&completions] { ++completions; });
 
   controller->Start();
