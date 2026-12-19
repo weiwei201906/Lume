@@ -16,6 +16,10 @@ Button::Button(std::string label, std::function<void()> on_click) : label_(std::
   SetHeight(44.0F);
   SetPadding(12.0F);
   SetBackground(Color::FromRgba8(48, 54, 70));
+  // The label is painted at a fixed layout height and centered, so a long
+  // label can be wider than the button. Clip the button's paint and any
+  // children to its bounds by default; SetClipToBounds(false) opts out.
+  SetClipToBounds(true);
   SetOnClick(std::move(on_click));
 }
 
@@ -64,18 +68,26 @@ auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
       visual_pressed_ = true;
       MarkPaintDirty();
     }
-    (void)Widget::OnPointerEvent(event);
-    return true;
+    const bool handled = Widget::OnPointerEvent(event);
+    // A callback-less Button is disabled. It keeps the legacy pressed visual
+    // for direct OnPointerEvent calls, but never consumes down/up: bubbling can
+    // reach a clickable ancestor, and in a mounted tree HitTestSelf() skips it
+    // entirely so it never captures the pointer.
+    return HasOnClick() || handled;
   }
   if (event.action == PointerAction::kUp) {
     if (visual_pressed_) {
       visual_pressed_ = false;
       MarkPaintDirty();
     }
-    (void)Widget::OnPointerEvent(event);
-    return true;
+    const bool handled = Widget::OnPointerEvent(event);
+    return HasOnClick() || handled;
   }
   return Widget::OnPointerEvent(event);
+}
+
+auto Button::HitTestSelf() const noexcept -> bool {
+  return HasOnClick();
 }
 
 auto Button::Build(Widget::Options options) -> std::shared_ptr<Button> {

@@ -195,6 +195,9 @@ LUME_TEST(unhandled_moves_on_static_tree_submit_no_extra_frames) {
   auto button = std::make_shared<lume::Button>("Idle");
   button->SetWidth(200.0F);
   button->SetHeight(80.0F);
+  // A callback-less Button is disabled for hit testing (#58); give this
+  // pressable stock button a no-op callback so it still captures the press.
+  button->SetOnClick([] {});
   root->AddChild(button);
   lume::WidgetTree tree;
   tree.Mount(root);

@@ -23,6 +23,10 @@ class Button : public Widget {
   [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Button>;
 
  protected:
+  // A Button without an on_click callback is disabled: it does not participate
+  // in hit testing, so pointer events fall through to a clickable ancestor or
+  // earlier sibling. Setting a callback re-enables hit testing dynamically.
+  [[nodiscard]] auto HitTestSelf() const noexcept -> bool override;
   void Paint(PaintContext& context) const override;
 
  private:

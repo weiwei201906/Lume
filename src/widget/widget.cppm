@@ -75,6 +75,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
     std::optional<AlignItems> align_self;
     std::optional<bool> visible;
     std::optional<bool> focusable;
+    std::optional<bool> clip_to_bounds;
     std::optional<Color> background;
     std::optional<float> opacity;
     std::optional<std::function<void()>> on_click;
@@ -198,6 +199,12 @@ class Widget : public std::enable_shared_from_this<Widget> {
     auto WithFocusable(bool value) const -> Options {
       auto next = *this;
       next.focusable = value;
+      return next;
+    }
+
+    auto WithClipToBounds(bool value) const -> Options {
+      auto next = *this;
+      next.clip_to_bounds = value;
       return next;
     }
 
@@ -340,6 +347,17 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetAlignSelf(AlignItems align) -> Widget&;
   auto SetVisible(bool visible) -> Widget&;
   auto SetFocusable(bool focusable) -> Widget&;
+  // Enables or disables rectangular clipping to Bounds() for this widget's
+  // own paint and its descendants. When enabled, PaintTree wraps the subtree
+  // in Save / ClipRect(Bounds()) / Restore commands, so overflowing children
+  // and painted content such as long Button labels cannot bleed outside this
+  // widget. Nested clipped widgets intersect naturally in the backend's clip
+  // stack. Clipping is opt-in (the default is false) to keep the command
+  // stream and paint cost unchanged for trees that do not need it; Button
+  // enables it by default because its centered label is painted rather than
+  // measured by layout. Clipping affects paint only and never layout or hit
+  // testing. Setting the same value is a no-op.
+  auto SetClipToBounds(bool clip_to_bounds) -> Widget&;
   auto SetOnClick(std::function<void()> callback) -> Widget&;
 
   // Applies every base option that is set. Widget-specific options and
@@ -350,9 +368,20 @@ class Widget : public std::enable_shared_from_this<Widget> {
     return static_cast<bool>(on_click_);
   }
 
+  [[nodiscard]] auto ClipToBounds() const noexcept -> bool {
+    return clip_to_bounds_;
+  }
+
   void Layout(float width, float height);
+  // Paints this widget and its visible descendants. Widgets with clipping
+  // enabled bracket their paint and children with Save / ClipRect / Restore;
+  // subtrees completely outside an ancestor's clip are skipped.
   void PaintTree(PaintContext& context) const;
 
+  // Returns the topmost hit-testable widget at point, or nullptr. Widgets that
+  // override HitTestSelf() to return false (for example a callback-less
+  // Button) are transparent to hit testing: the search continues with their
+  // children, then parents and earlier siblings.
   [[nodiscard]] auto HitTest(const Point& point) -> std::shared_ptr<Widget>;
   virtual auto OnPointerEvent(const PointerEvent& event) -> bool;
   virtual void OnPointerCancel();
@@ -394,6 +423,15 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
   void MarkNeedsLayout();
 
+  // Hit-test participation hook for a point already known to be inside
+  // Bounds(). Returning false makes this widget itself transparent to hit
+  // testing while leaving its children eligible. Button overrides it to report
+  // false without an on_click callback, so a disabled/callback-less Button does
+  // not capture the pointer or consume events meant for a clickable ancestor.
+  [[nodiscard]] virtual auto HitTestSelf() const noexcept -> bool {
+    return true;
+  }
+
   virtual void Paint(PaintContext& context) const;
 
   // Mount/unmount hooks run on the UI thread when a subtree enters or leaves
@@ -409,6 +447,9 @@ class Widget : public std::enable_shared_from_this<Widget> {
  private:
   void UpdateBounds(float parent_left, float parent_top);
   void AdoptChildren();
+  // PaintTree implementation carrying the clip rectangle inherited from the
+  // nearest clipped ancestor (nullptr when no ancestor clips).
+  void PaintTreeClipped(PaintContext& context, const Rect* inherited_clip) const;
   [[nodiscard]] auto HitTestRaw(const Point& point) -> Widget*;
 
   // Destruction order: parent_, children_, layout_. Children are destroyed
@@ -461,6 +502,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   bool pressed_ = false;
   bool focusable_ = false;
   bool visible_ = true;
+  bool clip_to_bounds_ = false;
 };
 
 // Input-routing state for one mounted widget tree. A tree owns focus, the

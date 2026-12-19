@@ -61,6 +61,25 @@ auto SameStyleFloat(float left, float right) noexcept -> bool {
   return left == right;
 }
 
+// Intersection of two axis-aligned rects. An empty result has right <= left or
+// bottom <= top, which RectsIntersect and the paint traversal treat as empty.
+auto IntersectRects(const Rect& left, const Rect& right) noexcept -> Rect {
+  const float left_edge = std::max(left.left, right.left);
+  const float top_edge = std::max(left.top, right.top);
+  const float right_edge = std::min(left.right, right.right);
+  const float bottom_edge = std::min(left.bottom, right.bottom);
+  if (right_edge <= left_edge || bottom_edge <= top_edge) {
+    return Rect{};
+  }
+  return Rect{left_edge, top_edge, right_edge, bottom_edge};
+}
+
+auto RectsIntersect(const Rect& left, const Rect& right) noexcept -> bool {
+  return left.left < left.right && left.top < left.bottom && right.left < right.right &&
+         right.top < right.bottom && left.left < right.right && right.left < left.right &&
+         left.top < right.bottom && right.top < left.bottom;
+}
+
 }  // namespace
 
 auto GlobalSceneGeneration() -> SceneGeneration& {
@@ -362,6 +381,17 @@ auto Widget::SetVisible(bool visible) -> Widget& {
   return *this;
 }
 
+auto Widget::SetClipToBounds(bool clip_to_bounds) -> Widget& {
+  if (clip_to_bounds_ == clip_to_bounds) {
+    return *this;
+  }
+  clip_to_bounds_ = clip_to_bounds;
+  // Clipping changes only the recorded command stream, never layout geometry
+  // or hit-testing, so paint dirty is sufficient.
+  MarkPaintDirty();
+  return *this;
+}
+
 auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
   on_click_ = std::move(callback);
   return *this;
@@ -489,7 +519,9 @@ auto Widget::HitTestRaw(const Point& point) -> Widget* {
       return hit;
     }
   }
-  return this;
+  // A widget that opts out of hit testing (for example a callback-less Button)
+  // is transparent: the search falls through to ancestors or earlier siblings.
+  return HitTestSelf() ? this : nullptr;
 }
 
 auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
@@ -606,12 +638,42 @@ void Widget::AdoptTree(WidgetTree* tree) {
 }
 
 void Widget::PaintTree(PaintContext& context) const {
+  PaintTreeClipped(context, nullptr);
+}
+
+void Widget::PaintTreeClipped(PaintContext& context, const Rect* inherited_clip) const {
   if (!visible_ || !context.Visible(bounds_)) {
     return;
   }
-  Paint(context);
+  // Everything this widget paints is clipped by any clipped ancestor. If the
+  // widget itself clips to bounds, nothing in its subtree can be visible when
+  // its bounds miss the inherited clip; otherwise skip only this widget's own
+  // paint and keep walking children, which may overflow back into the clip.
+  const bool inside_clip = inherited_clip == nullptr || RectsIntersect(bounds_, *inherited_clip);
+  if (!inside_clip && clip_to_bounds_) {
+    return;
+  }
+  if (clip_to_bounds_) {
+    context.Save();
+    context.ClipRect(bounds_);
+  }
+  if (inside_clip) {
+    Paint(context);
+  }
+  // Children inherit the intersection of all active clips. Passing the clip
+  // through non-clipping intermediate widgets is what makes an overflowing
+  // grandchild respect the nearest clipped ancestor.
+  Rect child_clip;
+  const Rect* child_clip_ptr = inherited_clip;
+  if (clip_to_bounds_) {
+    child_clip = inherited_clip == nullptr ? bounds_ : IntersectRects(*inherited_clip, bounds_);
+    child_clip_ptr = &child_clip;
+  }
   for (const auto& child : children_) {
-    child->PaintTree(context);
+    child->PaintTreeClipped(context, child_clip_ptr);
+  }
+  if (clip_to_bounds_) {
+    context.Restore();
   }
 }
 
@@ -1047,6 +1109,9 @@ auto Widget::Apply(const Options& options) -> Widget& {
   }
   if (options.focusable.has_value()) {
     SetFocusable(*options.focusable);
+  }
+  if (options.clip_to_bounds.has_value()) {
+    SetClipToBounds(*options.clip_to_bounds);
   }
   if (options.background.has_value()) {
     SetBackground(*options.background);

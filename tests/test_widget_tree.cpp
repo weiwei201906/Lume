@@ -599,6 +599,32 @@ LUME_TEST(deep_chain_click_target_is_nearest_ancestor) {
   LUME_CHECK(tree.PointerCapture() == nullptr);
 }
 
+LUME_TEST(clip_to_bounds_is_paint_only_and_idempotent) {
+  auto widget = std::make_shared<lume::Widget>();
+  widget->SetWidth(80.0F);
+  widget->SetHeight(40.0F);
+  widget->Layout(80.0F, 40.0F);
+  LUME_CHECK(!widget->ClipToBounds());
+
+  // Enabling clipping changes only the command stream, so it bumps the scene
+  // generation and setting the same value again is a no-op.
+  LUME_CHECK(BumpedBy([&widget] { widget->SetClipToBounds(true); }));
+  LUME_CHECK(widget->ClipToBounds());
+  LUME_CHECK(!BumpedBy([&widget] { widget->SetClipToBounds(true); }));
+  LUME_CHECK(BumpedBy([&widget] { widget->SetClipToBounds(false); }));
+  LUME_CHECK(!widget->ClipToBounds());
+
+  // The base Options builder applies the same option; a factory that ignores
+  // it leaves the concrete widget default intact.
+  auto built =
+      lume::Widget::Options().WithWidth(80.0F).WithHeight(40.0F).WithClipToBounds(true).Build();
+  LUME_CHECK(built->ClipToBounds());
+  auto plain_button = lume::Button::Build(lume::Widget::Options().WithClipToBounds(false));
+  LUME_CHECK(!plain_button->ClipToBounds());
+  auto default_button = lume::Button::Build();
+  LUME_CHECK(default_button->ClipToBounds());
+}
+
 }  // namespace
 
 auto main() -> int {
