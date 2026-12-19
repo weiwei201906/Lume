@@ -54,7 +54,20 @@
 #   LUME_TIDY_ONLY  optional comma/space separated filters selecting a subset
 #                   of translation units for local iteration. CI never sets it;
 #                   a subset run is labelled as such and never claims full
-#                   coverage. Unset means every translation unit runs.
+#                   coverage. Unset means every translation unit runs. It
+#                   cannot be combined with LUME_TIDY_DIFF_BASE.
+#   LUME_TIDY_DIFF_BASE
+#                   optional commit-ish enabling differential mode: lint only
+#                   the translation units affected by the committed diff from
+#                   that base to HEAD. Pull-request CI sets it to the base SHA;
+#                   pushes, tags, the nightly schedule, and manual dispatch
+#                   leave it unset so the full set runs. See "Differential
+#                   selection" below for the path-to-TU policy and the
+#                   fail-closed fallbacks.
+#   LUME_TIDY_DRY_RUN
+#                   set to 1 to print the selected translation units and exit
+#                   without invoking clang-tidy. Defaults to 0. The usual tool
+#                   and header prerequisites still apply.
 #   LUME_TIDY_DIR   scratch directory (default: .tidy). Override it to run two
 #                   local tidy sessions side by side; CI uses the default.
 #   LUME_TIDY_SHARD optional "<index>/<total>" (zero-based) selecting one
@@ -117,6 +130,18 @@ else
   if (( TIDY_JOBS > DEFAULT_JOB_CAP )); then
     TIDY_JOBS="${DEFAULT_JOB_CAP}"
   fi
+fi
+
+DRY_RUN=0
+if [[ -n "${LUME_TIDY_DRY_RUN:-}" ]]; then
+  case "${LUME_TIDY_DRY_RUN}" in
+    0) ;;
+    1) DRY_RUN=1 ;;
+    *)
+      echo "tidy: LUME_TIDY_DRY_RUN must be 0 or 1, got '${LUME_TIDY_DRY_RUN}'" >&2
+      exit 1
+      ;;
+  esac
 fi
 
 TIDY_DIR="${LUME_TIDY_DIR:-${ROOT}/.tidy}"
@@ -432,6 +457,12 @@ add_task() {
   TASK_MATCH+=("$3")
 }
 
+# Repository-relative source -> translation-unit name, for test and adapter
+# sources. The library unity TU is selected by name directly. Differential
+# selection uses this map so a changed path maps to an existing task, never to
+# a guessed TU name.
+declare -A SOURCE_TASK=()
+
 # 1. Library sources: one unity TU, in interface dependency order.
 add_task "${TIDY_DIR}/library.cpp" library "library"
 
@@ -444,6 +475,7 @@ for file in "${ADAPTER_SOURCES[@]}"; do
   } > "${target}"
   name="${target##*/}"
   add_task "${target}" "${name%.cpp}" "${target} ${file}"
+  SOURCE_TASK["${file}"]="${name%.cpp}"
 done
 
 # 3. Tests: one TU each, after the library declarations.
@@ -455,13 +487,223 @@ for file in "${PROGRAM_SOURCES[@]}"; do
   } > "${target}"
   name="${target##*/}"
   add_task "${target}" "${name%.cpp}" "${target} ${file}"
+  SOURCE_TASK["${file}"]="${name%.cpp}"
 done
 
 TU_COUNT=${#TASK_TARGETS[@]}
+declare -A TASK_BY_NAME=()
+for (( i = 0; i < TU_COUNT; i++ )); do
+  TASK_BY_NAME["${TASK_NAMES[$i]}"]="${i}"
+done
+
+if [[ -n "${LUME_TIDY_DIFF_BASE:-}" && -n "${LUME_TIDY_ONLY:-}" ]]; then
+  echo "tidy: LUME_TIDY_DIFF_BASE and LUME_TIDY_ONLY cannot be combined; choose one selection mode" >&2
+  exit 1
+fi
+
 SELECTED=()
-SUBSET=0
-if [[ -n "${LUME_TIDY_ONLY:-}" ]]; then
-  SUBSET=1
+SELECTED_TOTAL=0
+RUN_KIND="full"
+DIFF_RANGE=""
+DIFF_CHANGED_COUNT=0
+DIFF_FULL=0
+DIFF_FULL_REASON=""
+DIFF_NEEDS_TU=0
+declare -A DIFF_TU_SET=()
+
+# --- Differential selection -------------------------------------------------
+#
+# LUME_TIDY_DIFF_BASE turns on pull-request differential linting: only the
+# translation units affected by the committed diff from the base to HEAD run.
+# The full set stays the default for pushes (main and v* tags), the nightly
+# schedule, manual dispatch, and CD. Full runs are also the safety net for
+# effects the mapping cannot attribute to one TU, for example a changed src
+# header that also reaches every test TU through the generated library.hpp.
+#
+# Renames are not collapsed (--no-renames), so both the old and the new path
+# are classified: a move out of src/ still selects the library TU.
+#
+#   src/**                       -> library TU (any file: modules, impls, headers)
+#   tests/<name>.cpp             -> tests_<name> TU; a deleted test has no TU
+#   platform/linux.cpp, platform/macos_bridge.cpp, platform/stub.cpp
+#                                -> their platform_<name> TU when linted here;
+#                                   an adapter excluded on this host has no TU
+#   platform/win32.cpp, platform/macos.mm, other platform/*.cpp
+#                                -> tidy exclusions; no TU (see the header and
+#                                   the adapter allowlist above)
+#   tests headers, platform headers, other source-like files in those trees
+#                                -> full run (shared by several TUs; not mapped)
+#   .clang-tidy, scripts/tidy.sh, scripts/check.sh, .github/workflows/**
+#                                -> full run (lint policy, TU topology, wiring)
+#   thirdparty/**, .gitmodules, scripts/bootstrap.sh,
+#   scripts/build-thirdparty.sh, scripts/fetch-backend-deps.sh
+#                                -> full run (thirdparty headers and their
+#                                   tooling feed every linted TU)
+#   anything else (docs, build manifests, non-C++ test data, ...)
+#                                -> no linted TU
+#
+# Fail-closed: a source-like file under src/, tests/, or platform/ that is
+# neither mapped nor a documented exclusion, a mapped TU that is not in the
+# task list, or a C++ change that selects no TU runs the full set instead of
+# silently linting nothing. Deleted tests and deleted adapters are the only
+# deleted C++ files with no TU left to lint. A diff that touches no linted TU
+# prints a skip and exits 0. A base that git cannot diff against is an error,
+# never a skip: fetch the base commit (CI uses fetch-depth: 0) or unset
+# LUME_TIDY_DIFF_BASE for a full run. Thirdparty and the excluded platform
+# adapters are not linted by this gate; thirdparty changes still force the
+# full set because those headers are part of every linted TU's include path.
+
+mark_full() {
+  local file="$1"
+  local reason="$2"
+  if (( ! DIFF_FULL )); then
+    DIFF_FULL=1
+    DIFF_FULL_REASON="${file}: ${reason}"
+  fi
+  echo "clang-tidy:   ${file} -> full run (${reason})"
+}
+
+select_diff_tu() {
+  local tu="$1"
+  local file="$2"
+  if [[ -z "${TASK_BY_NAME[${tu}]:-}" ]]; then
+    DIFF_NEEDS_TU=1
+    mark_full "${file}" "translation unit '${tu}' is not in the discovered task list"
+    return
+  fi
+  DIFF_TU_SET["${tu}"]=1
+  echo "clang-tidy:   ${file} -> ${tu}"
+}
+
+is_source_like() {
+  case "$1" in
+    *.cpp|*.cppm|*.cc|*.cxx|*.c|*.mm|*.m|*.h|*.hpp|*.hh|*.hxx|*.inl|*.inc|*.ipp)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+if [[ -n "${LUME_TIDY_DIFF_BASE:-}" ]]; then
+  DIFF_BASE="${LUME_TIDY_DIFF_BASE}"
+  DIFF_ERR_FILE="${TIDY_DIR}/diff.err"
+  DIFF_ERR=""
+  if CHANGED_OUT="$(git -c core.quotePath=false diff --no-renames --no-ext-diff \
+    --name-only "${DIFF_BASE}...HEAD" 2>"${DIFF_ERR_FILE}")"; then
+    DIFF_RANGE="${DIFF_BASE}...HEAD"
+  else
+    DIFF_ERR="$(tr '\n' ' ' < "${DIFF_ERR_FILE}")"
+    if CHANGED_OUT="$(git -c core.quotePath=false diff --no-renames --no-ext-diff \
+      --name-only "${DIFF_BASE}..HEAD" 2>"${DIFF_ERR_FILE}")"; then
+      DIFF_RANGE="${DIFF_BASE}..HEAD"
+      echo "tidy: note: '${DIFF_BASE}...HEAD' failed (${DIFF_ERR}); using two-dot '${DIFF_RANGE}'" >&2
+    else
+      echo "tidy: cannot diff LUME_TIDY_DIFF_BASE='${DIFF_BASE}' against HEAD:" >&2
+      sed 's/^/tidy:   /' "${DIFF_ERR_FILE}" >&2
+      echo "tidy: fetch the base commit (CI uses fetch-depth: 0) or unset LUME_TIDY_DIFF_BASE for a full run" >&2
+      exit 1
+    fi
+  fi
+
+  CHANGED_FILES=()
+  while IFS= read -r file; do
+    [[ -n "${file}" ]] && CHANGED_FILES+=("${file}")
+  done <<< "${CHANGED_OUT}"
+  DIFF_CHANGED_COUNT=${#CHANGED_FILES[@]}
+  echo "clang-tidy: differential: ${DIFF_CHANGED_COUNT} changed file(s) in '${DIFF_RANGE}' (merge base to HEAD, renames split)"
+
+  for file in "${CHANGED_FILES[@]}"; do
+    case "${file}" in
+      .clang-tidy|scripts/tidy.sh|scripts/check.sh)
+        mark_full "${file}" "tidy policy, script, or wrapper changed"
+        ;;
+      .github/workflows/*)
+        mark_full "${file}" "CI workflow changed"
+        ;;
+      thirdparty/*|.gitmodules|scripts/bootstrap.sh|scripts/build-thirdparty.sh|scripts/fetch-backend-deps.sh)
+        mark_full "${file}" "thirdparty headers or their tooling changed"
+        ;;
+      src/*)
+        # Modules, implementations, and headers under src/ all feed the
+        # library unity TU (headers through the sources that include them).
+        DIFF_NEEDS_TU=1
+        select_diff_tu "library" "${file}"
+        ;;
+      tests/*.cpp)
+        if [[ -n "${SOURCE_TASK[${file}]:-}" ]]; then
+          DIFF_NEEDS_TU=1
+          select_diff_tu "${SOURCE_TASK[${file}]}" "${file}"
+        elif [[ -e "${file}" ]]; then
+          DIFF_NEEDS_TU=1
+          mark_full "${file}" "changed test source has no translation unit"
+        else
+          echo "clang-tidy:   ${file} -> no TU (deleted test)"
+        fi
+        ;;
+      platform/linux.cpp|platform/macos_bridge.cpp|platform/stub.cpp)
+        if [[ -n "${SOURCE_TASK[${file}]:-}" ]]; then
+          DIFF_NEEDS_TU=1
+          select_diff_tu "${SOURCE_TASK[${file}]}" "${file}"
+        elif [[ "${file}" == "platform/linux.cpp" && -e "${file}" ]]; then
+          echo "clang-tidy:   ${file} -> no TU (excluded on this host: X11/EGL/GLES headers not found)"
+        elif [[ -e "${file}" ]]; then
+          DIFF_NEEDS_TU=1
+          mark_full "${file}" "changed adapter has no translation unit"
+        else
+          echo "clang-tidy:   ${file} -> no TU (deleted adapter)"
+        fi
+        ;;
+      platform/win32.cpp|platform/macos.mm|platform/*.cpp)
+        echo "clang-tidy:   ${file} -> no TU (tidy exclusion: adapter not linted here)"
+        ;;
+      tests/*|platform/*)
+        if is_source_like "${file}"; then
+          mark_full "${file}" "shared or unmapped source under a linted tree"
+        else
+          echo "clang-tidy:   ${file} -> no TU (not a C++ source)"
+        fi
+        ;;
+      *)
+        echo "clang-tidy:   ${file} -> no TU (not a lint input)"
+        ;;
+    esac
+  done
+
+  if (( ! DIFF_FULL && DIFF_NEEDS_TU && ${#DIFF_TU_SET[@]} == 0 )); then
+    DIFF_FULL=1
+    DIFF_FULL_REASON="a C++ change matched no translation unit"
+    echo "clang-tidy:   ${DIFF_FULL_REASON}; falling back to the full run"
+  fi
+
+  if (( DIFF_FULL )); then
+    RUN_KIND="diff-full"
+    echo "clang-tidy: differential: full run required (${DIFF_FULL_REASON}); using all ${TU_COUNT} translation units"
+    for (( i = 0; i < TU_COUNT; i++ )); do
+      SELECTED+=("${i}")
+    done
+  elif (( ${#DIFF_TU_SET[@]} == 0 )); then
+    echo "clang-tidy: differential: no linted translation units are affected by '${DIFF_RANGE}' (${DIFF_CHANGED_COUNT} changed file(s)); skipping"
+    echo "clang-tidy: ok (differential skip)"
+    exit 0
+  else
+    RUN_KIND="diff"
+    for (( i = 0; i < TU_COUNT; i++ )); do
+      if [[ -n "${DIFF_TU_SET[${TASK_NAMES[$i]}]:-}" ]]; then
+        SELECTED+=("${i}")
+      fi
+    done
+    if (( ${#SELECTED[@]} == 0 )); then
+      echo "tidy: differential mapping selected no translation units for a C++ change; refusing to skip" >&2
+      exit 1
+    fi
+    SELECTED_NAMES=()
+    for index in "${SELECTED[@]}"; do
+      SELECTED_NAMES+=("${TASK_NAMES[$index]}")
+    done
+    echo "clang-tidy: differential: selected translation units: ${SELECTED_NAMES[*]}"
+  fi
+elif [[ -n "${LUME_TIDY_ONLY:-}" ]]; then
+  RUN_KIND="only"
   FILTERS=()
   read -r -a RAW_FILTERS <<< "${LUME_TIDY_ONLY//,/ }"
   for filter in "${RAW_FILTERS[@]}"; do
@@ -484,7 +726,7 @@ else
     SELECTED+=("${i}")
   done
 fi
-RUN_COUNT=${#SELECTED[@]}
+SELECTED_TOTAL=${#SELECTED[@]}
 
 SHARD_LABEL=""
 if [[ -n "${LUME_TIDY_SHARD:-}" ]]; then
@@ -507,8 +749,25 @@ if [[ -n "${LUME_TIDY_SHARD:-}" ]]; then
     position=$((position + 1))
   done
   SELECTED=("${SHARDED_SELECTED[@]}")
-  RUN_COUNT=${#SELECTED[@]}
   SHARD_LABEL="shard ${shard_index}/${shard_total}: "
+fi
+RUN_COUNT=${#SELECTED[@]}
+
+if (( RUN_COUNT == 0 )); then
+  # A shard can be empty when the differential set is smaller than the shard
+  # count; the other shards cover the selection. The differential mapping was
+  # validated before sharding, so this is not a silent zero-TU run.
+  echo "clang-tidy: ${SHARD_LABEL}no translation units in this shard; nothing to run"
+  echo "clang-tidy: ok (nothing to run)"
+  exit 0
+fi
+
+if (( DRY_RUN )); then
+  echo "clang-tidy: dry run: ${SHARD_LABEL}would run ${RUN_COUNT} of ${TU_COUNT} translation units:"
+  for index in "${SELECTED[@]}"; do
+    echo "clang-tidy:   ${TASK_NAMES[$index]}"
+  done
+  exit 0
 fi
 
 # --- Worker pool ------------------------------------------------------------
@@ -554,9 +813,26 @@ if (( TIDY_JOBS > 1 )) &&
   TIDY_JOBS=1
 fi
 
-if (( SUBSET )); then
-  echo "clang-tidy: subset run: ${RUN_COUNT} of ${TU_COUNT} translation units matched LUME_TIDY_ONLY='${LUME_TIDY_ONLY}'"
-fi
+case "${RUN_KIND}" in
+  only)
+    echo "clang-tidy: subset run: ${RUN_COUNT} of ${TU_COUNT} translation units matched LUME_TIDY_ONLY='${LUME_TIDY_ONLY}'"
+    ;;
+  diff)
+    if [[ -n "${SHARD_LABEL}" ]]; then
+      echo "clang-tidy: differential run: ${SHARD_LABEL}${RUN_COUNT} of ${SELECTED_TOTAL} affected translation units (${TU_COUNT} total; ${DIFF_CHANGED_COUNT} changed file(s) in '${DIFF_RANGE}')"
+    else
+      echo "clang-tidy: differential run: ${RUN_COUNT} of ${TU_COUNT} translation units affected by ${DIFF_CHANGED_COUNT} changed file(s) in '${DIFF_RANGE}'"
+    fi
+    echo "clang-tidy: differential: full coverage runs nightly and on pushes to main and v* tags"
+    ;;
+  diff-full)
+    if [[ -n "${SHARD_LABEL}" ]]; then
+      echo "clang-tidy: differential run: full set required (${DIFF_FULL_REASON}); ${SHARD_LABEL}running ${RUN_COUNT} of ${TU_COUNT} translation units"
+    else
+      echo "clang-tidy: differential run: full set required (${DIFF_FULL_REASON}); running all ${TU_COUNT} translation units"
+    fi
+    ;;
+esac
 echo "clang-tidy: ${SHARD_LABEL}running ${RUN_COUNT} translation units with ${TIDY_JOBS} worker(s) (available CPUs: ${AVAILABLE_CPUS})"
 
 wall_start="$(now_ms)"
@@ -621,14 +897,30 @@ if (( ${#FAILED_NAMES[@]} > 0 )); then
   echo "clang-tidy: failed ${#FAILED_NAMES[@]} translation unit(s): ${FAILED_NAMES[*]}" >&2
 fi
 
-if (( SUBSET )); then
-  echo "clang-tidy: subset: linted ${RUN_COUNT} of ${TU_COUNT} translation units; a full run covers ${#LINTED_SOURCES[@]} source files"
-else
-  echo "clang-tidy: ${SHARD_LABEL}linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
-if [[ -n "${SHARD_LABEL}" ]]; then
-  echo "clang-tidy: ${SHARD_LABEL}ran ${RUN_COUNT} of ${TU_COUNT} translation units; combine all shards for full coverage"
-fi
-fi
+case "${RUN_KIND}" in
+  only)
+    echo "clang-tidy: subset: linted ${RUN_COUNT} of ${TU_COUNT} translation units; a full run covers ${#LINTED_SOURCES[@]} source files"
+    ;;
+  diff)
+    echo "clang-tidy: differential: linted ${RUN_COUNT} of ${TU_COUNT} translation units selected from ${DIFF_CHANGED_COUNT} changed file(s) in '${DIFF_RANGE}'"
+    if [[ -n "${SHARD_LABEL}" ]]; then
+      echo "clang-tidy: ${SHARD_LABEL}ran ${RUN_COUNT} of ${SELECTED_TOTAL} affected translation units; combine all shards for differential coverage"
+    fi
+    echo "clang-tidy: differential coverage is partial by design: full runs stay nightly and on main/tag pushes"
+    ;;
+  diff-full)
+    echo "clang-tidy: differential full run: linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
+    if [[ -n "${SHARD_LABEL}" ]]; then
+      echo "clang-tidy: ${SHARD_LABEL}ran ${RUN_COUNT} of ${TU_COUNT} translation units; combine all shards for full coverage"
+    fi
+    ;;
+  *)
+    echo "clang-tidy: ${SHARD_LABEL}linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
+    if [[ -n "${SHARD_LABEL}" ]]; then
+      echo "clang-tidy: ${SHARD_LABEL}ran ${RUN_COUNT} of ${TU_COUNT} translation units; combine all shards for full coverage"
+    fi
+    ;;
+esac
 if (( ${#EXCLUDED_SOURCES[@]} > 0 )); then
   echo "clang-tidy: excluded ${#EXCLUDED_SOURCES[@]} tracked source files: ${EXCLUDED_SOURCES[*]}"
 fi
@@ -638,8 +930,8 @@ fi
 if (( ${#FAILED_NAMES[@]} > 0 )); then
   exit 1
 fi
-if (( SUBSET )); then
-  echo "clang-tidy: ok (subset)"
-else
-  echo "clang-tidy: ok"
-fi
+case "${RUN_KIND}" in
+  only) echo "clang-tidy: ok (subset)" ;;
+  diff) echo "clang-tidy: ok (differential)" ;;
+  *) echo "clang-tidy: ok" ;;
+esac
