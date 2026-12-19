@@ -189,4 +189,34 @@ class EngineStateMachine {
   return "unknown";
 }
 
+// Advances a non-terminal engine toward kStopped. Terminal states (kStopped and
+// kFailed) are left untouched, and kStopping waits for FinishShutdown().
+// kCreated stops in one step; kInitializing, kRunning, and kSuspended enter
+// kStopping so the caller can release resources before finishing.
+[[nodiscard]] auto BeginShutdown(EngineStateMachine& machine) noexcept -> EngineTransition {
+  const EngineState state = machine.State();
+  switch (state) {
+    case EngineState::kCreated:
+    case EngineState::kInitializing:
+    case EngineState::kRunning:
+    case EngineState::kSuspended:
+      return machine.Handle(EngineCommand::kStop);
+    case EngineState::kStopping:
+    case EngineState::kStopped:
+    case EngineState::kFailed:
+      break;
+  }
+  return EngineTransition{false, state, state};
+}
+
+// Completes the shutdown started by BeginShutdown(). Only kStopping advances to
+// kStopped; every other state is left unchanged.
+[[nodiscard]] auto FinishShutdown(EngineStateMachine& machine) noexcept -> EngineTransition {
+  const EngineState state = machine.State();
+  if (state != EngineState::kStopping) {
+    return EngineTransition{false, state, state};
+  }
+  return machine.Handle(EngineCommand::kFinish);
+}
+
 }  // namespace lume

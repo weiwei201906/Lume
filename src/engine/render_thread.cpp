@@ -325,17 +325,17 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
     (void)frame_submitted.TryAcquireFor(std::chrono::milliseconds(16));
   }
 
-  if (state_machine.State() == EngineState::kRunning) {
-    (void)Apply(EngineCommand::kStop);
-  }
+  // Converge every non-terminal state (running, suspended, initializing, or
+  // created) to kStopping or kStopped before tearing down the native window.
+  (void)BeginShutdown(state_machine);
+  state.store(state_machine.State());
   std::shared_ptr<Frame> queued;
   while (frames.TryPop(queued)) {
     queued.reset();
   }
   window.Close();
-  if (state_machine.State() == EngineState::kStopping) {
-    (void)Apply(EngineCommand::kFinish);
-  }
+  (void)FinishShutdown(state_machine);
+  state.store(state_machine.State());
   const std::uint64_t dropped = events.DroppedEvents();
   if (dropped > 0) {
     LOG(WARNING) << "render thread dropped " << dropped
