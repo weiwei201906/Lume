@@ -16,7 +16,7 @@ auto CreateConfigFrom(std::initializer_list<std::string_view> arguments)
     argv.push_back(argument.data());
   }
   int argc = static_cast<int>(argv.size());
-  char** argv_pointer = argv.data();
+  char** argv_pointer = argv.data();  // NOLINT(misc-const-correctness): CreateConfig takes char***
   return lume::CreateConfig(&argc, &argv_pointer);
 }
 
@@ -55,8 +55,8 @@ auto main() -> int {
   char arg1[] = "--command_budget=63";
   char* argv[] = {arg0, arg1};  // NOLINT(misc-const-correctness): CreateConfig takes char***
   int argc = 2;
-  char** argv_pointer = argv;
-  char** null_argv = nullptr;
+  char** argv_pointer = argv;  // NOLINT(misc-const-correctness): CreateConfig takes char***
+  char** null_argv = nullptr;  // NOLINT(misc-const-correctness): CreateConfig takes char***
   if (lume::CreateConfig(nullptr, &argv_pointer) != nullptr) {
     return 1;
   }

@@ -19,7 +19,7 @@ auto CreateConfigFrom(std::initializer_list<std::string_view> arguments)
     argv.push_back(argument.data());
   }
   int argc = static_cast<int>(argv.size());
-  char** argv_pointer = argv.data();
+  char** argv_pointer = argv.data();  // NOLINT(misc-const-correctness): CreateConfig takes char***
   return lume::CreateConfig(&argc, &argv_pointer);
 }
 

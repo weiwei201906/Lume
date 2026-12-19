@@ -124,7 +124,7 @@ auto RunChild(const std::filesystem::path& self, const std::vector<std::string>&
 // Child mode: the real arguments are argv[1] onwards, with "lume" as argv[0].
 auto ChildMain(int argc, char** argv) -> int {
   int child_argc = argc - 1;
-  char** child_argv = argv + 1;
+  char** child_argv = argv + 1;  // NOLINT(misc-const-correctness): CreateConfig takes char***
   const std::shared_ptr<lume::Config> config = lume::CreateConfig(&child_argc, &child_argv);
   if (config == nullptr) {
     return kChildConfigNull;
