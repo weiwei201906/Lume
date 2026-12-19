@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <clocale>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -75,7 +76,8 @@ class LinuxWindow final : public PlatformWindow {
       XNextEvent(display_, &event);
       switch (event.type) {
         case ClientMessage:
-          if (event.xclient.data.l[0] == static_cast<long>(wm_delete_)) {
+          if (static_cast<std::uint64_t>(event.xclient.data.l[0]) ==
+              static_cast<std::uint64_t>(wm_delete_)) {
             closed_ = true;
           }
           break;
