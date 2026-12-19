@@ -2,11 +2,30 @@ name: ci
 
 on:
   push:
+    # Documentation-only changes do not run the build/tidy matrix. Code,
+    # scripts, manifests, workflows, and tests still trigger CI; CD is a
+    # separate workflow and is not filtered by these paths.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
   # Manual runs are how the public-package gate is exercised after a release's
   # mcpp-index entry is merged; see sandbox-consistency below. A manual run also
   # exercises the reusable build workflow on both Linux and Windows.
   workflow_dispatch:
+
+concurrency:
+  # A newer push or PR update supersedes the previous run for that ref; this
+  # avoids paying for stale docs/iteration runs while preserving per-ref runs.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # macOS is intentionally not a CI job: the pinned Tgfx revision trips Apple
 # Clang's -Werror on FreeType pointer signedness, and the adapter shell in

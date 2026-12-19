@@ -173,7 +173,9 @@ class node_developer,node_tgfx toneIndigo
 
 CI runs the build, tests, and release benchmark budgets on Linux and on
 Windows/MinGW (MSYS2 MINGW64); Linux CI also runs the lint gates, clang-tidy,
-and the package consumer check. A post-merge `sandbox-consistency` job (Linux and
+and the package consumer check. Documentation-only pushes and pull requests
+(`**.md`, `docs/**`, `LICENSE`, issue templates) skip CI; newer runs for the same
+ref cancel the previous run. A post-merge `sandbox-consistency` job (Linux and
 Windows, plus manual `workflow_dispatch`) runs `scripts/check-sandbox.sh`: it
 initializes a fresh isolated mcpp home, checks `mcpp self doctor`, verifies the
 public mcpp-index descriptor and release asset SHA-256, then runs
