@@ -4,6 +4,9 @@ module;
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <iterator>
+#include <list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -133,42 +136,59 @@ auto HashMeasureKey(std::string_view text, std::uint32_t pixel_size, std::uint32
   return hash;
 }
 
-struct MeasureKeyHash {
-  // Required spelling for standard-library heterogeneous lookup.
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  using is_transparent = void;
-
-  auto operator()(const MeasureKey& key) const noexcept -> std::size_t {
-    return HashMeasureKey(key.text, key.pixel_size, key.face_id);
-  }
-
+// The index keys are views into the owning text of the list entries, so a
+// lookup allocates nothing and the key is stored once.
+struct MeasureKeyViewHash {
   auto operator()(MeasureKeyView key) const noexcept -> std::size_t {
     return HashMeasureKey(key.text, key.pixel_size, key.face_id);
   }
 };
 
-struct MeasureKeyEqual {
-  // Required spelling for standard-library heterogeneous lookup.
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  using is_transparent = void;
-
-  auto operator()(const MeasureKey& left, const MeasureKey& right) const noexcept -> bool {
-    return left.face_id == right.face_id && left.pixel_size == right.pixel_size &&
-           left.text == right.text;
-  }
-
-  auto operator()(const MeasureKey& left, MeasureKeyView right) const noexcept -> bool {
-    return left.face_id == right.face_id && left.pixel_size == right.pixel_size &&
-           left.text == right.text;
-  }
-
-  auto operator()(MeasureKeyView left, const MeasureKey& right) const noexcept -> bool {
+struct MeasureKeyViewEqual {
+  auto operator()(MeasureKeyView left, MeasureKeyView right) const noexcept -> bool {
     return left.face_id == right.face_id && left.pixel_size == right.pixel_size &&
            left.text == right.text;
   }
 };
 
-using MeasureCache = std::unordered_map<MeasureKey, TextMetrics, MeasureKeyHash, MeasureKeyEqual>;
+// Hashes of recently evicted metric keys, oldest first. Only hashes are kept:
+// a collision can at worst promote a key early, never return wrong metrics.
+// The history is small and bounded and is touched only on a miss or an
+// eviction, never on a hit.
+class GhostHistory {
+ public:
+  static constexpr std::size_t kMaxEntries = 256;
+
+  [[nodiscard]] auto Contains(std::size_t hash) const noexcept -> bool {
+    return index_.find(hash) != index_.end();
+  }
+
+  void Remove(std::size_t hash) noexcept {
+    (void)index_.erase(hash);
+  }
+
+  void Add(std::size_t hash) {
+    if (Contains(hash)) {
+      return;
+    }
+    const std::uint64_t serial = next_serial_++;
+    (void)index_.emplace(hash, serial);
+    order_.emplace_back(hash, serial);
+    while (order_.size() > kMaxEntries) {
+      const auto oldest = order_.front();
+      order_.pop_front();
+      const auto found = index_.find(oldest.first);
+      if (found != index_.end() && found->second == oldest.second) {
+        (void)index_.erase(found);
+      }
+    }
+  }
+
+ private:
+  std::deque<std::pair<std::size_t, std::uint64_t>> order_;
+  std::unordered_map<std::size_t, std::uint64_t> index_;
+  std::uint64_t next_serial_ = 1;
+};
 
 }  // namespace
 
@@ -179,6 +199,15 @@ struct FontMetrics::Impl {
     bool failed = false;
   };
 
+  struct MeasureEntry {
+    MeasureKey key;
+    TextMetrics metrics;
+    bool is_protected = false;
+  };
+
+  using MeasureIndex = std::unordered_map<MeasureKeyView, std::list<MeasureEntry>::iterator,
+                                          MeasureKeyViewHash, MeasureKeyViewEqual>;
+
   FT_Library library = nullptr;
   // Every path ever resolved, including failures (negative cache).
   std::unordered_map<std::string, FaceEntry, StringHash, StringEqual> faces;
@@ -188,8 +217,18 @@ struct FontMetrics::Impl {
   std::uint32_t next_face_id = 1;
   std::size_t face_loads = 0;
   std::size_t face_load_attempts = 0;
-  MeasureCache cache;
+  // Two generations: new keys enter probation, and a hit or a key seen again
+  // right after eviction (the ghost history) moves it into protected. Eviction
+  // takes the least recently used probationary entry first, so a rotating
+  // one-off label does not disturb the hot set; protected entries are only
+  // dropped once probation is empty.
+  std::list<MeasureEntry> protected_entries;
+  std::list<MeasureEntry> probation_entries;
+  MeasureIndex measure_index;
+  GhostHistory ghost;
   std::size_t cache_bytes = 0;
+  std::size_t cache_hits = 0;
+  std::size_t cache_misses = 0;
 
   ~Impl() {
     for (auto& pair : faces) {
@@ -257,15 +296,50 @@ struct FontMetrics::Impl {
     return entry;
   }
 
+  // Moves a hit to the front of the protected generation. Splicing keeps the
+  // index iterator and the key views valid.
+  auto TouchMeasure(std::list<MeasureEntry>::iterator entry) -> void {
+    if (entry->is_protected) {
+      if (entry != protected_entries.begin()) {
+        protected_entries.splice(protected_entries.begin(), protected_entries, entry);
+      }
+      return;
+    }
+    entry->is_protected = true;
+    protected_entries.splice(protected_entries.begin(), probation_entries, entry);
+  }
+
+  // Drops one entry: the least recently used probationary entry when there is
+  // one, otherwise the least recently used protected entry.
+  auto EvictOneMeasure() -> void {
+    auto& from = probation_entries.empty() ? protected_entries : probation_entries;
+    const auto victim = std::prev(from.end());
+    ghost.Add(HashMeasureKey(victim->key.text, victim->key.pixel_size, victim->key.face_id));
+    (void)measure_index.erase(
+        MeasureKeyView{victim->key.text, victim->key.pixel_size, victim->key.face_id});
+    cache_bytes -= victim->key.text.size();
+    from.erase(victim);
+  }
+
+  auto EvictMeasuresToLimits() -> void {
+    while (measure_index.size() > kMaxCacheEntries || cache_bytes > kMaxCacheBytes) {
+      EvictOneMeasure();
+    }
+  }
+
   auto MeasureWithFace(FaceEntry& face, std::string_view text, float font_size) -> TextMetrics {
     // The caller validated font_size to [1, 4096], so this conversion is safe.
     const auto pixel_size = static_cast<std::uint32_t>(font_size);
     const bool cacheable = text.size() <= kMaxTextBytes;
     if (cacheable) {
-      if (const auto cached = cache.find(MeasureKeyView{text, pixel_size, face.face_id});
-          cached != cache.end()) {
-        return cached->second;
+      const auto cached = measure_index.find(MeasureKeyView{text, pixel_size, face.face_id});
+      if (cached != measure_index.end()) {
+        const auto entry = cached->second;
+        TouchMeasure(entry);
+        ++cache_hits;
+        return entry->metrics;
       }
+      ++cache_misses;
     }
 
     if (FT_Set_Pixel_Sizes(face.face, 0, static_cast<FT_UInt>(pixel_size)) != 0) {
@@ -294,14 +368,16 @@ struct FontMetrics::Impl {
     const float ascent = static_cast<float>(face.face->size->metrics.ascender) / 64.0F;
     const TextMetrics metrics{width, height, ascent};
     if (cacheable) {
-      if (cache.size() >= kMaxCacheEntries || cache_bytes + text.size() > kMaxCacheBytes) {
-        cache.clear();
-        cache_bytes = 0;
-      }
-      auto [inserted, added] =
-          cache.emplace(MeasureKey{std::string{text}, pixel_size, face.face_id}, metrics);
-      (void)added;
+      const std::size_t hash = HashMeasureKey(text, pixel_size, face.face_id);
+      const bool seen = ghost.Contains(hash);
+      ghost.Remove(hash);
+      auto& target = seen ? protected_entries : probation_entries;
+      target.push_front(
+          MeasureEntry{MeasureKey{std::string{text}, pixel_size, face.face_id}, metrics, seen});
+      (void)measure_index.emplace(MeasureKeyView{target.front().key.text, pixel_size, face.face_id},
+                                  target.begin());
       cache_bytes += text.size();
+      EvictMeasuresToLimits();
     }
     return metrics;
   }
@@ -382,11 +458,19 @@ auto FontMetrics::FaceLoadAttempts() const noexcept -> std::size_t {
 }
 
 auto FontMetrics::CacheEntries() const noexcept -> std::size_t {
-  return impl_ == nullptr ? 0 : impl_->cache.size();
+  return impl_ == nullptr ? 0 : impl_->measure_index.size();
 }
 
 auto FontMetrics::CacheBytes() const noexcept -> std::size_t {
   return impl_ == nullptr ? 0 : impl_->cache_bytes;
+}
+
+auto FontMetrics::CacheHits() const noexcept -> std::size_t {
+  return impl_ == nullptr ? 0 : impl_->cache_hits;
+}
+
+auto FontMetrics::CacheMisses() const noexcept -> std::size_t {
+  return impl_ == nullptr ? 0 : impl_->cache_misses;
 }
 
 }  // namespace lume

@@ -66,6 +66,10 @@ class FontMetrics {
   [[nodiscard]] auto FaceLoadAttempts() const noexcept -> std::size_t;
   [[nodiscard]] auto CacheEntries() const noexcept -> std::size_t;
   [[nodiscard]] auto CacheBytes() const noexcept -> std::size_t;
+  // Cumulative cacheable lookup outcomes. Invalid sizes and runs longer than
+  // kMaxTextBytes bypass the cache and count as neither.
+  [[nodiscard]] auto CacheHits() const noexcept -> std::size_t;
+  [[nodiscard]] auto CacheMisses() const noexcept -> std::size_t;
 
  private:
   FontMetrics();

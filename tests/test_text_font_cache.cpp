@@ -227,16 +227,21 @@ auto TestHugeStringsNotCached() -> bool {
   const std::string huge = MakeRun(0, std::size_t{8} * 1024);
   const std::size_t entries = metrics.CacheEntries();
   const std::size_t bytes = metrics.CacheBytes();
+  const std::size_t hits = metrics.CacheHits();
+  const std::size_t misses = metrics.CacheMisses();
   const lume::TextMetrics first = metrics.Measure(huge, 16.0F);
   const lume::TextMetrics second = metrics.Measure(huge, 16.0F);
   if (!FiniteMetrics(first) || first.width <= 0.0F || !SameMetrics(first, second)) {
     return false;
   }
-  return metrics.CacheEntries() == entries && metrics.CacheBytes() == bytes;
+  return metrics.CacheEntries() == entries && metrics.CacheBytes() == bytes &&
+         metrics.CacheHits() == hits && metrics.CacheMisses() == misses;
 }
 
 // Exercise both cache bounds. Short unique runs hit the entry bound; 512-byte
-// runs hit the byte bound before kMaxCacheEntries.
+// runs hit the byte bound before kMaxCacheEntries. Overflow evicts the oldest
+// entries incrementally instead of clearing the cache: the newest entry stays
+// cached and the oldest entry is a miss.
 auto TestCacheBounds() -> bool {
   auto& metrics = lume::FontMetrics::Instance();
   if (!metrics.IsLoaded()) {
@@ -255,18 +260,29 @@ auto TestCacheBounds() -> bool {
   }
   const std::size_t entries_after = metrics.CacheEntries();
   const std::size_t bytes_after = metrics.CacheBytes();
-  if (entries_after > kMaxEntries || bytes_after > kMaxBytes) {
+  if (entries_after != kMaxEntries || bytes_after > kMaxBytes) {
     return false;
   }
-  // The newest string is still cached; measuring it does not insert anything.
-  if (entries_after == 0 || metrics.Measure(std::to_string(total - 1), 10.0F).width <= 0.0F ||
-      metrics.CacheEntries() != entries_after || metrics.CacheBytes() != bytes_after) {
-    return false;
+  // The newest string is still cached: measuring it is a hit that changes
+  // neither the entries nor the retained bytes.
+  {
+    const std::size_t hits = metrics.CacheHits();
+    const std::size_t misses = metrics.CacheMisses();
+    if (metrics.Measure(std::to_string(total - 1), 10.0F).width <= 0.0F ||
+        metrics.CacheHits() != hits + 1 || metrics.CacheMisses() != misses ||
+        metrics.CacheEntries() != entries_after || metrics.CacheBytes() != bytes_after) {
+      return false;
+    }
   }
-  // The oldest string was evicted and is inserted again on demand.
-  (void)metrics.Measure("0", 10.0F);
-  if (metrics.CacheEntries() == entries_after && metrics.CacheBytes() == bytes_after) {
-    return false;
+  // The oldest string was evicted: measuring it is a miss. The cache is full,
+  // so the reinsertion evicts another entry instead of growing.
+  {
+    const std::size_t misses = metrics.CacheMisses();
+    (void)metrics.Measure("0", 10.0F);
+    if (metrics.CacheMisses() != misses + 1 || metrics.CacheEntries() != entries_after ||
+        metrics.CacheEntries() > kMaxEntries || metrics.CacheBytes() > kMaxBytes) {
+      return false;
+    }
   }
 
   // Byte bound: 300 unique 512-byte runs exceed kMaxCacheBytes with fewer than
@@ -284,12 +300,160 @@ auto TestCacheBounds() -> bool {
   }
   const std::size_t large_entries = metrics.CacheEntries();
   const std::size_t large_bytes = metrics.CacheBytes();
-  if (metrics.Measure(MakeRun(kRuns - 1, kRunBytes), 12.0F).width <= 0.0F ||
-      metrics.CacheEntries() != large_entries || metrics.CacheBytes() != large_bytes) {
+  // The newest large run is still cached: a hit with no cache growth.
+  {
+    const std::size_t hits = metrics.CacheHits();
+    const std::size_t misses = metrics.CacheMisses();
+    if (metrics.Measure(MakeRun(kRuns - 1, kRunBytes), 12.0F).width <= 0.0F ||
+        metrics.CacheHits() != hits + 1 || metrics.CacheMisses() != misses ||
+        metrics.CacheEntries() != large_entries || metrics.CacheBytes() != large_bytes) {
+      return false;
+    }
+  }
+  // The oldest large run was evicted: measuring it is a miss, and the
+  // reinsertion evicts another entry instead of clearing or growing the cache.
+  {
+    const std::size_t misses = metrics.CacheMisses();
+    (void)metrics.Measure(MakeRun(0, kRunBytes), 12.0F);
+    if (metrics.CacheMisses() != misses + 1 || metrics.CacheEntries() > kMaxEntries ||
+        metrics.CacheBytes() > kMaxBytes) {
+      return false;
+    }
+  }
+  // The newest large run survived the reinsertion and is still a hit.
+  {
+    const std::size_t hits = metrics.CacheHits();
+    const std::size_t misses = metrics.CacheMisses();
+    (void)metrics.Measure(MakeRun(kRuns - 1, kRunBytes), 12.0F);
+    return metrics.CacheHits() == hits + 1 && metrics.CacheMisses() == misses;
+  }
+}
+
+// Byte-limit overflow evicts as many entries as needed, not the whole cache:
+// measuring a 4096-byte run into a nearly full cache drops several older runs
+// and still retains the new run, under both bounds.
+auto TestByteLimitMultiEviction() -> bool {
+  auto& metrics = lume::FontMetrics::Instance();
+  if (!metrics.IsLoaded()) {
+    return true;
+  }
+  constexpr std::size_t kMaxEntries = lume::FontMetrics::kMaxCacheEntries;
+  constexpr std::size_t kMaxBytes = lume::FontMetrics::kMaxCacheBytes;
+  constexpr std::size_t kRunBytes = 512;
+  // Top the cache up with unique 512-byte runs so the next one would overflow
+  // the byte bound.
+  std::size_t filler = 100000;
+  while (metrics.CacheBytes() + kRunBytes <= kMaxBytes && filler < 100000 + kMaxEntries) {
+    (void)metrics.Measure(MakeRun(filler, kRunBytes), 12.0F);
+    ++filler;
+    if (metrics.CacheEntries() > kMaxEntries || metrics.CacheBytes() > kMaxBytes) {
+      return false;
+    }
+  }
+  if (metrics.CacheBytes() + kRunBytes <= kMaxBytes) {
     return false;
   }
-  (void)metrics.Measure(MakeRun(0, kRunBytes), 12.0F);
-  return metrics.CacheEntries() != large_entries || metrics.CacheBytes() != large_bytes;
+  const std::size_t entries_before = metrics.CacheEntries();
+  const std::size_t bytes_before = metrics.CacheBytes();
+  const std::size_t hits_before = metrics.CacheHits();
+  const std::size_t misses_before = metrics.CacheMisses();
+  const std::string big = MakeRun(100500, lume::FontMetrics::kMaxTextBytes);
+  if (big.size() != lume::FontMetrics::kMaxTextBytes) {
+    return false;
+  }
+  const lume::TextMetrics measured = metrics.Measure(big, 12.0F);
+  if (!FiniteMetrics(measured) || measured.width <= 0.0F ||
+      metrics.CacheMisses() != misses_before + 1 || metrics.CacheHits() != hits_before) {
+    return false;
+  }
+  // The new run is 4096 bytes and the cache had less than 512 bytes of slack,
+  // so at least eight 512-byte entries had to go; the cache did not clear and
+  // did not grow past its bounds.
+  const std::size_t entries_after = metrics.CacheEntries();
+  const std::size_t bytes_after = metrics.CacheBytes();
+  if (entries_after > kMaxEntries || bytes_after > kMaxBytes ||
+      entries_after + 6 > entries_before || bytes_after >= bytes_before + big.size()) {
+    return false;
+  }
+  // The new run is retained; measuring it again is a hit with no state change.
+  const std::size_t hits_after = metrics.CacheHits();
+  const std::size_t misses_after = metrics.CacheMisses();
+  return metrics.Measure(big, 12.0F).width > 0.0F && metrics.CacheHits() == hits_after + 1 &&
+         metrics.CacheMisses() == misses_after && metrics.CacheEntries() == entries_after &&
+         metrics.CacheBytes() == bytes_after;
+}
+
+// A hot set that fills the metrics cache plus one rotating label per frame.
+// After two warm-up frames every hot label is a hit, only the rotating label
+// misses (one per frame), and the cache stays exactly at its entry and byte
+// bounds. A one-off rotating label must not displace the hot set even though
+// the two together exceed the entry bound.
+auto TestRotatingHotSet() -> bool {
+  auto& metrics = lume::FontMetrics::Instance();
+  if (!metrics.IsLoaded() && !metrics.Load("")) {
+    return true;
+  }
+  constexpr std::size_t kHot = lume::FontMetrics::kMaxCacheEntries;
+  constexpr std::size_t kWarmupFrames = 2;
+  constexpr std::size_t kFrames = 300;
+  std::vector<std::string> hot;
+  hot.reserve(kHot);
+  std::size_t hot_bytes = 0;
+  for (std::size_t i = 0; i < kHot; ++i) {
+    hot.push_back("hot" + std::to_string(i));
+    hot.back().resize(8, 'h');
+    hot_bytes += hot.back().size();
+  }
+  const auto rotating = [](std::size_t frame) { return "rotating-" + std::to_string(frame); };
+  // Warm up with full frames, including rotating labels. When the cache was
+  // not empty, the first frame fills probation and the second promotes the
+  // hot set through the ghost history while evicting the old entries.
+  for (std::size_t frame = 0; frame < kWarmupFrames; ++frame) {
+    for (const auto& label : hot) {
+      (void)metrics.Measure(label, 10.0F);
+    }
+    (void)metrics.Measure(rotating(frame), 10.0F);
+    if (metrics.CacheEntries() > kHot || metrics.CacheBytes() > lume::FontMetrics::kMaxCacheBytes) {
+      return false;
+    }
+  }
+  if (metrics.CacheEntries() != kHot || metrics.CacheBytes() != hot_bytes) {
+    return false;
+  }
+
+  std::size_t hot_hits = 0;
+  std::size_t hot_misses = 0;
+  std::size_t rotating_misses = 0;
+  for (std::size_t frame = kWarmupFrames; frame < kWarmupFrames + kFrames; ++frame) {
+    const std::size_t hits_before = metrics.CacheHits();
+    const std::size_t misses_before = metrics.CacheMisses();
+    for (const auto& label : hot) {
+      if (metrics.Measure(label, 10.0F).width <= 0.0F) {
+        return false;
+      }
+    }
+    const std::size_t hot_hit = metrics.CacheHits() - hits_before;
+    const std::size_t hot_miss = metrics.CacheMisses() - misses_before;
+    const std::size_t rotating_hits_before = metrics.CacheHits();
+    const std::size_t rotating_misses_before = metrics.CacheMisses();
+    (void)metrics.Measure(rotating(frame), 10.0F);
+    const std::size_t rotating_hit = metrics.CacheHits() - rotating_hits_before;
+    const std::size_t rotating_miss = metrics.CacheMisses() - rotating_misses_before;
+    hot_hits += hot_hit;
+    hot_misses += hot_miss;
+    rotating_misses += rotating_miss;
+    // At most one miss per frame, and it is the rotating label.
+    if (hot_miss != 0 || hot_hit != kHot || rotating_hit != 0 || rotating_miss != 1) {
+      return false;
+    }
+    if (metrics.CacheEntries() != kHot || metrics.CacheBytes() != hot_bytes ||
+        metrics.CacheBytes() > lume::FontMetrics::kMaxCacheBytes) {
+      return false;
+    }
+  }
+  const std::size_t total = hot_hits + hot_misses + rotating_misses;
+  return hot_misses == 0 && rotating_misses == kFrames && hot_hits == kFrames * kHot &&
+         hot_hits * 100 > total * 99;
 }
 
 // Warm metric lookups must not allocate; this is the layout/paint steady state.
@@ -313,7 +477,8 @@ auto TestMeasureHitsDoNotAllocate() -> bool {
 
 auto main() -> int {
   const bool ok = TestInvalidPathKeepsDefault() && TestTwoAvailableFonts() && TestInvalidSizes() &&
-                  TestHugeStringsNotCached() && TestCacheBounds() && TestMeasureHitsDoNotAllocate();
+                  TestHugeStringsNotCached() && TestCacheBounds() && TestByteLimitMultiEviction() &&
+                  TestMeasureHitsDoNotAllocate() && TestRotatingHotSet();
   if (!ok) {
     return 1;
   }
