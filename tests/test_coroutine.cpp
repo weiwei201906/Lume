@@ -60,6 +60,233 @@ auto OuterSleep(int* woke) -> lume::Task<void> {
   co_await InnerSleep(woke);
 }
 
+// These awaiters park the coroutine through the scheduler's public waiter
+// registration APIs and record its promise so a test can call Resume directly
+// in a state the scheduler must refuse.
+// The await_* hook names are required by the C++ coroutine protocol, so the
+// project's CamelCase function naming rule does not apply to them.
+// NOLINTBEGIN(readability-identifier-naming)
+struct CaptureFrame {
+  lume::PromiseBase** slot;
+
+  [[nodiscard]] auto await_ready() const noexcept -> bool {
+    return false;
+  }
+
+  template <typename Promise>
+  void await_suspend(std::coroutine_handle<Promise> handle) const noexcept {
+    *slot = &handle.promise();
+    lume::CoroutineScheduler::Current()->AddFrameWaiter(handle);
+  }
+
+  void await_resume() const noexcept {}
+};
+
+struct CaptureTimer {
+  lume::PromiseBase** slot;
+  std::chrono::nanoseconds delay;
+
+  [[nodiscard]] auto await_ready() const noexcept -> bool {
+    return false;
+  }
+
+  template <typename Promise>
+  void await_suspend(std::coroutine_handle<Promise> handle) const noexcept {
+    *slot = &handle.promise();
+    lume::CoroutineScheduler::Current()->AddTimer(handle, delay);
+  }
+
+  void await_resume() const noexcept {}
+};
+
+struct CaptureExternal {
+  lume::PromiseBase** slot;
+
+  [[nodiscard]] auto await_ready() const noexcept -> bool {
+    return false;
+  }
+
+  template <typename Promise>
+  void await_suspend(std::coroutine_handle<Promise> handle) const noexcept {
+    *slot = &handle.promise();
+    lume::CoroutineScheduler::Current()->AddExternalWaiter(handle, nullptr, nullptr);
+  }
+
+  void await_resume() const noexcept {}
+};
+
+// Parks without registering a scheduler wait list. A scheduled root already has
+// its scheduler node handle and owner set, so a direct Resume is a valid wake-up.
+struct CaptureUnregistered {
+  lume::PromiseBase** slot;
+
+  [[nodiscard]] auto await_ready() const noexcept -> bool {
+    return false;
+  }
+
+  template <typename Promise>
+  void await_suspend(std::coroutine_handle<Promise> handle) const noexcept {
+    *slot = &handle.promise();
+  }
+
+  void await_resume() const noexcept {}
+};
+
+// NOLINTEND(readability-identifier-naming)
+
+auto ParkOnFrame(lume::PromiseBase** slot, int* runs) -> lume::Task<void> {
+  co_await CaptureFrame{slot};
+  ++*runs;
+}
+
+auto ParkOnTimer(lume::PromiseBase** slot, int* runs, std::chrono::nanoseconds delay)
+    -> lume::Task<void> {
+  co_await CaptureTimer{slot, delay};
+  ++*runs;
+}
+
+auto ParkOnExternal(lume::PromiseBase** slot, int* runs) -> lume::Task<void> {
+  co_await CaptureExternal{slot};
+  ++*runs;
+}
+
+auto ParkUnregistered(lume::PromiseBase** slot, int* runs) -> lume::Task<void> {
+  co_await CaptureUnregistered{slot};
+  ++*runs;
+}
+
+auto ResumeFromOtherScheduler(lume::CoroutineScheduler* target, lume::PromiseBase* promise)
+    -> lume::Task<void> {
+  target->Resume(*promise);
+  co_return;
+}
+
+// Resuming a frame waiter is the wrong wake-up path: it is refused and counted,
+// and BeginFrame still wakes the coroutine at the next frame.
+auto TestResumeFrameViolation() -> bool {
+  lume::CoroutineScheduler scheduler;
+  lume::PromiseBase* parked = nullptr;
+  int runs = 0;
+  scheduler.Schedule(ParkOnFrame(&parked, &runs));
+  scheduler.RunReady(64);
+  if (parked == nullptr || runs != 0) {
+    return false;
+  }
+  scheduler.Resume(*parked);
+  if (scheduler.ResumeViolations() != 1 || runs != 0) {
+    return false;
+  }
+  scheduler.BeginFrame(0ns);
+  scheduler.RunReady(64);
+  return runs == 1 && scheduler.ResumeViolations() == 1;
+}
+
+// Resuming a timer waiter before its deadline is refused and counted; the node
+// stays in the timer heap and wakes at the first BeginFrame at or after the
+// deadline.
+auto TestResumeTimerViolation() -> bool {
+  lume::CoroutineScheduler scheduler;
+  lume::PromiseBase* parked = nullptr;
+  int runs = 0;
+  scheduler.Schedule(ParkOnTimer(&parked, &runs, 16ms));
+  scheduler.BeginFrame(0ns);
+  scheduler.RunReady(64);
+  if (parked == nullptr || runs != 0) {
+    return false;
+  }
+  scheduler.Resume(*parked);
+  if (scheduler.ResumeViolations() != 1 || runs != 0) {
+    return false;
+  }
+  scheduler.BeginFrame(8ms);
+  scheduler.RunReady(64);
+  if (runs != 0 || scheduler.ResumeViolations() != 1) {
+    return false;
+  }
+  scheduler.BeginFrame(15ms);
+  scheduler.RunReady(64);
+  if (runs != 0 || scheduler.ResumeViolations() != 1) {
+    return false;
+  }
+  scheduler.BeginFrame(16ms);
+  scheduler.RunReady(64);
+  return runs == 1 && scheduler.ResumeViolations() == 1;
+}
+
+// A valid external wake-up unlinks the waiter and queues it once. A second
+// Resume while the node is already queued coalesces without counting.
+auto TestResumeExternal() -> bool {
+  lume::CoroutineScheduler scheduler;
+  lume::PromiseBase* parked = nullptr;
+  int runs = 0;
+  scheduler.Schedule(ParkOnExternal(&parked, &runs));
+  scheduler.RunReady(64);
+  if (parked == nullptr || runs != 0) {
+    return false;
+  }
+  scheduler.Resume(*parked);
+  scheduler.Resume(*parked);
+  if (scheduler.ResumeViolations() != 0 || runs != 0) {
+    return false;
+  }
+  scheduler.RunReady(64);
+  return runs == 1 && scheduler.ResumeViolations() == 0;
+}
+
+// A scheduled root parked by an unregistered awaitable keeps the handle and
+// owner set by Schedule, so a direct Resume from kNone is still valid.
+auto TestResumeUnregistered() -> bool {
+  lume::CoroutineScheduler scheduler;
+  lume::PromiseBase* parked = nullptr;
+  int runs = 0;
+  scheduler.Schedule(ParkUnregistered(&parked, &runs));
+  scheduler.RunReady(64);
+  if (parked == nullptr || runs != 0 || scheduler.ResumeViolations() != 0) {
+    return false;
+  }
+  scheduler.Resume(*parked);
+  scheduler.Resume(*parked);
+  if (scheduler.ResumeViolations() != 0) {
+    return false;
+  }
+  scheduler.RunReady(64);
+  return runs == 1 && scheduler.ResumeViolations() == 0;
+}
+
+// A promise with no handle or owner cannot be woken; Resume counts it and
+// queues nothing instead of enqueueing a null handle.
+auto TestResumeEmptyPromise() -> bool {
+  lume::CoroutineScheduler scheduler;
+  lume::PromiseBase empty;
+  scheduler.Resume(empty);
+  if (scheduler.ResumeViolations() != 1) {
+    return false;
+  }
+  return scheduler.RunReady(64) == 0 && scheduler.ResumeViolations() == 1;
+}
+
+// Resuming a waiter from inside a different scheduler's RunReady is refused and
+// counted. The same call from outside RunReady is a valid wake-up.
+auto TestResumeFromOtherScheduler() -> bool {
+  lume::CoroutineScheduler target;
+  lume::CoroutineScheduler caller;
+  lume::PromiseBase* parked = nullptr;
+  int runs = 0;
+  target.Schedule(ParkOnExternal(&parked, &runs));
+  target.RunReady(64);
+  if (parked == nullptr || runs != 0) {
+    return false;
+  }
+  caller.Schedule(ResumeFromOtherScheduler(&target, parked));
+  caller.RunReady(64);
+  if (target.ResumeViolations() != 1 || runs != 0) {
+    return false;
+  }
+  target.Resume(*parked);
+  target.RunReady(64);
+  return runs == 1 && target.ResumeViolations() == 1;
+}
+
 }  // namespace
 
 auto main() -> int {
@@ -137,6 +364,16 @@ auto main() -> int {
   scheduler.BeginFrame(250ms);
   scheduler.RunReady(64);
   if (nested_woke != 1) {
+    return 1;
+  }
+
+  // The legacy flows above never misuse Resume; the counter must stay zero.
+  if (scheduler.ResumeViolations() != 0) {
+    return 1;
+  }
+
+  if (!TestResumeFrameViolation() || !TestResumeTimerViolation() || !TestResumeExternal() ||
+      !TestResumeUnregistered() || !TestResumeEmptyPromise() || !TestResumeFromOtherScheduler()) {
     return 1;
   }
 

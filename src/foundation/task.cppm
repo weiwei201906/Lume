@@ -143,6 +143,17 @@ class PromiseBase {
     CoroutineFrameAllocator::Instance().Deallocate(pointer, size);
   }
 
+  // Counts Task-contract violations on this thread: awaiting a moved-from,
+  // released, or already-consumed Task/Awaiter, and resuming an Awaiter before
+  // its task has completed. A default-constructed Task has no frame by design
+  // and does not count. The counter is thread-local because tasks run on the UI
+  // thread only. Both debug and release builds count the violation and continue
+  // with the defined fallback (T{} or the default-initialized value) instead of
+  // asserting or hanging. Mirrors Frame::reuse_violations.
+  [[nodiscard]] static auto AwaitViolations() noexcept -> std::size_t {
+    return await_violations_;
+  }
+
   [[nodiscard]] auto Node() noexcept -> SchedulerNode& {
     return node_;
   }
@@ -193,11 +204,23 @@ class PromiseBase {
   };
 
  private:
+  template <typename>
+  friend class Task;
+
+  // Records an await violation for a Task or Task::Awaiter. Kept private so the
+  // counter only changes at the defined fallback sites.
+  static void RecordAwaitViolation() noexcept {
+    ++await_violations_;
+  }
+
   std::coroutine_handle<> continuation_{};
   PromiseBase* parent_ = nullptr;
   SchedulerNode node_{};
   bool detached_ = false;
+  static thread_local std::size_t await_violations_;
 };
+
+inline thread_local std::size_t PromiseBase::await_violations_ = 0;
 
 template <typename T>
 class Task {
@@ -207,17 +230,25 @@ class Task {
 
   class Awaiter {
    public:
-    explicit Awaiter(Handle handle) noexcept : handle_(handle) {}
+    // `moved_from` marks a frame-less Awaiter created from a Task that was moved
+    // from, released, or already consumed. It is still safe to resume, but the
+    // violation is counted. A default-constructed Task supplies an empty
+    // Awaiter that resumes with T{} without counting.
+    explicit Awaiter(Handle handle, bool moved_from = false) noexcept
+        : handle_(handle), moved_from_(moved_from) {}
 
     Awaiter(const Awaiter&) = delete;
     Awaiter& operator=(const Awaiter&) = delete;
 
-    Awaiter(Awaiter&& other) noexcept : handle_(std::exchange(other.handle_, nullptr)) {}
+    Awaiter(Awaiter&& other) noexcept
+        : handle_(std::exchange(other.handle_, nullptr)),
+          moved_from_(std::exchange(other.moved_from_, true)) {}
 
     Awaiter& operator=(Awaiter&& other) noexcept {
       if (this != &other) {
         Destroy();
         handle_ = std::exchange(other.handle_, nullptr);
+        moved_from_ = std::exchange(other.moved_from_, true);
       }
       return *this;
     }
@@ -255,12 +286,19 @@ class Task {
 
     // A default-constructed or moved-from Task has no frame. Awaiting it
     // completes immediately with a default-constructed value instead of
-    // dereferencing a null handle.
+    // dereferencing a null handle. Awaiting a moved-from Task (or a moved-from
+    // Awaiter) is a contract violation and is counted in AwaitViolations();
+    // calling await_resume() before the task completed is counted the same way.
     [[nodiscard]] auto await_resume() -> T {
       if (handle_ == nullptr) {
+        if (moved_from_) {
+          PromiseBase::RecordAwaitViolation();
+        }
         return T{};
       }
-      assert(handle_.done() && "Task::Awaiter::await_resume called before completion");
+      if (!handle_.done()) {
+        PromiseBase::RecordAwaitViolation();
+      }
       return std::move(handle_.promise().value_);
     }
 
@@ -273,6 +311,7 @@ class Task {
     }
 
     Handle handle_;
+    bool moved_from_ = false;
   };
 
   struct promise_type : public PromiseBase {
@@ -307,12 +346,15 @@ class Task {
   Task(const Task&) = delete;
   Task& operator=(const Task&) = delete;
 
-  Task(Task&& other) noexcept : handle_(std::exchange(other.handle_, nullptr)) {}
+  Task(Task&& other) noexcept
+      : handle_(std::exchange(other.handle_, nullptr)),
+        moved_from_(std::exchange(other.moved_from_, true)) {}
 
   Task& operator=(Task&& other) noexcept {
     if (this != &other) {
       Destroy();
       handle_ = std::exchange(other.handle_, nullptr);
+      moved_from_ = std::exchange(other.moved_from_, true);
     }
     return *this;
   }
@@ -325,13 +367,16 @@ class Task {
     return handle_ == nullptr || handle_.done();
   }
 
-  // Transfers frame ownership to the caller (the scheduler).
+  // Transfers frame ownership to the caller (the scheduler). The source Task is
+  // left moved-from; awaiting it counts an await violation.
   [[nodiscard]] auto ReleaseHandle() noexcept -> Handle {
+    moved_from_ = true;
     return std::exchange(handle_, nullptr);
   }
 
   auto operator co_await() && noexcept -> Awaiter {
-    return Awaiter{ReleaseHandle()};
+    const bool was_moved_from = moved_from_;
+    return Awaiter{ReleaseHandle(), was_moved_from};
   }
 
  private:
@@ -343,6 +388,7 @@ class Task {
   }
 
   Handle handle_{};
+  bool moved_from_ = false;
 };
 
 template <>
@@ -353,17 +399,21 @@ class Task<void> {
 
   class Awaiter {
    public:
-    explicit Awaiter(Handle handle) noexcept : handle_(handle) {}
+    explicit Awaiter(Handle handle, bool moved_from = false) noexcept
+        : handle_(handle), moved_from_(moved_from) {}
 
     Awaiter(const Awaiter&) = delete;
     Awaiter& operator=(const Awaiter&) = delete;
 
-    Awaiter(Awaiter&& other) noexcept : handle_(std::exchange(other.handle_, nullptr)) {}
+    Awaiter(Awaiter&& other) noexcept
+        : handle_(std::exchange(other.handle_, nullptr)),
+          moved_from_(std::exchange(other.moved_from_, true)) {}
 
     Awaiter& operator=(Awaiter&& other) noexcept {
       if (this != &other) {
         Destroy();
         handle_ = std::exchange(other.handle_, nullptr);
+        moved_from_ = std::exchange(other.moved_from_, true);
       }
       return *this;
     }
@@ -396,7 +446,20 @@ class Task<void> {
       return handle_;
     }
 
-    void await_resume() noexcept {}
+    // A moved-from Awaiter, a moved-from Task, or premature completion is
+    // counted exactly like the value-returning Awaiter; Task<void> has no value
+    // to fall back to, so the count is the only observable result.
+    void await_resume() noexcept {
+      if (handle_ == nullptr) {
+        if (moved_from_) {
+          PromiseBase::RecordAwaitViolation();
+        }
+        return;
+      }
+      if (!handle_.done()) {
+        PromiseBase::RecordAwaitViolation();
+      }
+    }
 
    private:
     void Destroy() noexcept {
@@ -407,6 +470,7 @@ class Task<void> {
     }
 
     Handle handle_;
+    bool moved_from_ = false;
   };
 
   struct promise_type : public PromiseBase {
@@ -436,12 +500,15 @@ class Task<void> {
   Task(const Task&) = delete;
   Task& operator=(const Task&) = delete;
 
-  Task(Task&& other) noexcept : handle_(std::exchange(other.handle_, nullptr)) {}
+  Task(Task&& other) noexcept
+      : handle_(std::exchange(other.handle_, nullptr)),
+        moved_from_(std::exchange(other.moved_from_, true)) {}
 
   Task& operator=(Task&& other) noexcept {
     if (this != &other) {
       Destroy();
       handle_ = std::exchange(other.handle_, nullptr);
+      moved_from_ = std::exchange(other.moved_from_, true);
     }
     return *this;
   }
@@ -454,12 +521,16 @@ class Task<void> {
     return handle_ == nullptr || handle_.done();
   }
 
+  // Transfers frame ownership to the caller (the scheduler). The source Task is
+  // left moved-from; awaiting it counts an await violation.
   [[nodiscard]] auto ReleaseHandle() noexcept -> Handle {
+    moved_from_ = true;
     return std::exchange(handle_, nullptr);
   }
 
   auto operator co_await() && noexcept -> Awaiter {
-    return Awaiter{ReleaseHandle()};
+    const bool was_moved_from = moved_from_;
+    return Awaiter{ReleaseHandle(), was_moved_from};
   }
 
  private:
@@ -471,6 +542,7 @@ class Task<void> {
   }
 
   Handle handle_{};
+  bool moved_from_ = false;
 };
 
 }  // namespace lume

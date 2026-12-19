@@ -9,7 +9,10 @@
 // opposite index in their own cache line, so the steady-state push and pop
 // paths touch one atomic store plus their own cached value. There is no
 // allocation after construction, no blocking, and no exception on the fast
-// path.
+// path when T's construction and assignment are non-throwing. TryPush,
+// TryEmplace, and TryPop are conditionally noexcept on those operations: if a
+// copy, move, or assignment throws, the exception propagates and the queue is
+// left unchanged instead of terminating through a noexcept boundary.
 module;
 
 #include <limits>
@@ -69,19 +72,25 @@ class SpscRingQueue {
   }
 
   // Producer thread only.
-  [[nodiscard]] auto TryPush(const T& value) noexcept -> bool {
+  // noexcept exactly when copying T cannot throw.
+  [[nodiscard]] auto TryPush(const T& value) noexcept(std::is_nothrow_copy_constructible_v<T>)
+      -> bool {
     return TryEmplace(value);
   }
 
   // Producer thread only.
-  [[nodiscard]] auto TryPush(T&& value) noexcept -> bool {
+  // noexcept exactly when moving T cannot throw.
+  [[nodiscard]] auto TryPush(T&& value) noexcept(std::is_nothrow_move_constructible_v<T>) -> bool {
     return TryEmplace(std::move(value));
   }
 
   // Producer thread only. Constructs the element in place after confirming
-  // that a slot is free, so a failed push leaves the queue unchanged.
+  // that a slot is free, so a failed push leaves the queue unchanged. If T's
+  // constructor throws, the exception propagates: the slot is left
+  // unconstructed and head is not advanced, so the queue stays unchanged.
   template <typename... Args>
-  [[nodiscard]] auto TryEmplace(Args&&... args) noexcept -> bool {
+  [[nodiscard]] auto TryEmplace(Args&&... args) noexcept(
+      std::is_nothrow_constructible_v<T, Args...>) -> bool {
     const std::size_t head = head_.load(std::memory_order_relaxed);
     if (head - cached_tail_ == capacity_) {
       cached_tail_ = tail_.load(std::memory_order_acquire);
@@ -95,8 +104,10 @@ class SpscRingQueue {
     return true;
   }
 
-  // Consumer thread only.
-  [[nodiscard]] auto TryPop(T& out) noexcept -> bool {
+  // Consumer thread only. If T's move assignment throws, the exception
+  // propagates and the element stays queued: the slot is destroyed and tail is
+  // advanced only after the assignment succeeds.
+  [[nodiscard]] auto TryPop(T& out) noexcept(std::is_nothrow_move_assignable_v<T>) -> bool {
     const std::size_t tail = tail_.load(std::memory_order_relaxed);
     if (tail == cached_head_) {
       cached_head_ = head_.load(std::memory_order_acquire);

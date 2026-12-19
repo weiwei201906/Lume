@@ -7,7 +7,7 @@ constexpr std::size_t kTestCapacity = 8;
 
 class NonDefault {
  public:
-  explicit NonDefault(int value) : value_(value) {}
+  explicit NonDefault(int value) noexcept : value_(value) {}
 
   NonDefault(const NonDefault&) = delete;
   NonDefault& operator=(const NonDefault&) = delete;
@@ -29,6 +29,22 @@ auto TestNonDefault() -> bool {
   }
   NonDefault value(0);
   return queue.TryPop(value) && value.Value() == 7;
+}
+
+// The operations stay noexcept for the queue's existing value types: a
+// nothrow-movable T keeps the fast path free of exception specifications.
+auto TestNoexceptContract() -> bool {
+  using IntQueue = lume::SpscRingQueue<int>;
+  static_assert(noexcept(std::declval<IntQueue&>().TryPush(std::declval<const int&>())));
+  static_assert(noexcept(std::declval<IntQueue&>().TryPush(std::declval<int&&>())));
+  static_assert(noexcept(std::declval<IntQueue&>().TryEmplace(2)));
+  static_assert(noexcept(std::declval<IntQueue&>().TryPop(std::declval<int&>())));
+
+  using NonDefaultQueue = lume::SpscRingQueue<NonDefault>;
+  static_assert(noexcept(std::declval<NonDefaultQueue&>().TryPush(std::declval<NonDefault&&>())));
+  static_assert(noexcept(std::declval<NonDefaultQueue&>().TryEmplace(2)));
+  static_assert(noexcept(std::declval<NonDefaultQueue&>().TryPop(std::declval<NonDefault&>())));
+  return true;
 }
 
 auto TestFifo() -> bool {
@@ -160,7 +176,8 @@ auto TestCapacityValidation() -> bool {
 }  // namespace
 
 auto main() -> int {
-  if (!TestFifo() || !TestWraparound() || !TestNonDefault() || !TestCapacityValidation()) {
+  if (!TestFifo() || !TestWraparound() || !TestNonDefault() || !TestNoexceptContract() ||
+      !TestCapacityValidation()) {
     return 1;
   }
   std::println("test_ring_queue: ok");

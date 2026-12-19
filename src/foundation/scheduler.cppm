@@ -59,6 +59,17 @@ class CoroutineScheduler {
     return timing_;
   }
 
+  // Counts refused Resume() calls on this scheduler: a node parked in a
+  // scheduler wait list (kFrame or kTimer), a node with no handle or owner, or a
+  // Resume() invoked while a different scheduler is running. A refused call
+  // leaves the wait lists unchanged; the coroutine is still woken through its
+  // normal path (BeginFrame for frame/timer waiters, a later valid Resume for
+  // external or explicitly woken waiters). Mirrors Frame::reuse_violations:
+  // every build counts the violation and fails closed instead of asserting.
+  [[nodiscard]] auto ResumeViolations() const noexcept -> std::size_t {
+    return resume_violations_;
+  }
+
   // Starts a new frame. Expired timers and frame waiters are moved to the
   // ready queue before RunReady is called.
   void BeginFrame(std::chrono::nanoseconds timestamp) {
@@ -145,22 +156,42 @@ class CoroutineScheduler {
   // promise's scheduler node. External waiters are unlinked from the waiter
   // registry before they are queued so a later scheduler teardown cannot touch
   // a controller record that is already being resumed.
+  //
+  // Resume may be called from inside RunReady of this scheduler or from outside
+  // any scheduler. A call made from inside a different scheduler's RunReady is
+  // refused and counted. A node that is already queued (kReady) coalesces the
+  // wake-up. Any other waiting state (kFrame or kTimer) means the caller used
+  // the wrong wake-up path, for example resuming a timer before its deadline:
+  // the call is refused and counted, and the node stays in its scheduler list so
+  // BeginFrame still resumes it at the scheduled time. A node with no handle or
+  // owner cannot be resumed and is counted instead of queued. Refused calls
+  // never mutate the wait lists.
   void Resume(PromiseBase& promise) {
-    assert(current_ == nullptr || current_ == this);
+    if (current_ != nullptr && current_ != this) {
+      ++resume_violations_;
+      return;
+    }
     PromiseBase::SchedulerNode& node = promise.Node();
+    if (node.handle == nullptr || node.owner == nullptr) {
+      ++resume_violations_;
+      return;
+    }
     if (node.state == PromiseBase::WaitState::kExternal) {
       UnlinkExternal(node);
       EnqueueReady(node);
       return;
     }
-    // kReady means another producer already queued the coroutine; the wake-up
-    // is coalesced. Any waiting state means the caller used the wrong wake-up
-    // path (for example, resuming a timer before its deadline).
-    assert(node.state == PromiseBase::WaitState::kNone ||
-           node.state == PromiseBase::WaitState::kReady);
+    if (node.state == PromiseBase::WaitState::kReady) {
+      // Another producer already queued this coroutine; coalesce the wake-up.
+      return;
+    }
     if (node.state == PromiseBase::WaitState::kNone) {
       EnqueueReady(node);
+      return;
     }
+    // kFrame or kTimer: the caller used the wrong wake-up path. Fail closed:
+    // leave the node in its scheduler list and let BeginFrame wake it.
+    ++resume_violations_;
   }
 
   template <typename Promise>
@@ -375,6 +406,7 @@ class CoroutineScheduler {
   FrameTiming timing_{};
   bool has_frame_ = false;
   bool running_ = false;
+  std::size_t resume_violations_ = 0;
   PromiseBase::SchedulerNode* ready_head_ = nullptr;
   PromiseBase::SchedulerNode* ready_tail_ = nullptr;
   PromiseBase::SchedulerNode* frame_waiters_head_ = nullptr;
