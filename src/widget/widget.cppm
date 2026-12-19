@@ -454,6 +454,9 @@ class Widget : public std::enable_shared_from_this<Widget> {
   float layout_width_ = -1.0F;
   float layout_height_ = -1.0F;
   bool layout_dirty_ = true;
+  // True while this widget is in its tree's pending-build queue. Owned by the
+  // tree: set by MarkNeedsBuild, cleared when popped, detached, or discarded.
+  bool build_queued_ = false;
   std::function<void()> on_click_;
   bool pressed_ = false;
   bool focusable_ = false;
@@ -542,8 +545,26 @@ class WidgetTree {
   void MountSubtree(Widget* widget);
   void UnmountSubtree(Widget* widget);
   void CancelPointer();
-  [[nodiscard]] auto BuildChain(const std::shared_ptr<Widget>& target) const
-      -> std::vector<std::shared_ptr<Widget>>;
+  void DiscardQueuedSubtree(Widget* subtree);
+
+  // Pins a target and its ancestors with shared_ptr for the duration of a
+  // dispatch. Shallow chains stay in an inline buffer so a captured drag does
+  // not allocate; only chains deeper than kInlineCapacity spill into a vector.
+  // Entries are ordered target first, root last.
+  class PinnedChain {
+   public:
+    static constexpr std::size_t kInlineCapacity = 16;
+
+    void Push(const std::shared_ptr<Widget>& widget);
+    [[nodiscard]] auto View() const noexcept -> std::span<const std::shared_ptr<Widget>>;
+
+   private:
+    std::array<std::shared_ptr<Widget>, kInlineCapacity> inline_storage_{};
+    std::vector<std::shared_ptr<Widget>> overflow_;
+    std::size_t inline_size_ = 0;
+  };
+
+  [[nodiscard]] auto BuildChain(const std::shared_ptr<Widget>& target) const -> PinnedChain;
 
   std::shared_ptr<Widget> root_;
   std::weak_ptr<Widget> focused_;
@@ -551,7 +572,8 @@ class WidgetTree {
   Widget* click_target_ = nullptr;
   std::shared_ptr<Widget> capture_;
   // Widgets scheduled by SetState. WidgetTree owns only raw pointers; detach
-  // and destruction remove entries before the widget goes away.
+  // and destruction remove entries before the widget goes away. Each widget
+  // carries a build_queued_ marker so scheduling and duplicate checks are O(1).
   std::deque<Widget*> dirty_;
 };
 

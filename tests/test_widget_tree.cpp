@@ -513,6 +513,92 @@ LUME_TEST(pinned_bubble_survives_removal) {
   LUME_CHECK(tree.ClickTarget() == nullptr);
 }
 
+LUME_TEST(deep_chain_pins_ancestors_beyond_inline_capacity) {
+  constexpr std::size_t kDepth = 24;
+  auto root = std::make_shared<RecordingParent>();
+  root->SetWidth(300.0F);
+  root->SetHeight(300.0F);
+  std::vector<std::shared_ptr<RecordingParent>> ancestors;
+  ancestors.push_back(root);
+  std::shared_ptr<lume::Widget> parent = root;
+  for (std::size_t depth = 0; depth < kDepth; ++depth) {
+    auto node = std::make_shared<RecordingParent>();
+    node->SetWidth(300.0F);
+    node->SetHeight(300.0F);
+    parent->AddChild(node);
+    ancestors.push_back(node);
+    parent = node;
+  }
+  auto child = std::make_shared<SelfRemovingChild>();
+  child->SetWidth(300.0F);
+  child->SetHeight(300.0F);
+  parent->AddChild(child);
+
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  root->Layout(300.0F, 300.0F);
+
+  const std::weak_ptr<SelfRemovingChild> weak_child = child;
+  child->on_down = [&parent, &child] {
+    parent->RemoveChild(child);
+    child.reset();
+  };
+
+  // The chain is deeper than the inline buffer, so the vector fallback pins
+  // every ancestor. Removing the child mid-dispatch must not drop bubbles.
+  (void)tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F));
+  LUME_CHECK(child == nullptr);
+  LUME_CHECK(weak_child.expired());
+  LUME_CHECK(parent->Children().empty());
+  LUME_CHECK(tree.PointerCapture() == nullptr);
+  LUME_CHECK(tree.ClickTarget() == nullptr);
+  for (const auto& ancestor : ancestors) {
+    LUME_CHECK_EQ(ancestor->downs, 1);
+  }
+}
+
+LUME_TEST(deep_chain_click_target_is_nearest_ancestor) {
+  constexpr std::size_t kDepth = 20;
+  constexpr std::size_t kInnerIndex = 12;
+  auto root = std::make_shared<lume::Widget>();
+  root->SetWidth(300.0F);
+  root->SetHeight(300.0F);
+  int root_clicks = 0;
+  int inner_clicks = 0;
+  root->SetOnClick([&root_clicks] { ++root_clicks; });
+  std::vector<std::shared_ptr<lume::Widget>> chain;
+  chain.push_back(root);
+  for (std::size_t depth = 0; depth < kDepth; ++depth) {
+    auto node = std::make_shared<lume::Widget>();
+    node->SetWidth(300.0F);
+    node->SetHeight(300.0F);
+    chain.back()->AddChild(node);
+    chain.push_back(node);
+  }
+  auto leaf = std::make_shared<lume::Widget>();
+  leaf->SetWidth(300.0F);
+  leaf->SetHeight(300.0F);
+  chain.back()->AddChild(leaf);
+  chain.push_back(leaf);
+
+  // The nearest click target sits deep inside the overflow part of the chain;
+  // the root callback must not win.
+  chain.at(kInnerIndex)->SetOnClick([&inner_clicks] { ++inner_clicks; });
+
+  lume::WidgetTree tree;
+  tree.Mount(root);
+  root->Layout(300.0F, 300.0F);
+
+  LUME_CHECK(!tree.DispatchPointer(MakePointer(lume::PointerAction::kDown, 10.0F, 10.0F)));
+  LUME_CHECK(tree.ClickTarget() == chain.at(kInnerIndex).get());
+  LUME_CHECK(tree.PointerCapture() == leaf);
+  LUME_CHECK(tree.DispatchPointer(MakePointer(lume::PointerAction::kUp, 10.0F, 10.0F)));
+  LUME_CHECK_EQ(inner_clicks, 1);
+  LUME_CHECK_EQ(root_clicks, 0);
+  LUME_CHECK(tree.ClickTarget() == nullptr);
+  LUME_CHECK(tree.PointerCapture() == nullptr);
+}
+
 }  // namespace
 
 auto main() -> int {

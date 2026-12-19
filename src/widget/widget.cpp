@@ -660,6 +660,11 @@ void WidgetTree::Unmount() {
   if (focused_raw_ != nullptr) {
     ClearFocus();
   }
+  for (Widget* widget : dirty_) {
+    if (widget != nullptr) {
+      widget->build_queued_ = false;
+    }
+  }
   dirty_.clear();
   if (root_ != nullptr) {
     UnmountSubtree(root_.get());
@@ -684,14 +689,14 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
     // may remove the target (or an ancestor) and bubbling still completes
     // safely. The nearest ancestor with a click callback becomes the target.
     auto chain = BuildChain(target);
-    for (const auto& widget : chain) {
+    for (const auto& widget : chain.View()) {
       if (widget->HasOnClick()) {
         click_target_ = widget.get();
         break;
       }
     }
     bool handled = false;
-    for (const auto& widget : chain) {
+    for (const auto& widget : chain.View()) {
       if (widget->OnPointerEvent(event)) {
         handled = true;
         break;
@@ -706,7 +711,7 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
   }
   auto chain = BuildChain(target);
   bool handled = false;
-  for (const auto& widget : chain) {
+  for (const auto& widget : chain.View()) {
     if (widget->OnPointerEvent(event)) {
       handled = true;
       break;
@@ -720,7 +725,7 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
     if (capture_ != nullptr) {
       click_target_ = nullptr;
       capture_.reset();
-      for (const auto& widget : chain) {
+      for (const auto& widget : chain.View()) {
         widget->OnPointerCancel();
       }
     } else {
@@ -797,18 +802,14 @@ void WidgetTree::OnSubtreeDetached(Widget* subtree) {
     auto chain = BuildChain(capture_);
     capture_.reset();
     click_target_ = nullptr;
-    for (const auto& widget : chain) {
+    for (const auto& widget : chain.View()) {
       widget->OnPointerCancel();
     }
   }
   if (IsInSubtree(click_target_, subtree)) {
     click_target_ = nullptr;
   }
-  dirty_.erase(std::remove_if(dirty_.begin(), dirty_.end(),
-                              [subtree](Widget* widget) {
-                                return widget == nullptr || IsInSubtree(widget, subtree);
-                              }),
-               dirty_.end());
+  DiscardQueuedSubtree(subtree);
   UnmountSubtree(subtree);
 }
 
@@ -826,11 +827,7 @@ void WidgetTree::OnSubtreeDestroyed(Widget* subtree) {
   if (IsInSubtree(click_target_, subtree)) {
     click_target_ = nullptr;
   }
-  dirty_.erase(std::remove_if(dirty_.begin(), dirty_.end(),
-                              [subtree](Widget* widget) {
-                                return widget == nullptr || IsInSubtree(widget, subtree);
-                              }),
-               dirty_.end());
+  DiscardQueuedSubtree(subtree);
   UnmountSubtree(subtree);
 }
 
@@ -845,7 +842,7 @@ void WidgetTree::OnSubtreeHidden(Widget* subtree) {
     auto chain = BuildChain(capture_);
     capture_.reset();
     click_target_ = nullptr;
-    for (const auto& widget : chain) {
+    for (const auto& widget : chain.View()) {
       widget->OnPointerCancel();
     }
   }
@@ -894,7 +891,13 @@ auto WidgetTree::Build() -> std::size_t {
   for (std::size_t index = 0; index < pass; ++index) {
     Widget* widget = dirty_.front();
     dirty_.pop_front();
-    if (widget == nullptr || widget->tree_ != this || !widget->IsBuildDirty()) {
+    if (widget == nullptr) {
+      continue;
+    }
+    // Clear the marker before the build runs so SetState inside BuildWidget
+    // queues the widget again for the next pass instead of being deduplicated.
+    widget->build_queued_ = false;
+    if (widget->tree_ != this || !widget->IsBuildDirty()) {
       continue;
     }
     widget->BuildDirty();
@@ -907,11 +910,29 @@ void WidgetTree::MarkNeedsBuild(Widget* widget) {
   if (widget == nullptr || widget->tree_ != this) {
     return;
   }
-  if (std::ranges::find(dirty_, widget) != dirty_.end()) {
+  // The per-widget marker makes duplicate detection O(1) and keeps repeated
+  // SetState calls from rescanning the queue.
+  if (widget->build_queued_) {
     return;
   }
   dirty_.push_back(widget);
+  widget->build_queued_ = true;
   MarkPaintDirty();
+}
+
+void WidgetTree::DiscardQueuedSubtree(Widget* subtree) {
+  dirty_.erase(std::remove_if(dirty_.begin(), dirty_.end(),
+                              [subtree](Widget* widget) {
+                                if (widget == nullptr) {
+                                  return true;
+                                }
+                                if (!IsInSubtree(widget, subtree)) {
+                                  return false;
+                                }
+                                widget->build_queued_ = false;
+                                return true;
+                              }),
+               dirty_.end());
 }
 
 void WidgetTree::CancelPointer() {
@@ -921,24 +942,43 @@ void WidgetTree::CancelPointer() {
   auto chain = BuildChain(capture_);
   capture_.reset();
   click_target_ = nullptr;
-  for (const auto& widget : chain) {
+  for (const auto& widget : chain.View()) {
     widget->OnPointerCancel();
   }
 }
 
-auto WidgetTree::BuildChain(const std::shared_ptr<Widget>& target) const
-    -> std::vector<std::shared_ptr<Widget>> {
-  std::vector<std::shared_ptr<Widget>> chain;
-  auto current = target;
-  while (current != nullptr) {
-    chain.push_back(current);
-    auto parent = current->Parent();
-    if (parent == nullptr && current->ParentRaw() != nullptr) {
-      // Constructor-built trees get their weak links repaired by Mount, but
-      // keep a raw fallback for a tree that was never adopted.
-      parent = current->ParentRaw()->weak_from_this().lock();
+void WidgetTree::PinnedChain::Push(const std::shared_ptr<Widget>& widget) {
+  if (overflow_.empty() && inline_size_ < kInlineCapacity) {
+    inline_storage_.at(inline_size_) = widget;
+    ++inline_size_;
+    return;
+  }
+  if (overflow_.empty()) {
+    // First spill: move the pinned inline entries into the vector so they keep
+    // pinning the same widgets. Reserve room for a typical deeper chain so the
+    // fallback grows once.
+    overflow_.reserve(kInlineCapacity * 2);
+    for (std::size_t index = 0; index < inline_size_; ++index) {
+      overflow_.push_back(std::move(inline_storage_.at(index)));
     }
-    current = std::move(parent);
+    inline_size_ = 0;
+  }
+  overflow_.push_back(widget);
+}
+
+auto WidgetTree::PinnedChain::View() const noexcept -> std::span<const std::shared_ptr<Widget>> {
+  if (!overflow_.empty()) {
+    return overflow_;
+  }
+  return {inline_storage_.data(), inline_size_};
+}
+
+auto WidgetTree::BuildChain(const std::shared_ptr<Widget>& target) const -> PinnedChain {
+  PinnedChain chain;
+  // A mounted tree owns every widget on the path and Mount repaired its weak
+  // parent links, so Parent() is always valid here.
+  for (auto current = target; current != nullptr; current = current->Parent()) {
+    chain.Push(current);
   }
   return chain;
 }
