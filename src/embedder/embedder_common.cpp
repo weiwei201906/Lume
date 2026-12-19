@@ -60,8 +60,10 @@ auto ToTgfxRect(const Rect& rect) -> tgfx::Rect {
   return tgfx::Rect::MakeXYWH(rect.left, rect.top, rect.Width(), rect.Height());
 }
 
-// Adapts the test seam to the private platform interface. A fake window never
-// gets a Tgfx window, so tests exercise Create failure and Close cleanup.
+// Adapts the test seam to the private platform interface. A regular fake never
+// gets a Tgfx window, so tests exercise Create failure and Close cleanup; a
+// render-ready fake lets Create succeed so BeginFrame can reach the
+// window-thread surface hook.
 class TestPlatformWindowAdapter final : public detail::PlatformWindow {
  public:
   explicit TestPlatformWindowAdapter(std::unique_ptr<detail::TestPlatformWindow> window)

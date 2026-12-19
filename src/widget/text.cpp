@@ -1,7 +1,5 @@
 module;
 
-#include <cmath>
-
 module lume.widget.text;
 
 import std;

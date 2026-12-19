@@ -1,7 +1,5 @@
 module;
 
-#include <algorithm>
-
 module lume.widget.text_field;
 
 import std;
