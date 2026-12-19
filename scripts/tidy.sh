@@ -35,6 +35,28 @@
 #
 # A tracked *.cpp/*.cppm that is neither linted nor matched by one of these
 # documented exclusions fails the gate, so a new source must be classified.
+#
+# Execution:
+#
+#   Translation units run through a bounded worker pool. Each worker writes its
+#   full clang-tidy output to .tidy/logs/<tu>.log; once every TU has finished,
+#   the logs are replayed in discovery order. A failing TU never stops the
+#   other TUs from running, and the script exits non-zero if any TU failed.
+#   Thirdparty include directories are marked -isystem and clang-tidy runs with
+#   --quiet, which drops only the "warnings generated"/"Suppressed" statistics
+#   and keeps the diagnostics themselves.
+#
+# Environment:
+#
+#   LUME_TIDY_JOBS  worker count. Defaults to the available CPUs, capped at 4
+#                   when CI is set and at 8 otherwise. Set it to 1 to run
+#                   translation units serially. Any positive integer is honored.
+#   LUME_TIDY_ONLY  optional comma/space separated filters selecting a subset
+#                   of translation units for local iteration. CI never sets it;
+#                   a subset run is labelled as such and never claims full
+#                   coverage. Unset means every translation unit runs.
+#   LUME_TIDY_DIR   scratch directory (default: .tidy). Override it to run two
+#                   local tidy sessions side by side; CI uses the default.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,7 +74,51 @@ if [[ -z "${CXX_BIN}" ]]; then
   exit 1
 fi
 
-TIDY_DIR="${ROOT}/.tidy"
+# --- Worker pool configuration ----------------------------------------------
+
+detect_cpus() {
+  local count=""
+  if command -v nproc >/dev/null 2>&1; then
+    count="$(nproc 2>/dev/null || true)"
+  fi
+  if [[ ! "${count}" =~ ^[1-9][0-9]*$ ]] && command -v getconf >/dev/null 2>&1; then
+    count="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  fi
+  if [[ ! "${count}" =~ ^[1-9][0-9]*$ ]] && command -v sysctl >/dev/null 2>&1; then
+    count="$(sysctl -n hw.ncpu 2>/dev/null || true)"
+  fi
+  if [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s' "${count}"
+  else
+    printf '2'
+  fi
+}
+
+AVAILABLE_CPUS="$(detect_cpus)"
+DEFAULT_JOB_CAP=8
+if [[ -n "${CI:-}" ]]; then
+  # GitHub's ubuntu-latest runners have 4 vCPUs; each clang-tidy process parses
+  # the full generated library.hpp, so more workers than cores only thrash.
+  DEFAULT_JOB_CAP=4
+fi
+if [[ -n "${LUME_TIDY_JOBS:-}" ]]; then
+  TIDY_JOBS="${LUME_TIDY_JOBS}"
+  if [[ ! "${TIDY_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "tidy: LUME_TIDY_JOBS must be a positive integer, got '${LUME_TIDY_JOBS}'" >&2
+    exit 1
+  fi
+else
+  TIDY_JOBS="${AVAILABLE_CPUS}"
+  if (( TIDY_JOBS > DEFAULT_JOB_CAP )); then
+    TIDY_JOBS="${DEFAULT_JOB_CAP}"
+  fi
+fi
+
+TIDY_DIR="${LUME_TIDY_DIR:-${ROOT}/.tidy}"
+if [[ -z "${TIDY_DIR}" || "${TIDY_DIR}" == "/" || "${TIDY_DIR}" == "${ROOT}" ]]; then
+  echo "tidy: refusing to use '${TIDY_DIR}' as the scratch directory" >&2
+  exit 1
+fi
 rm -rf "${TIDY_DIR}"
 mkdir -p "${TIDY_DIR}"
 
@@ -286,31 +352,36 @@ COMMON_ARGS=(
   -x c++
   -I"${ROOT}/src"
   -I"${ROOT}/platform"
-  -I"${ROOT}/thirdparty/_install/include"
-  -I"${ROOT}/thirdparty/tgfx/include"
-  -I"${ROOT}/thirdparty/_build/gflags/include"
-  -I"${ROOT}/thirdparty/gflags/src"
-  -I"${ROOT}/thirdparty/glog/src"
-  -I"${ROOT}/thirdparty/_build/glog"
-  -I"${ROOT}/thirdparty/freetype/include"
-  -I"${ROOT}/thirdparty/taitank/src"
+  # Thirdparty headers are not part of the linted surface: mark them as system
+  # headers so their own warnings never reach the report. Project headers keep
+  # -I above so quoted includes still resolve to the repository first.
+  -isystem "${ROOT}/thirdparty/_install/include"
+  -isystem "${ROOT}/thirdparty/tgfx/include"
+  -isystem "${ROOT}/thirdparty/_build/gflags/include"
+  -isystem "${ROOT}/thirdparty/gflags/src"
+  -isystem "${ROOT}/thirdparty/glog/src"
+  -isystem "${ROOT}/thirdparty/_build/glog"
+  -isystem "${ROOT}/thirdparty/freetype/include"
+  -isystem "${ROOT}/thirdparty/taitank/src"
   -DGLOG_USE_GLOG_EXPORT
   "${PROJECT_INCLUDE_ARGS[@]}"
   "${INCLUDES[@]}"
   "${LINUX_INCLUDE_ARGS[@]}"
 )
 
-status=0
-run_tidy() {
-  local file="$1"
-  echo "clang-tidy ${file}"
-  if ! "${CLANG_TIDY}" --config-file="${ROOT}/.clang-tidy" "${file}" -- "${COMMON_ARGS[@]}" 2>&1; then
-    status=1
-  fi
+# --- Translation units ------------------------------------------------------
+
+TASK_TARGETS=()
+TASK_NAMES=()
+TASK_MATCH=()
+add_task() {
+  TASK_TARGETS+=("$1")
+  TASK_NAMES+=("$2")
+  TASK_MATCH+=("$3")
 }
 
 # 1. Library sources: one unity TU, in interface dependency order.
-run_tidy "${TIDY_DIR}/library.cpp"
+add_task "${TIDY_DIR}/library.cpp" library "library"
 
 # 2. Portable native adapters: one TU each, after the std declarations.
 for file in "${ADAPTER_SOURCES[@]}"; do
@@ -319,7 +390,8 @@ for file in "${ADAPTER_SOURCES[@]}"; do
     echo '#include "std.hpp"'
     strip_source "${file}"
   } > "${target}"
-  run_tidy "${target}"
+  name="${target##*/}"
+  add_task "${target}" "${name%.cpp}" "${target} ${file}"
 done
 
 # 3. Tests: one TU each, after the library declarations.
@@ -329,20 +401,165 @@ for file in "${PROGRAM_SOURCES[@]}"; do
     echo '#include "library.hpp"'
     strip_source "${file}"
   } > "${target}"
-  run_tidy "${target}"
+  name="${target##*/}"
+  add_task "${target}" "${name%.cpp}" "${target} ${file}"
 done
 
-if [[ "${status}" -ne 0 ]]; then
-  exit 1
+TU_COUNT=${#TASK_TARGETS[@]}
+SELECTED=()
+SUBSET=0
+if [[ -n "${LUME_TIDY_ONLY:-}" ]]; then
+  SUBSET=1
+  FILTERS=()
+  read -r -a RAW_FILTERS <<< "${LUME_TIDY_ONLY//,/ }"
+  for filter in "${RAW_FILTERS[@]}"; do
+    [[ -n "${filter}" ]] && FILTERS+=("${filter}")
+  done
+  for (( i = 0; i < TU_COUNT; i++ )); do
+    for filter in "${FILTERS[@]}"; do
+      if [[ "${TASK_MATCH[$i]}" == *"${filter}"* ]]; then
+        SELECTED+=("${i}")
+        break
+      fi
+    done
+  done
+  if (( ${#SELECTED[@]} == 0 )); then
+    echo "tidy: LUME_TIDY_ONLY='${LUME_TIDY_ONLY}' matched no translation units" >&2
+    exit 1
+  fi
+else
+  for (( i = 0; i < TU_COUNT; i++ )); do
+    SELECTED+=("${i}")
+  done
+fi
+RUN_COUNT=${#SELECTED[@]}
+
+# --- Worker pool ------------------------------------------------------------
+
+LOG_DIR="${TIDY_DIR}/logs"
+RESULT_DIR="${TIDY_DIR}/results"
+mkdir -p "${LOG_DIR}" "${RESULT_DIR}"
+
+# Milliseconds since the epoch. GNU date supports %N everywhere this script
+# runs (Linux and MSYS2/Git Bash); fall back to whole seconds otherwise.
+now_ms() {
+  local ns
+  ns="$(date +%s%N 2>/dev/null || true)"
+  if [[ "${ns}" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$(( ns / 1000000 ))"
+  else
+    printf '%s' "$(( SECONDS * 1000 ))"
+  fi
+}
+
+format_seconds() {
+  local ms="$1"
+  printf '%d.%d' "$(( ms / 1000 ))" "$(( (ms % 1000) / 100 ))"
+}
+
+run_task() {
+  local index="$1"
+  local target="${TASK_TARGETS[$index]}"
+  local name="${TASK_NAMES[$index]}"
+  local log="${LOG_DIR}/${name}.log"
+  local result="${RESULT_DIR}/${name}.result"
+  local started elapsed status=0
+  started="$(now_ms)"
+  "${CLANG_TIDY}" --quiet --config-file="${ROOT}/.clang-tidy" "${target}" \
+    -- "${COMMON_ARGS[@]}" >"${log}" 2>&1 || status=$?
+  elapsed=$(( $(now_ms) - started ))
+  printf '%s\t%s\t%s\n' "${name}" "${status}" "${elapsed}" > "${result}"
+}
+
+if (( TIDY_JOBS > 1 )) &&
+  (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3) )); then
+  echo "tidy: bash ${BASH_VERSION} has no 'wait -n'; falling back to serial execution" >&2
+  TIDY_JOBS=1
 fi
 
-TU_COUNT=$((1 + ${#ADAPTER_SOURCES[@]} + ${#PROGRAM_SOURCES[@]}))
-echo "clang-tidy: linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
+if (( SUBSET )); then
+  echo "clang-tidy: subset run: ${RUN_COUNT} of ${TU_COUNT} translation units matched LUME_TIDY_ONLY='${LUME_TIDY_ONLY}'"
+fi
+echo "clang-tidy: running ${RUN_COUNT} translation units with ${TIDY_JOBS} worker(s) (available CPUs: ${AVAILABLE_CPUS})"
+
+wall_start="$(now_ms)"
+if (( TIDY_JOBS == 1 )); then
+  for index in "${SELECTED[@]}"; do
+    run_task "${index}"
+  done
+else
+  running=0
+  for index in "${SELECTED[@]}"; do
+    while (( running >= TIDY_JOBS )); do
+      wait -n || true
+      running=$(( running - 1 ))
+    done
+    run_task "${index}" &
+    running=$(( running + 1 ))
+  done
+  while (( running > 0 )); do
+    wait -n || true
+    running=$(( running - 1 ))
+  done
+fi
+wall_ms=$(( $(now_ms) - wall_start ))
+
+# Every TU has finished now: replay the captured logs in discovery order so
+# the output (and any diagnostic) is complete and ordered deterministically.
+FAILED_NAMES=()
+TOTAL_MS=0
+for index in "${SELECTED[@]}"; do
+  target="${TASK_TARGETS[$index]}"
+  name="${TASK_NAMES[$index]}"
+  log="${LOG_DIR}/${name}.log"
+  result="${RESULT_DIR}/${name}.result"
+  status=1
+  elapsed_ms=0
+  if [[ -f "${result}" ]]; then
+    IFS=$'\t' read -r _ status elapsed_ms < "${result}" || true
+  fi
+  if [[ ! "${status}" =~ ^[0-9]+$ ]]; then
+    status=1
+  fi
+  if [[ ! "${elapsed_ms}" =~ ^[0-9]+$ ]]; then
+    elapsed_ms=0
+  fi
+  TOTAL_MS=$(( TOTAL_MS + elapsed_ms ))
+  if (( status == 0 )); then
+    echo "clang-tidy ${target} ($(format_seconds "${elapsed_ms}")s)"
+  else
+    echo "clang-tidy ${target} ($(format_seconds "${elapsed_ms}")s, exit ${status})"
+    FAILED_NAMES+=("${name}")
+  fi
+  if [[ -f "${log}" ]]; then
+    cat "${log}"
+  elif (( status != 0 )); then
+    echo "tidy: no log captured for ${name}" >&2
+  fi
+done
+
+echo "clang-tidy: ${RUN_COUNT} translation units in $(format_seconds "${wall_ms}")s wall with ${TIDY_JOBS} worker(s); sum of TU durations $(format_seconds "${TOTAL_MS}")s"
+echo "clang-tidy: per-TU logs: ${LOG_DIR#"${ROOT}/"}/<translation-unit>.log"
+if (( ${#FAILED_NAMES[@]} > 0 )); then
+  echo "clang-tidy: failed ${#FAILED_NAMES[@]} translation unit(s): ${FAILED_NAMES[*]}" >&2
+fi
+
+if (( SUBSET )); then
+  echo "clang-tidy: subset: linted ${RUN_COUNT} of ${TU_COUNT} translation units; a full run covers ${#LINTED_SOURCES[@]} source files"
+else
+  echo "clang-tidy: linted ${#LINTED_SOURCES[@]} source files in ${TU_COUNT} translation units"
+fi
 if (( ${#EXCLUDED_SOURCES[@]} > 0 )); then
   echo "clang-tidy: excluded ${#EXCLUDED_SOURCES[@]} tracked source files: ${EXCLUDED_SOURCES[*]}"
 fi
 if (( ! LINUX_ADAPTER_AVAILABLE )); then
   echo "clang-tidy: platform/linux.cpp excluded: X11/EGL/GLES headers not found under ${LINUX_INCLUDE}"
 fi
-echo "clang-tidy: ok"
-
+if (( ${#FAILED_NAMES[@]} > 0 )); then
+  exit 1
+fi
+if (( SUBSET )); then
+  echo "clang-tidy: ok (subset)"
+else
+  echo "clang-tidy: ok"
+fi
