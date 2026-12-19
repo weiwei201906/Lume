@@ -88,11 +88,6 @@ auto AdoptCocoaObject(id object) -> id {
   return (__bridge id)CFBridgingRetain(object);
 }
 
-// Creates the adapter's reference for an object that is not owned yet.
-[[maybe_unused]] auto RetainCocoaObject(id object) -> id {
-  return (__bridge id)CFBridgingRetain(object);
-}
-
 // Releases the adapter's reference.
 void ReleaseCocoaObject(id object) {
   if (object != nil) {
@@ -105,10 +100,6 @@ void ReleaseCocoaObject(id object) {
 // Without ARC an alloc/init result already is the adapter's +1 reference.
 auto AdoptCocoaObject(id object) -> id {
   return object;
-}
-
-[[maybe_unused]] auto RetainCocoaObject(id object) -> id {
-  return [object retain];
 }
 
 void ReleaseCocoaObject(id object) {
@@ -327,7 +318,15 @@ auto MacWindow::SetupOnMainThread(int width, int height, const std::string& titl
   // MetalWindow only needs main-thread access when it was created from an
   // MTKView. Tgfx attaches a Metal device to the layer when the layer has none.
   [view_ setWantsLayer:YES];
-  layer_ = RetainCocoaObject(view_.layer);
+  // view_.layer is borrowed, so take the adapter's own +1 reference before
+  // storing it in the __unsafe_unretained field. AdoptCocoaObject() retains
+  // through CFBridgingRetain under ARC; a manual-retain build must send
+  // -retain explicitly (ARC forbids that message send).
+#if defined(LUME_MACOS_ARC)
+  layer_ = AdoptCocoaObject(view_.layer);
+#else
+  layer_ = [view_.layer retain];
+#endif
   if (layer_ == nil) {
     return false;
   }

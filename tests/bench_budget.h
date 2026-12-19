@@ -96,15 +96,17 @@ inline auto PrintBudget(std::string_view benchmark, std::string_view metric, std
 
 // Prints a steady-state allocation count and returns whether it meets the
 // zero-allocation contract. Allocation counts are comparable in both profiles,
-// so this check is always enforced. Returns true when the counter is
-// unavailable so a platform that cannot replace global new does not fail.
+// so this check is always enforced. An unavailable counter is a failure, not a
+// pass: without a working counter the zero-allocation contract was not
+// observed, so the row must not report success.
 inline auto PrintAllocations(std::string_view benchmark, std::string_view metric,
                              std::size_t allocations, bool counter_available) -> bool {
-  const bool passed = allocations <= kSteadyStateAllocations;
+  const bool within_budget = allocations <= kSteadyStateAllocations;
+  const bool passed = counter_available && within_budget;
   std::println("{} name={} value={} budget={} counter={} status={}", benchmark, metric, allocations,
                kSteadyStateAllocations, counter_available ? "active" : "unavailable",
-               passed || !counter_available ? "pass" : "fail");
-  return passed || !counter_available;
+               passed ? "pass" : "fail");
+  return passed;
 }
 
 // Reports an allocation count for a path that is allowed to allocate, such as

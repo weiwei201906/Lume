@@ -12,16 +12,60 @@ if [[ ! -d thirdparty/_install/lib || ! -d thirdparty/taitank/src ]]; then
   exit 1
 fi
 
-mkdir -p target/dist
+DIST_DIR="$ROOT/target/dist"
+FINAL_ARCHIVE="$DIST_DIR/weiwei201906.lume-${VERSION}.tar.gz"
+PUBLISH_ARCHIVE="$DIST_DIR/lume-${VERSION}.tar.gz"
+mkdir -p "$DIST_DIR"
+
+# Remove stale archives before publishing so a failed or partial publish can
+# never be satisfied by an earlier run's output. The namespaced release archive
+# is this script's final output, not publish input, so keep it until a verified
+# replacement is moved into place.
+shopt -s nullglob
+STALE=("$DIST_DIR"/*"lume-${VERSION}.tar.gz")
+shopt -u nullglob
+if (( ${#STALE[@]} > 0 )); then
+  for archive in "${STALE[@]}"; do
+    if [[ "$archive" != "$FINAL_ARCHIVE" ]]; then
+      rm -f "$archive"
+    fi
+  done
+fi
 
 set +e
-mcpp publish --dry-run > target/dist/publish.log 2>&1
+mcpp publish --dry-run > "$DIST_DIR/publish.log" 2>&1
 status=$?
 set -e
-cat target/dist/publish.log
-SOURCE="$(ls target/dist/*lume-${VERSION}.tar.gz 2>/dev/null | head -n 1 || true)"
-if [[ -z "$SOURCE" ]]; then
-  echo "mcpp publish produced no lume-${VERSION}.tar.gz (status $status)" >&2
+cat "$DIST_DIR/publish.log"
+if [[ "$status" -ne 0 ]]; then
+  echo "mcpp publish --dry-run failed (status ${status}); refusing to repack" >&2
+  exit 1
+fi
+
+# Require exactly one fresh archive from this publish run. The namespaced final
+# archive is excluded: a previous release with the same version is not fresh.
+FRESH=()
+shopt -s nullglob
+for archive in "$DIST_DIR"/*"lume-${VERSION}.tar.gz"; do
+  if [[ "$archive" != "$FINAL_ARCHIVE" ]]; then
+    FRESH+=("$archive")
+  fi
+done
+shopt -u nullglob
+if (( ${#FRESH[@]} != 1 )); then
+  echo "mcpp publish --dry-run must produce exactly one fresh *lume-${VERSION}.tar.gz; found ${#FRESH[@]}" >&2
+  if (( ${#FRESH[@]} > 0 )); then
+    printf '  %s\n' "${FRESH[@]}" >&2
+  fi
+  exit 1
+fi
+SOURCE="${FRESH[0]}"
+if [[ "$SOURCE" != "$PUBLISH_ARCHIVE" ]]; then
+  echo "mcpp publish --dry-run produced unexpected archive $SOURCE (expected $PUBLISH_ARCHIVE)" >&2
+  exit 1
+fi
+if [[ ! -s "$SOURCE" ]]; then
+  echo "mcpp publish --dry-run produced an empty archive: $SOURCE" >&2
   exit 1
 fi
 
@@ -29,6 +73,10 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 tar -xzf "$SOURCE" -C "$TMP"
 PACKAGE_ROOT="$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+if [[ -z "$PACKAGE_ROOT" || ! -d "$PACKAGE_ROOT" ]]; then
+  echo "publish archive does not contain a top-level package directory" >&2
+  exit 1
+fi
 mkdir -p "$PACKAGE_ROOT/thirdparty"
 cp -a thirdparty/_install "$PACKAGE_ROOT/thirdparty/_install"
 if [[ -d thirdparty/_install-windows ]]; then
@@ -79,7 +127,10 @@ if [[ -d thirdparty/_install-windows ]] &&
   exit 1
 fi
 
-OUT="target/dist/weiwei201906.lume-${VERSION}.tar.gz"
-tar -czf "$OUT" -C "$TMP" "$(basename "$PACKAGE_ROOT")"
+# Build the release archive in the temporary directory and move it over the
+# final namespaced output only after every payload check above has passed.
+STAGED="$TMP/weiwei201906.lume-${VERSION}.tar.gz"
+tar -czf "$STAGED" -C "$TMP" "$(basename "$PACKAGE_ROOT")"
+mv -f "$STAGED" "$FINAL_ARCHIVE"
 rm -f "$SOURCE"
-echo "wrote $OUT"
+echo "wrote $FINAL_ARCHIVE"

@@ -66,26 +66,42 @@ auto main() -> int {
   }
 #endif
   if (!std::filesystem::exists(install / "lib")) {
-    Emit(
-        "mcpp:warning=thirdparty is not built; run scripts/build-thirdparty.sh before building "
-        "Lume");
-    return 0;
+    std::fprintf(stderr,
+                 "Lume native install tree is missing: %s (expected a lib/ directory)\n"
+                 "Run scripts/build-thirdparty.sh first, or set LUME_INSTALL_DIR to an existing "
+                 "native install tree (LUME_THIRDPARTY_DIR selects the thirdparty root that "
+                 "contains _install and _install-windows).\n",
+                 install.string().c_str());
+    return 1;
   }
 
   Emit("mcpp:include-dir=" + (install / "include").string());
   Emit("mcpp:include-dir=" + (project_root / "platform").string());
 
   std::string backend = "opengl";
+  const std::filesystem::path backend_path = install / "lume_backend.txt";
   {
-    std::ifstream backend_file(install / "lume_backend.txt");
+    std::ifstream backend_file(backend_path);
     if (backend_file) {
       std::getline(backend_file, backend);
+    } else if (std::filesystem::exists(backend_path)) {
+      std::fprintf(stderr, "Cannot read the Lume backend marker: %s\n",
+                   backend_path.string().c_str());
+      return 1;
     }
+  }
+  // A CRLF marker is still the same backend, not an unknown one.
+  while (!backend.empty() && backend.back() == '\r') {
+    backend.pop_back();
   }
   if (backend.empty()) {
     backend = "opengl";
   }
-  if (backend == "vulkan") {
+  Emit("mcpp:rerun-if-changed=" + backend_path.string());
+  if (backend == "opengl") {
+    Emit("mcpp:cfg=LUME_BACKEND_OPENGL");
+    Emit("mcpp:cfg=TGFX_USE_OPENGL");
+  } else if (backend == "vulkan") {
     Emit("mcpp:cfg=LUME_BACKEND_VULKAN");
     Emit("mcpp:cfg=TGFX_USE_VULKAN");
   } else if (backend == "d3d12") {
@@ -95,8 +111,11 @@ auto main() -> int {
     Emit("mcpp:cfg=LUME_BACKEND_METAL");
     Emit("mcpp:cfg=TGFX_USE_METAL");
   } else {
-    Emit("mcpp:cfg=LUME_BACKEND_OPENGL");
-    Emit("mcpp:cfg=TGFX_USE_OPENGL");
+    std::fprintf(stderr,
+                 "Unknown Lume backend marker '%s' in %s; allowed values are opengl, vulkan, "
+                 "d3d12, and metal (leave the marker absent or empty for OpenGL).\n",
+                 backend.c_str(), backend_path.string().c_str());
+    return 1;
   }
   Emit("mcpp:link-search=" + (install / "lib").string());
   Emit("mcpp:runtime-search-dir=" + (install / "lib").string());
