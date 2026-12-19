@@ -12,14 +12,29 @@ export namespace lume {
 inline constexpr std::string_view kLumeVersion = "0.1.8";
 
 struct Config {
+  // Default per-frame render command budget. This is the single source of
+  // truth: Config::command_budget, CreateConfig's flag defaults, and
+  // Frame::kCommandBudgetDefault all derive from it.
+  static constexpr std::size_t kDefaultCommandBudget = 16 * 1024;
+  // Default deadline for one submitted frame to finish replay on the render
+  // thread. It is deliberately generous: a software GL or CI renderer can be
+  // slower than a desktop GPU, and the wait covers replay submission, not a
+  // display vsync. 0 disables the deadline (wait until the frame completes or
+  // the render thread stops).
+  static constexpr std::uint32_t kDefaultPresentTimeoutMs = 5000;
+
   std::string window_title{"Lume"};
   std::uint32_t window_width{1280};
   std::uint32_t window_height{720};
   std::uint32_t target_fps{60};
   std::uint32_t max_frames{0};
   std::size_t command_capacity{64};
-  std::size_t command_budget{16384};
+  std::size_t command_budget{kDefaultCommandBudget};
   std::size_t event_capacity{256};
+  // Milliseconds Application::Run waits for a submitted frame to finish
+  // replay before failing closed. 0 means no deadline. The runtime flag is
+  // `present_timeout_ms`; values above 600000 ms are rejected by ConfigError.
+  std::uint32_t present_timeout_ms{kDefaultPresentTimeoutMs};
   std::string font_path;
 };
 

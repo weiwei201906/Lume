@@ -1,6 +1,11 @@
 import std;
 import lume;
 
+// #67: the command-budget default lives in one place and both consumers use it.
+static_assert(lume::Config::kDefaultCommandBudget == std::size_t{16} * 1024);
+static_assert(lume::Frame::kCommandBudgetDefault == lume::Config::kDefaultCommandBudget);
+static_assert(lume::Config{}.command_budget == lume::Frame::kCommandBudgetDefault);
+
 namespace {
 
 // Builds the mutable argc/argv shape CreateConfig takes from string literals.
@@ -25,7 +30,9 @@ auto CreateConfigFrom(std::initializer_list<std::string_view> arguments)
 
 auto IsDefault(const lume::Config& config) -> bool {
   return config.target_fps == 60 && config.max_frames == 0 && config.command_capacity == 64 &&
-         config.command_budget == 16384 && config.event_capacity == 256 &&
+         config.command_budget == lume::Config::kDefaultCommandBudget &&
+         config.event_capacity == 256 &&
+         config.present_timeout_ms == lume::Config::kDefaultPresentTimeoutMs &&
          config.font_path.empty() && config.window_title == "Lume" && config.window_width == 1280 &&
          config.window_height == 720;
 }
@@ -38,6 +45,46 @@ auto main() -> int {
   {
     const std::shared_ptr<lume::Config> config = CreateConfigFrom({"test_config"});
     if (config == nullptr || !IsDefault(*config)) {
+      return 1;
+    }
+    if (config->command_budget != lume::Frame::kCommandBudgetDefault ||
+        config->present_timeout_ms != 5000) {
+      return 1;
+    }
+  }
+
+  // The presentation deadline is configurable; 0 means no deadline. The
+  // default is generous so a slow software/CI renderer does not trip it.
+  {
+    const std::shared_ptr<lume::Config> config =
+        CreateConfigFrom({"test_config", "--present_timeout_ms=1250"});
+    if (config == nullptr || config->present_timeout_ms != 1250) {
+      return 1;
+    }
+  }
+  {
+    const std::shared_ptr<lume::Config> config =
+        CreateConfigFrom({"test_config", "--present_timeout_ms=0"});
+    if (config == nullptr || config->present_timeout_ms != 0) {
+      return 1;
+    }
+  }
+
+  // Directly constructed Config values get the same bounds: 0 and the upper
+  // limit are accepted, one past the limit is rejected.
+  {
+    lume::Config config;
+    config.present_timeout_ms = 0;
+    if (!lume::ValidateConfig(config)) {
+      return 1;
+    }
+    config.present_timeout_ms = 600000;
+    if (!lume::ValidateConfig(config)) {
+      return 1;
+    }
+    config.present_timeout_ms = 600001;
+    if (lume::ValidateConfig(config) ||
+        lume::ConfigError(config) != "presentation timeout must be at most 600000 ms") {
       return 1;
     }
   }
@@ -54,6 +101,7 @@ auto main() -> int {
         "--command_budget",
         "128",
         "--event_queue_capacity=512",
+        "--present_timeout_ms=1250",
         "--font_path",
         "C:/Fonts/My Font.ttf",
     });
@@ -62,7 +110,7 @@ auto main() -> int {
     }
     if (config->target_fps != 30 || config->max_frames != 7 || config->command_capacity != 32 ||
         config->command_budget != 128 || config->event_capacity != 512 ||
-        config->font_path != "C:/Fonts/My Font.ttf") {
+        config->present_timeout_ms != 1250 || config->font_path != "C:/Fonts/My Font.ttf") {
       return 1;
     }
     if (config->window_title != "Lume" || config->window_width != 1280 ||

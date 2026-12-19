@@ -53,12 +53,14 @@ auto TestCommandBudgetCap() -> bool {
   return frame.commands.size() + frame.dropped_commands == 3000 && frame.dropped_commands > 0;
 }
 
-// The text arena starts at the floor, grows once to the observed high-water
-// mark after an overflowing pass, and is reused without further growth.
+// The text arena starts at the floor and grows on demand during the first
+// overflowing pass; that pass keeps every byte, and later passes reuse the
+// grown arena without allocating again.
 auto TestTextArenaHighWater() -> bool {
   lume::Frame frame;
   frame.BeginPass(1024);
-  if (frame.text_arena.size() != lume::Frame::kTextArenaFloor) {
+  if (frame.text_arena.size() != lume::Frame::kTextArenaFloor ||
+      frame.text_arena_limit != lume::Frame::kTextArenaCap) {
     return false;
   }
 
@@ -67,20 +69,12 @@ auto TestTextArenaHighWater() -> bool {
     lume::PaintContext context(frame);
     context.DrawText(text, {0.0F, 0.0F}, 12.0F, kWhite);
   }
-  if (frame.dropped_text_bytes == 0) {
+  if (frame.dropped_text_bytes != 0 || frame.commands.size() != 1 ||
+      frame.commands.back().text != text || frame.text_used != text.size()) {
     return false;
   }
-
-  frame.BeginPass(1024);
   if (frame.text_arena.size() < text.size() ||
       frame.text_arena.size() > lume::Frame::kTextArenaCap) {
-    return false;
-  }
-  {
-    lume::PaintContext context(frame);
-    context.DrawText(text, {0.0F, 0.0F}, 12.0F, kWhite);
-  }
-  if (frame.dropped_text_bytes != 0 || frame.text_used != text.size()) {
     return false;
   }
   const std::size_t grown = frame.text_arena.size();
@@ -90,7 +84,9 @@ auto TestTextArenaHighWater() -> bool {
     lume::PaintContext context(frame);
     context.DrawText(text, {0.0F, 0.0F}, 12.0F, kWhite);
   }
-  return frame.text_arena.size() == grown && frame.dropped_text_bytes == 0;
+  return frame.text_arena.size() == grown && frame.dropped_text_bytes == 0 &&
+         frame.text_used == text.size() && frame.commands.size() == 1 &&
+         frame.commands.back().text == text;
 }
 
 // A budget shrunk below the capacity grown by an earlier pass must limit the

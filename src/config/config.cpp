@@ -109,6 +109,10 @@ auto ConfigError(const Config& config) noexcept -> std::string_view {
   if (config.event_capacity > (1U << 20U)) {
     return "event queue capacity is unreasonably large";
   }
+  // 0 is a supported value: it disables the presentation deadline.
+  if (config.present_timeout_ms > 600'000) {
+    return "presentation timeout must be at most 600000 ms";
+  }
   return {};
 }
 
@@ -147,6 +151,10 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
       .takes_value()
       .value_name("N")
       .help("Stop after this many frames (0 = until the window closes).");
+  app.option("present_timeout_ms")
+      .takes_value()
+      .value_name("MS")
+      .help("Wait this long for a submitted frame to finish replay (0 = unlimited).");
   app.option("render_queue_capacity")
       .takes_value()
       .value_name("N")
@@ -154,18 +162,23 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
   app.option("target_fps").takes_value().value_name("N").help("Target frame rate.");
 
   app.action([&parsed_config, &parsed](const mcpplibs::cmdline::ParsedArgs& args) -> int {
-    std::uint64_t target_fps = 60;
-    std::uint64_t max_frames = 0;
-    std::uint64_t render_queue_capacity = 64;
-    std::uint64_t command_budget = 16384;
-    std::uint64_t event_queue_capacity = 256;
+    // Start from Config's own defaults so a default changed in one place cannot
+    // drift from what an absent flag produces.
+    const Config defaults;
+    std::uint64_t target_fps = defaults.target_fps;
+    std::uint64_t max_frames = defaults.max_frames;
+    std::uint64_t render_queue_capacity = static_cast<std::uint64_t>(defaults.command_capacity);
+    std::uint64_t command_budget = static_cast<std::uint64_t>(defaults.command_budget);
+    std::uint64_t event_queue_capacity = static_cast<std::uint64_t>(defaults.event_capacity);
+    std::uint64_t present_timeout_ms = defaults.present_timeout_ms;
     constexpr std::uint64_t kUint32Max = std::numeric_limits<std::uint32_t>::max();
     constexpr std::uint64_t kUint64Max = std::numeric_limits<std::uint64_t>::max();
     if (!ReadUnsignedFlag(args, "target_fps", kUint32Max, target_fps) ||
         !ReadUnsignedFlag(args, "max_frames", kUint32Max, max_frames) ||
         !ReadUnsignedFlag(args, "render_queue_capacity", kUint64Max, render_queue_capacity) ||
         !ReadUnsignedFlag(args, "command_budget", kUint64Max, command_budget) ||
-        !ReadUnsignedFlag(args, "event_queue_capacity", kUint64Max, event_queue_capacity)) {
+        !ReadUnsignedFlag(args, "event_queue_capacity", kUint64Max, event_queue_capacity) ||
+        !ReadUnsignedFlag(args, "present_timeout_ms", kUint32Max, present_timeout_ms)) {
       return 2;
     }
     parsed_config.target_fps = static_cast<std::uint32_t>(target_fps);
@@ -173,6 +186,7 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
     parsed_config.command_capacity = NarrowCapacity(render_queue_capacity);
     parsed_config.command_budget = NarrowCapacity(command_budget);
     parsed_config.event_capacity = NarrowCapacity(event_queue_capacity);
+    parsed_config.present_timeout_ms = static_cast<std::uint32_t>(present_timeout_ms);
     if (const std::optional<std::string> font_path = args.value("font_path")) {
       parsed_config.font_path = *font_path;
     }

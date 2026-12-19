@@ -63,7 +63,8 @@ auto ToTgfxRect(const Rect& rect) -> tgfx::Rect {
 // Adapts the test seam to the private platform interface. A regular fake never
 // gets a Tgfx window, so tests exercise Create failure and Close cleanup; a
 // render-ready fake lets Create succeed so BeginFrame can reach the
-// window-thread surface hook.
+// window-thread surface hook, and the fake window reports itself alive until
+// Close so a RenderThread loop can run frames through it.
 class TestPlatformWindowAdapter final : public detail::PlatformWindow {
  public:
   explicit TestPlatformWindowAdapter(std::unique_ptr<detail::TestPlatformWindow> window)
@@ -75,7 +76,9 @@ class TestPlatformWindowAdapter final : public detail::PlatformWindow {
 
   auto PollEvents(std::vector<detail::RawPointerEvent>& /*events*/,
                   std::vector<detail::RawKeyEvent>& /*keys*/) -> bool override {
-    return false;
+    // The fake has no native message loop. It stays alive until Close() so a
+    // render-ready fake can drive a real RenderThread for pacing/timeout tests.
+    return window_ != nullptr;
   }
 
   void Close() override {

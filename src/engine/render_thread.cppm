@@ -1,7 +1,8 @@
 // The render thread: owns the native window and Tgfx context, consumes frame
-// packets from the SPSC command queue, executes them through a coroutine task,
-// and publishes completion events. The UI thread synchronizes on a semaphore
-// released after each presented frame.
+// packets from the SPSC command queue, replays their commands, and publishes
+// completion events. The UI thread waits on a semaphore released after each
+// frame replay completes; that is a GPU-submit/replay barrier, not a display
+// presentation or vsync fence.
 export module lume.engine.render;
 
 import std;
@@ -111,10 +112,36 @@ class RenderThread {
   void Stop();
   // Waits for the render thread to finish and joins it. Call Stop() first.
   // Pumps the platform main loop while waiting so macOS teardown can complete.
+  //
+  // Contract: Wait() is unbounded. It has no timeout, no cancellation, and no
+  // in-process escape. Stop() only sets the stop flag and releases the frame
+  // semaphores; it cannot interrupt a render thread blocked inside a native
+  // window or graphics-driver call (a hung swap, fence, or GPU submit). If the
+  // render thread never returns from such a call, this wait (and the join that
+  // follows it) blocks indefinitely, and so do the RenderThread destructor and
+  // Application::Run teardown. A truly wedged driver therefore needs process
+  // termination or an external watchdog. Callers that cannot tolerate that
+  // must bound the work they submit to the render thread.
   void Wait();
 
-  // Blocks until the render thread presents one frame or the timeout expires.
+  // Blocks until the render thread has finished replaying and submitting the
+  // frame handed to Submit() (ownership returned and in_flight cleared), or
+  // until `timeout` expires. This is a replay-completion barrier, not a display
+  // or vsync fence: EndFrame flushes and submits GPU work without waiting for
+  // it to be presented on screen. A timeout of 0 checks without blocking.
+  // Returns false when the deadline expires or the render thread stops before
+  // completing the frame; it never reports a stop wake-up as a completed frame.
   auto WaitFrame(std::chrono::milliseconds timeout) -> bool;
+
+  // True when the render thread has begun replaying the frame numbered
+  // `frame_number` (Frame::number). Used to tell a stalled renderer that never
+  // consumed a submitted frame from one that consumed it but did not finish
+  // replaying within the deadline.
+  [[nodiscard]] auto HasStartedFrame(std::uint64_t frame_number) const noexcept -> bool;
+
+  // Frames whose replay and GPU submit completed (ownership returned). This
+  // counts replay completion, not on-screen presentation.
+  [[nodiscard]] auto FramesCompleted() const noexcept -> std::uint64_t;
 
   [[nodiscard]] auto TryPopEvent(EngineEvent& event) -> bool;
   [[nodiscard]] auto Running() const noexcept -> bool;

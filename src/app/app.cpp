@@ -209,9 +209,17 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     }
     PaintContext context(*frame);
     root->PaintTree(context);
-    if (frame->dropped_commands > 0 || frame->dropped_text_bytes > 0) {
+    const bool frame_had_drops = frame->dropped_commands > 0 || frame->dropped_text_bytes > 0;
+    if (frame_had_drops) {
+      dropped_commands_ += frame->dropped_commands;
+      dropped_text_bytes_ += frame->dropped_text_bytes;
+    }
+    if (drop_warning_limiter_.ShouldLog(frame->number, frame_had_drops)) {
       LOG(WARNING) << "frame " << frame->number << " dropped " << frame->dropped_commands
-                   << " commands and " << frame->dropped_text_bytes << " text bytes";
+                   << " commands and " << frame->dropped_text_bytes
+                   << " text bytes (including font_path bytes); further warnings are limited to "
+                      "one every "
+                   << DropWarningLimiter::kIntervalFrames << " dropped frames";
     }
 
     frame->MarkInFlight();
@@ -225,29 +233,68 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     }
     frame_governor_.RecordPainted(scene_generation);
 
-    // Frame synchronization: do not build frame N+1 until frame N has been
-    // presented by the render thread. Pump the platform main thread while
-    // waiting so Cocoa can service window creation and input on macOS.
-    bool presented = false;
-    for (int attempt = 0; attempt < 32; ++attempt) {
+    // Frame synchronization: do not build frame N+1 until the render thread has
+    // finished replaying frame N and returned ownership. WaitFrame is a replay
+    // barrier, not a display/vsync fence: EndFrame only flushes and submits GPU
+    // work. Pump the platform main thread while waiting so Cocoa can service
+    // window creation and input on macOS.
+    //
+    // The deadline comes from Config::present_timeout_ms. Zero waits without a
+    // deadline; a positive value fails closed when a frame Submit accepted
+    // neither completes nor loses the render thread in time. Submit returning
+    // false above is separate submit backpressure (the command ring is full or
+    // the engine is stopping): it is retried on the next tick and never
+    // consumes this presentation deadline.
+    const auto wait_started = std::chrono::steady_clock::now();
+    const auto present_timeout = std::chrono::milliseconds(config_->present_timeout_ms);
+    bool completed = false;
+    bool timed_out = false;
+    for (;;) {
       if (render_thread.WaitFrame(std::chrono::milliseconds(8))) {
-        presented = true;
+        completed = true;
         break;
       }
       NativeWindow::PumpMainThread();
       if (!render_thread.Running()) {
         break;
       }
+      if (present_timeout > std::chrono::milliseconds::zero() &&
+          std::chrono::steady_clock::now() - wait_started >= present_timeout) {
+        timed_out = true;
+        break;
+      }
     }
-    if (!presented) {
+    if (!completed) {
       if (!render_thread.Running()) {
         break;
       }
-      // The render thread still owns the submitted frame. Do not allocate a
-      // replacement frame: that breaks the one-frame-in-flight invariant and
-      // lets a stalled renderer balloon queued frames. Treat the miss as a
-      // fatal presentation timeout so the caller sees a bounded failure.
-      LOG(ERROR) << "render thread missed the frame presentation deadline";
+      if (!timed_out) {
+        // The wait loop only ends early when the thread stops or the deadline
+        // expires; fail closed rather than spin if that invariant ever breaks.
+        LOG(ERROR) << "render thread wait for frame " << frame->number
+                   << " ended without a completed frame";
+        stop_.store(true);
+        exit_code = 1;
+        break;
+      }
+      // The render thread is alive but still owns the submitted frame. Report
+      // whether it consumed the frame (replay/driver stall) or never began it
+      // (queue/thread stall). Do not allocate a replacement frame: that breaks
+      // the one-frame-in-flight invariant and lets a stalled renderer balloon
+      // queued frames. Treat the miss as a fatal presentation timeout so the
+      // caller sees a bounded failure (teardown still waits for the thread via
+      // RenderThread::Wait, whose unbounded contract is documented there).
+      if (render_thread.HasStartedFrame(frame->number)) {
+        LOG(ERROR) << "render thread began frame " << frame->number
+                   << " but did not finish replay within " << config_->present_timeout_ms
+                   << " ms; frame presentation deadline missed (raise present_timeout_ms or set "
+                      "it to 0 to wait indefinitely)";
+      } else {
+        LOG(ERROR) << "render thread did not begin frame " << frame->number << " within "
+                   << config_->present_timeout_ms
+                   << " ms; frame presentation deadline missed (raise present_timeout_ms or set "
+                      "it to 0 to wait indefinitely)";
+      }
       stop_.store(true);
       exit_code = 1;
       break;

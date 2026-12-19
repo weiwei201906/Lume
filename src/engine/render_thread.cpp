@@ -140,6 +140,8 @@ auto EngineEventChannel::Overflowed() const noexcept -> bool {
 }
 
 struct RenderThread::Impl {
+  static constexpr std::uint64_t kNoFrameStarted = std::numeric_limits<std::uint64_t>::max();
+
   explicit Impl(std::shared_ptr<const Config> config)
       : config(config == nullptr ? std::make_shared<const Config>() : std::move(config)),
         frames(this->config->command_capacity),
@@ -167,6 +169,14 @@ struct RenderThread::Impl {
   std::atomic<bool> running{false};
   std::atomic<bool> stop{false};
   std::atomic<bool> event_overflow{false};
+  // Frames accepted by Submit(). WaitFrame() compares this target with
+  // frames_presented so an already-completed frame, a stale semaphore permit,
+  // or a stop/fault wake-up cannot be mistaken for a completed frame.
+  std::atomic<std::uint64_t> frames_submitted{0};
+  // Frame number the render thread most recently began replaying, or
+  // kNoFrameStarted. Diagnostic only; used to report whether a timed-out frame
+  // was ever consumed.
+  std::atomic<std::uint64_t> started_frame{kNoFrameStarted};
   std::atomic<std::uint64_t> frames_presented{0};
   int last_width = 0;
   int last_height = 0;
@@ -309,6 +319,9 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
 
     std::shared_ptr<Frame> frame;
     if (frames.TryPop(frame)) {
+      // Publish the frame number before replay starts so the UI thread can tell
+      // "never consumed" from "consumed but not finished" on a deadline miss.
+      started_frame.store(frame->number, std::memory_order_release);
       RenderFrame(window, *frame);
       // Clear the in-flight claim before releasing the UI thread, so its next
       // BeginPass cannot race this marker.
@@ -360,6 +373,11 @@ void RenderThread::Wait() {
   if (impl_ == nullptr || !impl_->thread.joinable()) {
     return;
   }
+  // Unbounded by contract: see the declaration in render_thread.cppm. Stop()
+  // cannot interrupt a render thread blocked inside a native window or driver
+  // call, so this loop and the join below can wait forever on a wedged driver.
+  // There is no timeout or in-process escape; on macOS the platform main queue
+  // is pumped while the render thread tears the window down.
   // The render thread releases the native window before it clears Running().
   // On macOS that release marshals to the main thread, so the joining thread
   // keeps pumping the platform main queue instead of blocking in join(). The
@@ -395,6 +413,7 @@ auto RenderThread::Submit(std::shared_ptr<Frame> frame) -> bool {
   if (!impl_->frames.TryPush(std::move(frame))) {
     return false;
   }
+  impl_->frames_submitted.fetch_add(1, std::memory_order_release);
   impl_->frame_submitted.Release();
   return true;
 }
@@ -409,7 +428,40 @@ void RenderThread::Stop() {
 }
 
 auto RenderThread::WaitFrame(std::chrono::milliseconds timeout) -> bool {
-  return impl_->frame_presented.TryAcquireFor(timeout);
+  const std::uint64_t submitted = impl_->frames_submitted.load(std::memory_order_acquire);
+  // Wait for every submitted frame to complete; with nothing outstanding this
+  // waits for at least one completed frame instead of returning immediately.
+  const std::uint64_t target = std::max<std::uint64_t>(submitted, 1);
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  for (;;) {
+    // Completion may have happened before this call. Counter comparison also
+    // makes a stop/fault release (which completes no frame) return false.
+    if (impl_->frames_presented.load(std::memory_order_acquire) >= target) {
+      return true;
+    }
+    if (!impl_->running.load(std::memory_order_acquire)) {
+      return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline) {
+      return false;
+    }
+    auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+    if (remaining <= std::chrono::milliseconds::zero()) {
+      remaining = std::chrono::milliseconds(1);
+    }
+    // A wake-up only prompts a re-check of the counters and Running(): the
+    // semaphore carries no payload and Stop() releases it without a frame.
+    (void)impl_->frame_presented.TryAcquireFor(remaining);
+  }
+}
+
+auto RenderThread::HasStartedFrame(std::uint64_t frame_number) const noexcept -> bool {
+  return impl_ != nullptr && impl_->started_frame.load(std::memory_order_acquire) == frame_number;
+}
+
+auto RenderThread::FramesCompleted() const noexcept -> std::uint64_t {
+  return impl_ == nullptr ? 0 : impl_->frames_presented.load(std::memory_order_acquire);
 }
 
 auto RenderThread::TryPopEvent(EngineEvent& event) -> bool {

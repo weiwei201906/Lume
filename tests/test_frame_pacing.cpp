@@ -349,6 +349,42 @@ LUME_TEST(application_counters_start_at_zero) {
   const lume::Application application(std::make_shared<const lume::Config>());
   LUME_CHECK_EQ(application.SubmittedFrames(), std::uint64_t{0});
   LUME_CHECK_EQ(application.SkippedFrames(), std::uint64_t{0});
+  LUME_CHECK_EQ(application.DroppedCommands(), std::uint64_t{0});
+  LUME_CHECK_EQ(application.DroppedTextBytes(), std::uint64_t{0});
+  LUME_CHECK_EQ(application.DropWarnings(), std::uint64_t{0});
+}
+
+LUME_TEST(drop_warning_limiter_logs_first_then_every_interval) {
+  LUME_CHECK_EQ(lume::DropWarningLimiter::kIntervalFrames, std::uint64_t{60});
+  lume::DropWarningLimiter limiter;
+  // A clean frame never logs and does not start the interval.
+  LUME_CHECK(!limiter.ShouldLog(0, false));
+  LUME_CHECK_EQ(limiter.Warnings(), std::uint64_t{0});
+
+  // A frame with drops is logged the first time it is seen, then at most once
+  // per 60 frames that also have drops.
+  int logged = 0;
+  for (std::uint64_t frame = 0; frame <= 200; ++frame) {
+    if (limiter.ShouldLog(frame, true)) {
+      ++logged;
+    }
+  }
+  LUME_CHECK_EQ(logged, 4);  // frames 0, 60, 120, 180
+  LUME_CHECK_EQ(limiter.Warnings(), std::uint64_t{4});
+  LUME_CHECK_EQ(limiter.Suppressed(), std::uint64_t{197});
+
+  // The first drop is logged even when it comes late; clean frames in between
+  // neither log nor reset the interval.
+  lume::DropWarningLimiter sparse;
+  LUME_CHECK(!sparse.ShouldLog(0, false));
+  LUME_CHECK(sparse.ShouldLog(10, true));
+  LUME_CHECK(!sparse.ShouldLog(11, false));
+  LUME_CHECK(!sparse.ShouldLog(69, true));
+  LUME_CHECK(sparse.ShouldLog(70, true));
+  LUME_CHECK(!sparse.ShouldLog(71, true));
+  LUME_CHECK(sparse.ShouldLog(130, true));
+  LUME_CHECK_EQ(sparse.Warnings(), std::uint64_t{3});
+  LUME_CHECK_EQ(sparse.Suppressed(), std::uint64_t{2});  // frames 69 and 71
 }
 
 }  // namespace

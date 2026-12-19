@@ -67,6 +67,50 @@ class FrameGovernor {
   bool force_frame_ = false;
 };
 
+// Rate-limits the per-frame "dropped commands / dropped text bytes" warning so
+// a scene that overflows every frame cannot flood the log. The first frame with
+// drops is always logged; after that, a warning is emitted at most once every
+// kIntervalFrames painted frames that actually dropped something. Frames
+// without drops neither log nor advance the interval. Application uses one
+// limiter across a run; tests can drive it directly.
+class DropWarningLimiter {
+ public:
+  // One warning per second at 60 fps.
+  static constexpr std::uint64_t kIntervalFrames = 60;
+
+  // Returns true when the drops in `frame_number` should be logged. Call once
+  // per painted frame; `had_drops` is false for a clean frame.
+  [[nodiscard]] auto ShouldLog(std::uint64_t frame_number, bool had_drops) noexcept -> bool {
+    if (!had_drops) {
+      return false;
+    }
+    if (warned_ && frame_number >= last_warned_frame_ &&
+        frame_number - last_warned_frame_ < kIntervalFrames) {
+      ++suppressed_;
+      return false;
+    }
+    warned_ = true;
+    last_warned_frame_ = frame_number;
+    ++warnings_;
+    return true;
+  }
+
+  [[nodiscard]] auto Warnings() const noexcept -> std::uint64_t {
+    return warnings_;
+  }
+
+  // Frames with drops whose warning was suppressed by the interval.
+  [[nodiscard]] auto Suppressed() const noexcept -> std::uint64_t {
+    return suppressed_;
+  }
+
+ private:
+  std::uint64_t last_warned_frame_ = 0;
+  std::uint64_t warnings_ = 0;
+  std::uint64_t suppressed_ = 0;
+  bool warned_ = false;
+};
+
 class Application {
  public:
   explicit Application(std::shared_ptr<const Config> config = nullptr);
@@ -93,6 +137,23 @@ class Application {
     return frame_governor_.SkippedFrames();
   }
 
+  // Cumulative command and text/font-path bytes dropped by painted frames of
+  // this Application (sum of the per-frame Frame counters). Exposed for tests
+  // and telemetry; they are not reset between Run() calls.
+  [[nodiscard]] auto DroppedCommands() const noexcept -> std::uint64_t {
+    return dropped_commands_;
+  }
+
+  [[nodiscard]] auto DroppedTextBytes() const noexcept -> std::uint64_t {
+    return dropped_text_bytes_;
+  }
+
+  // Warnings actually emitted, and frames with drops suppressed by the rate
+  // limiter (see DropWarningLimiter).
+  [[nodiscard]] auto DropWarnings() const noexcept -> std::uint64_t {
+    return drop_warning_limiter_.Warnings();
+  }
+
  private:
   std::shared_ptr<const Config> config_;
   // Owns focus, click target, pointer capture, and pointer/key routing for the
@@ -101,6 +162,9 @@ class Application {
   AnimationScheduler animations_;
   CoroutineScheduler coroutines_;
   FrameGovernor frame_governor_;
+  DropWarningLimiter drop_warning_limiter_;
+  std::uint64_t dropped_commands_ = 0;
+  std::uint64_t dropped_text_bytes_ = 0;
   std::atomic<bool> stop_{false};
   bool running_ = false;
 };
