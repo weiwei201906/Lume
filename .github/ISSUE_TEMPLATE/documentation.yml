@@ -1,0 +1,75 @@
+name: Documentation issue
+description: Report missing, stale, contradictory, or incorrect documentation.
+title: "[Docs]: "
+labels: ["documentation", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for README, docs/, release notes, comments that define a
+        contract, and contributor documentation. For a code defect use the bug
+        template.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-flight checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I checked whether the source or tests contradict the document.
+          required: true
+
+  - type: dropdown
+    id: page
+    attributes:
+      label: Document
+      options:
+        - README.md
+        - CONTRIBUTING.md
+        - docs/architecture.md
+        - docs/widgets.md
+        - docs/packaging.md
+        - docs/backends.md
+        - docs/coroutines.md
+        - docs/audit-2026-12-05.md
+        - Release notes or CHANGELOG.md
+        - Source comments or API docs
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: Location
+      description: File path and heading, line, or section.
+      placeholder: "docs/widgets.md, TextField callbacks section"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or missing?
+      description: Quote the stale claim or describe the gap, and cite the source/test that disagrees.
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested correction
+      description: Proposed wording, example, or missing section.
+      render: markdown
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Related issues, release notes, or screenshots.
+    validations:
+      required: false

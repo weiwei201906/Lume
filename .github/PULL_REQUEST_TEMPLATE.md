@@ -10,14 +10,14 @@
 
 <!-- Exact commands and results, not just "tests pass". -->
 
+- [ ] `./scripts/check.sh --fast` (version, ASCII, formatting)
 - [ ] `mcpp build`
 - [ ] `mcpp test`
 - [ ] `./scripts/bench.sh` (release budgets; required for hot-path changes)
-- [ ] `./scripts/format.sh --check`
-- [ ] `./scripts/check-ascii.sh`
-- [ ] `./scripts/tidy.sh`
+- [ ] `./scripts/check.sh --tidy` (clang-tidy; see `CONTRIBUTING.md` for prerequisites)
+- [ ] `./scripts/check.sh --package` (required when touching packaging, `build.mcpp`, or the public API; clean tree)
 - [ ] `./scripts/check-version.sh` (required when touching version metadata)
-- [ ] `./scripts/check-package.sh` (required when touching packaging, `build.mcpp`, or the public API)
+- [ ] `./scripts/check.sh --sandbox` (post-merge public-package check, when applicable)
 - [ ] Backend smoke run, when the change touches the embedder or renderer
 
 ## Checklist

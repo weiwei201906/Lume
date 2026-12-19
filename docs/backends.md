@@ -6,7 +6,9 @@ The backend is recorded in `lume_backend.txt` in the selected install tree, whic
 `build.mcpp` selects `thirdparty/_install-windows` on Windows when that tree
 exists; otherwise it uses `thirdparty/_install`, unless `LUME_INSTALL_DIR`
 overrides the prefix. `LUME_BACKEND` configures the native stack; it does not
-configure the Lume module build.
+configure the Lume module build. An absent or empty marker means OpenGL; an
+unknown non-empty marker is a build error naming the allowed values (opengl,
+vulkan, d3d12, metal) instead of silently selecting OpenGL.
 
 ## Support matrix
 
@@ -36,11 +38,14 @@ on two platforms:
   runs the tests, and enforces the release benchmark budgets headlessly. The
   Windows job does not run the lint, tidy, or package-consumer steps.
 
-The CD `package-windows` job builds the Windows MinGW/OpenGL payload with the
-mcpp MinGW GCC 16.2 toolchain and uploads it for the release archive, where it
-is stored as `thirdparty/_install-windows`. The release job downloads that
-artifact before `package-release.sh` packs both native trees. The Linux release
-payload is the preflight Linux OpenGL tree in `thirdparty/_install`.
+The reusable build matrix (`.github/workflows/build.yml`) runs Linux and
+Windows from one definition, used by both CI and CD. Its Windows/MinGW leg
+builds the native stack with the mcpp MinGW GCC 16.2 toolchain (OpenGL, MinGW
+Makefiles), builds Lume, runs the tests and budgets, and uploads its
+`thirdparty/_install` tree as `lume-windows-payload` for the release archive,
+where it is stored as `thirdparty/_install-windows`. A Windows failure blocks a
+tag release. The Linux leg also runs `check-package.sh`; its OpenGL tree is
+`thirdparty/_install`.
 
 There is no macOS CI job. The macOS job was removed because the pinned Tgfx
 revision trips Apple Clang's `-Werror` on FreeType pointer signedness, and the

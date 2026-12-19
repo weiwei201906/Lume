@@ -1,0 +1,123 @@
+name: Performance issue
+description: Report a slow path, allocation, memory growth, or benchmark regression.
+title: "[Performance]: "
+labels: ["performance", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for measurable performance problems. For a functional
+        crash or wrong result use the bug template. Include a baseline number
+        whenever possible; "feels slow" is hard to triage.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-flight checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I reproduced this on the current `main` or a release tag.
+          required: true
+        - label: I included the benchmark or frame/alloc counters that show the cost.
+          required: true
+
+  - type: textarea
+    id: workload
+    attributes:
+      label: Workload and reproduction
+      description: What runs, how large is the tree, and how is it driven?
+      placeholder: |
+        10k-widget tree, one leaf changes per tick, 60 FPS cap...
+        Reproduce with `./scripts/bench.sh` or a minimal app.
+      render: bash
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Widget build or state rebuild
+        - Layout / dirty propagation
+        - Paint recording or PaintTree
+        - Frame encode / replay / command buffer
+        - Render thread or frame pacing
+        - Text metrics, shaping, or caches
+        - Input routing or gesture dispatch
+        - Fonts or typeface loading
+        - Native build / CI / packaging
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: input
+    id: observed
+    attributes:
+      label: Observed value
+      description: Number and unit, with profile (dev/release) and hardware if relevant.
+      placeholder: "widget_leaf_dirty_layout = 3.0 ms (release, 4-core laptop)"
+    validations:
+      required: true
+
+  - type: input
+    id: expected
+    attributes:
+      label: Expected or target value
+      description: Budget from docs/architecture.md, previous version, or comparison.
+      placeholder: "budget <= 5 ms; previously 1.5 ms in v0.1.8"
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Benchmark output, allocation counts, profile snippets, or regression window.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Lume version or commit
+      placeholder: v0.1.8 / af99226
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Multiple
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Renderer backend
+      options:
+        - OpenGL
+        - Vulkan
+        - D3D12
+        - Metal
+        - Not applicable (CPU/build path)
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested direction or acceptance criteria
+      description: Optional. What would make this issue resolved, and how should it be measured?
+      placeholder: "Avoid a full frame for unhandled moves; test 300 idle moves -> 0 submitted frames."
+    validations:
+      required: false

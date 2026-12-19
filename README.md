@@ -188,7 +188,13 @@ On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 ./scripts/check-ascii.sh        # ASCII-only gate
 ./scripts/check-version.sh      # version metadata gate
 ./scripts/bench.sh              # performance budget gate (release profile)
+./scripts/check.sh --all        # local preflight for all gates
 ```
+
+`scripts/check.sh --fast`, `--tidy`, `--package`, and `--all` wrap the gates
+above; `--tidy` generates the gflags/glog headers a fresh checkout needs.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and when to run which
+gate.
 
 Run the package consumer check (requires a clean working tree; builds the
 library, runs `mcpp publish --dry-run`, verifies the SHA-256 independently, and
@@ -291,24 +297,25 @@ The project version is declared once in `mcpp.toml` and exposed at runtime as
 `lume::kLumeVersion`; gflags' `--version` and the glog startup banner use the
 same value. Pushing a `v*` tag runs
 [.github/workflows/cd.yml](.github/workflows/cd.yml). A `preflight` job must
-pass first: version consistency (`scripts/check-version.sh`), ASCII, formatting,
-clang-tidy, the native Linux build, tests, release benchmarks, and the package
-consumer check. A `package-windows` job then builds the Windows MinGW/OpenGL
-payload with the mcpp MinGW GCC 16.2 toolchain and uploads it; the release job
-needs both jobs. It requires `docs/release-notes/v<version>.md` (there is no
-CHANGELOG fallback), builds the Linux stack, downloads the Windows payload into
-`thirdparty/_install-windows`, repacks the source archive with both OpenGL
-payloads, and publishes namespaced assets: `weiwei201906.lume-<version>.tar.gz`,
-`weiwei201906.lume.lua`, and `SHA256SUMS`. The archive carries Linux and Windows
-OpenGL payloads; Windows consumers need no `LUME_INSTALL_DIR`, while macOS still
-needs its own native tree. The Form A descriptor is prepared for publication in
+pass first: version consistency, ASCII, formatting, and clang-tidy
+(`scripts/check.sh --tidy`). A reusable Linux+Windows build workflow then runs
+the native builds, tests, release benchmarks, and the Linux package consumer
+check; a Windows failure stops the release. Its Windows leg uploads the MinGW
+OpenGL payload. The release job needs both preflight and the build matrix,
+requires `docs/release-notes/v<version>.md` (there is no CHANGELOG fallback),
+downloads the Windows payload into `thirdparty/_install-windows`, repacks the
+source archive with both OpenGL payloads, and publishes namespaced assets:
+`weiwei201906.lume-<version>.tar.gz`, `weiwei201906.lume.lua`, and
+`SHA256SUMS`. The archive carries Linux and Windows OpenGL payloads; Windows
+consumers need no `LUME_INSTALL_DIR`, while macOS still needs its own native
+tree. The Form A descriptor is prepared for publication in
 [`mcpp-index`](https://github.com/mcpplibs/mcpp-index) under the package identity
 `weiwei201906.lume`; `scripts/check-package.sh` independently verifies the
-tarball digest and fails closed during preflight. Release notes are required and
-are used as the GitHub release body. After the matching mcpp-index PR is
-merged, run the `sandbox-consistency` workflow (or push to main) to verify the
-public package in an isolated mcpp home; a version not yet in the index is
-reported as SKIP, not as a pass.
+tarball digest and fails closed during the Linux build leg. Release notes are
+required and are used as the GitHub release body. After the matching mcpp-index
+PR is merged, run the `sandbox-consistency` workflow (or push to main) to
+verify the public package in an isolated mcpp home; a version not yet in the
+index is reported as SKIP, not as a pass.
 
 ## License
 

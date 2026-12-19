@@ -1,6 +1,6 @@
 # Lume Architecture
 
-Status: current implementation for v0.1.7. This document is normative for the
+Status: current implementation for v0.1.8. This document is normative for the
 layout, threading, ownership, and data-flow rules. Code that violates an
 invariant here is a bug even if it compiles. Design ideas that are not
 implemented are collected in section 19; they are not part of the contract.
@@ -276,7 +276,8 @@ Widget
 `StatefulWidget` owns a `StateBase` and creates it at mount time.
 
 - A build pass is scheduled by `MarkNeedsBuild`/`SetState`, coalesced in the
-  tree's dirty deque, and run by `WidgetTree::Build()`. `SetState` during a
+  tree's dirty deque with an O(1) per-widget queued marker, and run by
+  `WidgetTree::Build()`. `SetState` during a
   build defers to the next pass instead of recursing. One pass runs at most
   1024 builds; remaining dirty widgets stay queued.
 - `BuildableWidget` owns its built child (also a normal child in `children_`).
@@ -326,7 +327,9 @@ render thread.
 1. **Drain** - pop engine events until empty. Apply resize, pointer, and key
    events. Coalesce consecutive pointer moves so at most one move per pointer is
    applied per drain; flush a pending move before down/up so ordering is kept.
-   Input and resize request a frame. `kError` is logged and stops the loop
+   Down/up and resize request a frame; a move requests one only when a handler
+   consumed it or the scene generation changed, so hovering over a static tree
+   does not force a full frame. `kError` is logged and stops the loop
    (exit code 1); `kStopped` stops the loop.
 2. **Tick animations** - `AnimationScheduler::Tick(delta)` advances running
    controllers and reports whether any advanced.
@@ -711,7 +714,9 @@ fallback chain can be added without changing the widget API.
   the default face. A failed path is remembered and falls back to the default
   face (or deterministic fallback metrics when no default exists).
 - The metrics cache is bounded: 4096 entries, 128 KiB of retained key bytes, and
-  at most 4096 text bytes per entry. Overflow clears the cache wholesale. A
+  at most 4096 text bytes per entry. Overflow evicts older entries incrementally
+  (two-generation probation/protected with a small ghost history) until both the
+  entry and byte limits hold; hot entries survive a rotating extra label. A
   text run longer than the limit is measured without being cached.
 - The embedder caches one typeface per requested path, including failed paths,
   and shaped `TextBlob`s keyed by resolved typeface key, pixel size, and text.
@@ -842,9 +847,12 @@ return app.Run(root);
   `build.mcpp` uses `<thirdparty>/_install-windows` when it exists and falls
   back to `<thirdparty>/_install`; on other platforms it uses
   `<thirdparty>/_install`. An explicit `LUME_INSTALL_DIR` overrides the Windows
-  `_install-windows` selection. If `<install>/lib` is missing, `build.mcpp`
-  emits a warning and contributes nothing. The backend is read from
-  `<install>/lume_backend.txt` in the selected tree; `LUME_BACKEND` configures
+  `_install-windows` selection. If `<install>/lib` is missing, `build.mcpp` exits
+  nonzero with an error naming the missing tree, how to build it, and the
+  `LUME_INSTALL_DIR`/`LUME_THIRDPARTY_DIR` overrides. The backend is read from
+  `<install>/lume_backend.txt` in the selected tree; an absent or empty marker
+  means OpenGL, while an unknown non-empty marker is an error naming the allowed
+  values (`opengl`, `vulkan`, `d3d12`, `metal`). `LUME_BACKEND` configures
   the native stack only.
 - Taitank sources are compiled directly into the Lume library: `build.mcpp`
   uses `<thirdparty>/taitank/src` when present, else `<package>/taitank-src`
@@ -912,14 +920,16 @@ Coverage:
 
 CI jobs in `.github/workflows/ci.yml`:
 
-- **lint** - `check-version.sh`, `check-ascii.sh`, `format.sh --check`.
-- **tidy** - generates gflags/glog headers and runs `tidy.sh` with the Linux
-  adapter headers installed.
-- **build** - Linux native thirdparty, build, tests, release benchmark budgets,
-  and `check-package.sh`.
-- **windows** - MSYS2 MINGW64: native thirdparty (MinGW/OpenGL), build, tests,
-  and release benchmark budgets. The Windows job does not run the lint, tidy,
-  or package-consumer steps.
+- **lint** - `scripts/check.sh --fast` (version metadata, ASCII, formatting).
+- **tidy** - `scripts/check.sh --tidy`: generated gflags/glog headers, then
+  `tidy.sh` with a bounded worker pool (`LUME_TIDY_JOBS=4` in CI) and the
+  Linux adapter headers installed; per-TU logs are uploaded on failure.
+- **build** - calls the reusable `.github/workflows/build.yml` matrix: Linux
+  and Windows each build native thirdparty, build Lume, run tests and release
+  benchmark budgets; Linux also runs `check-package.sh`. The Windows leg
+  uploads its native install tree when CD requests it. Thirdparty installs are
+  cached by OS, backend, compiler/CMake versions, scripts, and pinned
+  submodule commits.
 - **sandbox-consistency (linux, windows)** - post-merge public-package gate on
   pushes to main, `v*` tags, and `workflow_dispatch`: `check-sandbox.sh` in a
   fresh mcpp home. It is deliberately not part of PR CI or CD preflight, because
@@ -929,14 +939,15 @@ CI jobs in `.github/workflows/ci.yml`:
   CI; see [backends.md](backends.md).
 
 `.github/workflows/cd.yml` runs a `preflight` job on the release tag (version
-check, ASCII, format, tidy, native build, tests, budgets, package/consumer
-check). A `package-windows` job (needs preflight) builds the Windows
-MinGW/OpenGL payload with the mcpp MinGW GCC 16.2 toolchain and uploads it as
-the `lume-windows-payload` artifact. The `release` job (needs preflight and
-package-windows) downloads that artifact into `thirdparty/_install-windows`,
-requires `docs/release-notes/v<version>.md`, repacks the archive with both
-OpenGL payloads, emits the Form A descriptor, checks the SHA-256, and publishes
-the namespaced assets. Details are in [packaging.md](packaging.md).
+check, ASCII, format, tidy via `check.sh --tidy`). A `build` job (needs
+preflight) calls the same reusable Linux+Windows matrix, so a tag release is
+gated on the Windows Lume build and tests as well as Linux; its Windows leg
+uploads `lume-windows-payload` and Linux runs the package/consumer check. The
+`release` job (needs preflight and build) downloads the Windows payload into
+`thirdparty/_install-windows`, requires `docs/release-notes/v<version>.md`,
+repacks the archive with both OpenGL payloads, emits the Form A descriptor,
+checks the SHA-256, and publishes the namespaced assets. Details are in
+[packaging.md](packaging.md).
 
 ## 17. Performance budgets
 
@@ -974,7 +985,9 @@ Steady-state means the unchanged-tree frame path: the idle layout fast path and
 paint into a reused `Frame`. A dirty relayout is allowed to allocate inside
 Taitank; its count is printed for tracking and is not a budget. The allocation
 counts are comparable in both build profiles, so the zero-allocation checks
-apply even in a dev build.
+apply even in a dev build. An unavailable allocation counter is a failure, not
+a pass: zero-allocation rows report pass only when the counter is active and
+observed zero.
 
 The frame encode, Taitank layout, coroutine resume, widget, and text rows are
 enforced by `tests/test_bench_frame.cpp`, `tests/test_bench_layout.cpp`,
@@ -1030,7 +1043,7 @@ release-profile measurement exceeds the gated budget.
 ## 19. Planned design (not implemented)
 
 The following ideas are retained for future work. They are not part of the
-v0.1.7 contract and the current code does not contain them.
+v0.1.8 contract and the current code does not contain them.
 
 - **ElementTree, Element, RenderObject, and BuildContext.** A future
   declarative layer could separate a retained element tree (with build
@@ -1070,7 +1083,7 @@ v0.1.7 contract and the current code does not contain them.
 
 ## 20. Roadmap
 
-Completed through v0.1.7:
+Completed through v0.1.8:
 
 1. Foundation: core types, SPSC ring, semaphore, Task and scheduler, state
    machine.

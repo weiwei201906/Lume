@@ -430,10 +430,13 @@ Font selection rules:
   default face. A path that fails to load is remembered and falls back to the
   default face, or to deterministic fallback metrics when no default exists.
 - The metrics cache is bounded (4096 entries, 128 KiB of key bytes, 4096 text
-  bytes per entry); overflow clears it. The embedder caches one typeface per
+  bytes per entry); overflow evicts older entries incrementally (two-generation
+  probation/protected with a small ghost history), so hot entries survive a
+  rotating extra label. The embedder caches one typeface per
   path (including failures) and shaped text blobs keyed by resolved typeface
   key, pixel size, and text (256 entries, 128 KiB of key bytes, 4096 text bytes
-  per run). Long runs are shaped but not retained.
+  per run) with the same bounded incremental eviction. Long runs are shaped but
+  not retained.
 - Font sizes are physical pixels. A valid size is finite and within
   `[1, 4096]`; invalid sizes use deterministic fallback metrics in layout and
   are skipped by the embedder when drawing; they are not cached.

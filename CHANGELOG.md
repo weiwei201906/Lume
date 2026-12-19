@@ -17,12 +17,31 @@ All notable changes to Lume are documented here. The format follows
 - Create the macOS Tgfx surface through a synchronous main-thread platform
   hook; window and surface creation both run on AppKit's main thread.
 
+### Performance and CI
+
+- Unhandled pointer moves no longer force a full frame.
+- Text-blob and font-metrics caches evict incrementally instead of clearing.
+- Build deduplication is O(1) and captured pointer dispatch avoids per-event
+  vector allocations for common depths.
+- `scripts/tidy.sh` uses a bounded worker pool and reports per-TU wall time;
+  thirdparty includes use `-isystem`.
+- CI/CD share a reusable Linux+Windows build workflow; releases depend on
+  Windows build/tests, and the Windows payload comes from that matrix.
+- Thirdparty builds use available parallelism and a keyed install-tree cache.
+- Add `scripts/check.sh` local preflight and `CONTRIBUTING.md`.
+- Remove dead `BuildChain` fallback and `RetainCocoaObject`; make missing
+  install trees, unknown backend markers, stale release archives, and an
+  unavailable allocation counter fail closed.
+- Add issue forms for performance, developer experience, documentation, and
+  questions; improve the bug/feature forms and triage label.
+
 ### CI
 
 - Add a `sandbox-consistency` job (Linux and Windows) that runs the published
   package in an isolated mcpp home, checks `mcpp self doctor`, verifies the
   public descriptor and release asset SHA-256, and builds/runs a fresh consumer.
 - Add `workflow_dispatch` and document the post-merge SKIP behavior.
+
 ## [0.1.7] - 2026-12-19
 
 ### Fixed

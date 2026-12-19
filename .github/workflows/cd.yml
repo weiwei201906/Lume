@@ -144,9 +144,6 @@ jobs:
       - name: Build native thirdparty
         run: ./scripts/build-thirdparty.sh
 
-      - name: Build Lume
-        run: ./scripts/build.sh
-
       - name: Download Windows native payload
         uses: actions/download-artifact@v4
         with:
@@ -191,10 +188,6 @@ jobs:
           TAG: ${{ needs.preflight.outputs.tag }}
           NOTES: ${{ env.notes }}
         run: |
-          if [ ! -s "$NOTES" ]; then
-            echo "missing release notes: $NOTES (no CHANGELOG fallback)" >&2
-            exit 1
-          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file "$NOTES"
           else

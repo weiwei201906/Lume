@@ -1,0 +1,94 @@
+name: Developer experience / build / CI
+description: Report friction in building, testing, linting, packaging, CI, or releasing Lume.
+title: "[DevEx]: "
+labels: ["developer-experience", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for the development workflow: scripts, toolchains, tests,
+        clang-tidy/format, CI jobs, mcpp packaging, release gates, or contributor
+        docs. For a wrong library result use the bug template.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-flight checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I read CONTRIBUTING.md and the relevant docs/ page.
+          required: true
+        - label: I removed private paths, tokens, and secrets from pasted output.
+          required: true
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - Local build or bootstrap
+        - Tests or benchmark harness
+        - clang-tidy / clang-format / lint gates
+        - CI workflow or job speed
+        - Multi-platform build / matrix
+        - mcpp packaging or consumer check
+        - Release / version process
+        - Scripts or developer commands
+        - Contributor documentation
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard, slow, or error-prone, and who is affected?
+      placeholder: "Running ./scripts/tidy.sh takes 27 minutes because test TUs run serially..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction or evidence
+      description: Exact commands, OS/tool versions, timings, or workflow run links.
+      render: bash
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: The smallest change that fixes the friction.
+      placeholder: "Run independent clang-tidy TUs in a bounded worker pool..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How will we know this is fixed? Include a measurable target where possible.
+      placeholder: "Median tidy step <= 10 min on ubuntu-latest; every TU still runs."
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, shell, compiler/mcpp version, backend, and whether this is CI or local.
+      placeholder: "Ubuntu 24.04, GCC 16.2, mcpp 2026.10.24.1, CI ubuntu-latest"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Related issues, workflow links, or constraints.
+    validations:
+      required: false

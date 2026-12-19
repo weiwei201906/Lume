@@ -1,0 +1,65 @@
+name: Question or usage help
+description: Ask how to build, use, extend, or package Lume.
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask usage questions here. If you have a concrete defect, use the bug
+        template; if you want a new capability, use the feature template.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-flight checklist
+      options:
+        - label: I searched existing issues and discussions.
+          required: true
+        - label: I read the relevant docs/ page (architecture, widgets, packaging, backends, or contrib).
+          required: true
+        - label: I can describe the goal and the smallest code or command that shows it.
+          required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do, and where are you stuck?
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Commands, manifests, code, and docs you already checked.
+      render: bash
+    validations:
+      required: true
+
+  - type: textarea
+    id: code
+    attributes:
+      label: Minimal code or manifest
+      description: A small snippet that shows the setup; remove secrets.
+      render: cpp
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, compiler, mcpp version, Lume version, backend.
+      placeholder: "Windows 11, GCC 16.2, mcpp 2026.10.24.1, v0.1.8, OpenGL"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Links, logs, or related issues.
+    validations:
+      required: false
