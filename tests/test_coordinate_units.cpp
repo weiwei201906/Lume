@@ -1,21 +1,24 @@
-// The v0.1 coordinate-unit contract: widget and layout coordinates are
-// physical device pixels (docs/architecture.md section 11). There is no
-// logical-DIP layer and no implicit scale factor at the widget or layout
-// boundary, so a device-pixel viewport must lay out and hit-test with exactly
-// those numbers.
+// The coordinate-unit contract at the widget boundary: widget, layout, pointer,
+// and font-size values are logical DIPs (96 DPI units; docs/architecture.md
+// section 11). There is no implicit DPI scale inside the widget or layout
+// layer, so a logical viewport lays out and hit-tests with exactly those
+// numbers. The embedder maps logical DIPs to the physical surface, converts
+// physical platform pointers to logical DIPs, and scales paint; the 100%,
+// 150%, and 200% mapping is covered by tests/test_dpi_scaling.cpp.
 import std;
 import lume;
 
 namespace {
 
-auto TestLayoutConsumesDevicePixels() -> bool {
+auto TestLayoutConsumesLogicalDips() -> bool {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(1'280.0F);
   root->SetHeight(720.0F);
   root->SetAlignItems(lume::AlignItems::kStart);
 
   auto child = std::make_shared<lume::Widget>();
-  // 320 device pixels. A hidden 2x DIP scale would turn this into 640.
+  // 320 logical DIPs. A hidden widget-level 2x scale would turn this into 640;
+  // DPI scaling belongs to the embedder, not to layout.
   child->SetWidth(320.0F);
   child->SetHeight(200.0F);
   root->AddChild(child);
@@ -31,7 +34,7 @@ auto TestLayoutConsumesDevicePixels() -> bool {
          child_bounds.Height() == 200.0F;
 }
 
-auto TestHitTestingUsesDevicePixels() -> bool {
+auto TestHitTestingUsesLogicalDips() -> bool {
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(1'280.0F);
   root->SetHeight(720.0F);
@@ -43,8 +46,9 @@ auto TestHitTestingUsesDevicePixels() -> bool {
   root->AddChild(child);
   root->Layout(1'280.0F, 720.0F);
 
-  // Pointer coordinates are consumed in the same device-pixel space as layout:
-  // no scale factor is applied before the hit test.
+  // Pointer coordinates reach hit testing in the same logical space as layout:
+  // the embedder applies the DPI conversion before dispatch, and no scale
+  // factor is applied again here.
   if (root->HitTest({100.0F, 50.0F}) != child) {
     return false;
   }
@@ -57,7 +61,7 @@ auto TestHitTestingUsesDevicePixels() -> bool {
 }  // namespace
 
 auto main() -> int {
-  if (!TestLayoutConsumesDevicePixels() || !TestHitTestingUsesDevicePixels()) {
+  if (!TestLayoutConsumesLogicalDips() || !TestHitTestingUsesLogicalDips()) {
     return 1;
   }
   std::println("test_coordinate_units: ok");

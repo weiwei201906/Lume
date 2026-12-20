@@ -51,11 +51,13 @@ class FontMetrics {
 
   [[nodiscard]] auto IsLoaded() const noexcept -> bool;
 
-  // Measures one line with the default face. The result is in physical pixels.
+  // Measures one line with the default face. The result is in logical DIPs
+  // (96 DPI units), the same space as layout and the requested font size; the
+  // embedder's canvas DPI scale maps it to physical pixels when painting.
   // Advances follow the embedder's Tgfx text model: one glyph advance per code
   // point, no kerning or ligature substitution, and half the font size for an
   // unmapped code point. The requested float size is used without truncation,
-  // matching the size the embedder shapes at.
+  // matching the logical size the embedder shapes at.
   [[nodiscard]] auto Measure(std::string_view text, float font_size) -> TextMetrics;
 
   // Measures one line with an explicit font path. An empty path selects the

@@ -74,11 +74,15 @@ class TestPlatformWindowAdapter final : public detail::PlatformWindow {
     return window_ != nullptr && window_->Create(width, height, title);
   }
 
-  auto PollEvents(std::vector<detail::RawPointerEvent>& /*events*/,
-                  std::vector<detail::RawKeyEvent>& /*keys*/) -> bool override {
-    // The fake has no native message loop. It stays alive until Close() so a
-    // render-ready fake can drive a real RenderThread for pacing/timeout tests.
-    return window_ != nullptr;
+  auto PollEvents(std::vector<detail::RawPointerEvent>& events,
+                  std::vector<detail::RawKeyEvent>& keys) -> bool override {
+    // The fake drives its own event queue and alive state. Without a fake
+    // window the adapter is dead, matching the real adapters' closed state.
+    return window_ != nullptr && window_->PollEvents(events, keys);
+  }
+
+  [[nodiscard]] auto DpiScale() const -> float override {
+    return window_ == nullptr ? 1.0F : window_->DpiScale();
   }
 
   void Close() override {
@@ -138,6 +142,11 @@ struct NativeWindow::Impl {
   tgfx::Paint paint;
   int surface_width = 0;
   int surface_height = 0;
+  // Canvas scale state for the current frame. BeginFrame saves the canvas and
+  // applies DpiScale() so logical DIP paint commands rasterize at physical
+  // resolution; EndFrame restores to the save count captured before that save.
+  int frame_save_count = 0;
+  bool frame_scaled = false;
 
   // Release steps used by detail::CloseNativeWindowInOrder. Each step is
   // idempotent so Close() can run on a failed or already closed window.
@@ -270,12 +279,15 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<Key
   const bool alive = impl_->platform->PollEvents(impl_->raw_pointer_events, impl_->raw_key_events);
   events.clear();
   keys.clear();
+  // Platform adapters report physical client pixels. Widgets hit-test and
+  // paint in logical DIPs, so convert once at the embedder boundary.
+  const float scale = DpiScale();
   for (const detail::RawPointerEvent& raw : impl_->raw_pointer_events) {
     PointerEvent event;
     event.action = static_cast<PointerAction>(raw.action);
     event.button = static_cast<PointerButton>(raw.button);
-    event.x = raw.x;
-    event.y = raw.y;
+    event.x = raw.x / scale;
+    event.y = raw.y / scale;
     events.push_back(event);
   }
   for (const detail::RawKeyEvent& raw : impl_->raw_key_events) {
@@ -317,6 +329,9 @@ auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
     // and AppKit requires that to happen on the main thread. Ask the platform
     // to run the creation on its window thread; every other adapter runs the
     // task directly on the render thread.
+    // The old canvas (and any scale save it still held) is released with the
+    // surface; the new canvas starts from an identity matrix.
+    impl_->frame_scaled = false;
     impl_->platform->RunOnWindowThread(
         [&] { impl_->surface = tgfx::Surface::MakeFrom(impl_->context, impl_->tgfx_window); });
     impl_->surface_width = width;
@@ -329,7 +344,25 @@ auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
   if (impl_->canvas == nullptr) {
     return false;
   }
+  // A previous frame always restores its scale in EndFrame. If EndFrame never
+  // ran, undo the leftover save before clearing so scale cannot accumulate.
+  if (impl_->frame_scaled) {
+    impl_->canvas->restoreToCount(impl_->frame_save_count);
+    impl_->frame_scaled = false;
+  }
   impl_->canvas->clear(ToTgfxColor(clear_color));
+  // Paint records, font sizes, and clips are logical DIPs. Scale the canvas
+  // once per frame so those logical units map to the physical surface using
+  // the window's current DPI scale (1.0, 1.5, 2.0, ...). EndFrame restores the
+  // canvas to the state captured here, which also discards any unbalanced
+  // save left by a paint pass.
+  const float scale = DpiScale();
+  if (scale != 1.0F) {
+    impl_->frame_save_count = impl_->canvas->getSaveCount();
+    (void)impl_->canvas->save();
+    impl_->canvas->scale(scale, scale);
+    impl_->frame_scaled = true;
+  }
   return true;
 }
 
@@ -404,6 +437,10 @@ void NativeWindow::EndFrame() {
   if (impl_ == nullptr || impl_->context == nullptr) {
     return;
   }
+  if (impl_->canvas != nullptr && impl_->frame_scaled) {
+    impl_->canvas->restoreToCount(impl_->frame_save_count);
+    impl_->frame_scaled = false;
+  }
   auto recording = impl_->context->flush();
   if (recording != nullptr) {
     impl_->context->submit(std::move(recording));
@@ -418,6 +455,22 @@ auto NativeWindow::Width() const noexcept -> int {
 
 auto NativeWindow::Height() const noexcept -> int {
   return impl_ == nullptr || impl_->platform == nullptr ? 0 : impl_->platform->Height();
+}
+
+auto NativeWindow::DpiScale() const noexcept -> float {
+  if (impl_ == nullptr || impl_->platform == nullptr) {
+    return 1.0F;
+  }
+  const float scale = impl_->platform->DpiScale();
+  return std::isfinite(scale) && scale > 0.0F ? scale : 1.0F;
+}
+
+auto NativeWindow::LogicalWidth() const noexcept -> float {
+  return static_cast<float>(Width()) / DpiScale();
+}
+
+auto NativeWindow::LogicalHeight() const noexcept -> float {
+  return static_cast<float>(Height()) / DpiScale();
 }
 
 }  // namespace lume

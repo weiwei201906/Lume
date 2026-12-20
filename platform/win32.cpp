@@ -1,8 +1,10 @@
 module;
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -36,6 +38,98 @@ module lume.embedder;
 namespace lume::detail {
 namespace {
 
+// DPI helpers are resolved dynamically so the adapter still builds against
+// older SDK import libraries and degrades to system-DPI behavior on Windows
+// versions that predate per-monitor v2. GetDpiForWindow,
+// AdjustWindowRectExForDpi, and GetDpiForSystem are all user32 exports from
+// Windows 10 1607.
+using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+using GetDpiForSystemFn = UINT(WINAPI*)();
+using AdjustWindowRectExForDpiFn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+
+constexpr UINT kDefaultDpi = 96;
+
+auto LoadUser32Proc(const char* name) -> FARPROC {
+  return GetProcAddress(GetModuleHandleW(L"user32.dll"), name);
+}
+
+auto GetDpiForWindowProc() -> GetDpiForWindowFn {
+  static const auto proc = reinterpret_cast<GetDpiForWindowFn>(LoadUser32Proc("GetDpiForWindow"));
+  return proc;
+}
+
+auto GetDpiForSystemProc() -> GetDpiForSystemFn {
+  static const auto proc = reinterpret_cast<GetDpiForSystemFn>(LoadUser32Proc("GetDpiForSystem"));
+  return proc;
+}
+
+auto AdjustWindowRectExForDpiProc() -> AdjustWindowRectExForDpiFn {
+  static const auto proc =
+      reinterpret_cast<AdjustWindowRectExForDpiFn>(LoadUser32Proc("AdjustWindowRectExForDpi"));
+  return proc;
+}
+
+// Best-effort system DPI for sizing a window before its monitor is known.
+auto SystemDpi() -> UINT {
+  if (const auto get_dpi = GetDpiForSystemProc(); get_dpi != nullptr) {
+    const UINT dpi = get_dpi();
+    if (dpi != 0) {
+      return dpi;
+    }
+  }
+  HDC dc = GetDC(nullptr);
+  if (dc != nullptr) {
+    const int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+    (void)ReleaseDC(nullptr, dc);
+    if (dpi > 0) {
+      return static_cast<UINT>(dpi);
+    }
+  }
+  return kDefaultDpi;
+}
+
+// DPI of the monitor a live window is on. Falls back to the system DPI when the
+// per-monitor API is unavailable.
+auto DpiForWindow(HWND hwnd) -> UINT {
+  if (hwnd != nullptr) {
+    if (const auto get_dpi = GetDpiForWindowProc(); get_dpi != nullptr) {
+      const UINT dpi = get_dpi(hwnd);
+      if (dpi != 0) {
+        return dpi;
+      }
+    }
+  }
+  return SystemDpi();
+}
+
+auto ScaleForDpi(UINT dpi) -> float {
+  return static_cast<float>(dpi) / static_cast<float>(kDefaultDpi);
+}
+
+// Converts a logical DIP length to physical pixels at `scale`, rounding to the
+// nearest pixel and keeping a positive size at least one pixel wide.
+auto PhysicalDimension(int logical, float scale) -> int {
+  if (logical <= 0) {
+    return 0;
+  }
+  const double scaled = std::floor(static_cast<double>(logical) * static_cast<double>(scale) + 0.5);
+  if (scaled < 1.0) {
+    return 1;
+  }
+  if (scaled >= static_cast<double>(std::numeric_limits<int>::max())) {
+    return std::numeric_limits<int>::max();
+  }
+  return static_cast<int>(scaled);
+}
+
+auto AdjustWindowRectForDpi(RECT& rect, UINT dpi) -> void {
+  if (const auto adjust = AdjustWindowRectExForDpiProc(); adjust != nullptr) {
+    (void)adjust(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    return;
+  }
+  (void)AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+}
+
 class Win32Window final : public PlatformWindow {
  public:
   Win32Window() = default;
@@ -53,11 +147,21 @@ class Win32Window final : public PlatformWindow {
     } else {
       SetProcessDPIAware();
     }
+    if (width <= 0 || height <= 0) {
+      return false;
+    }
     if (!RegisterWindowClass()) {
       return false;
     }
-    width_ = width;
-    height_ = height;
+    // `width` and `height` are logical DIPs. Size the window for the system
+    // DPI first; once the HWND exists, the DPI of the monitor it opens on
+    // decides the physical client size, and WM_DPICHANGED keeps it in sync.
+    UINT dpi = SystemDpi();
+    scale_ = ScaleForDpi(dpi);
+    const int physical_width = PhysicalDimension(width, scale_);
+    const int physical_height = PhysicalDimension(height, scale_);
+    width_ = physical_width;
+    height_ = physical_height;
     const int wide_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title.data(),
                                                 static_cast<int>(title.size()), nullptr, 0);
     std::wstring wide_title(static_cast<std::size_t>(std::max(0, wide_length)), L'\0');
@@ -65,8 +169,8 @@ class Win32Window final : public PlatformWindow {
       (void)MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title.data(),
                                 static_cast<int>(title.size()), wide_title.data(), wide_length);
     }
-    RECT window_rect{0, 0, width, height};
-    AdjustWindowRect(&window_rect, WS_OVERLAPPEDWINDOW, FALSE);
+    RECT window_rect{0, 0, physical_width, physical_height};
+    AdjustWindowRectForDpi(window_rect, dpi);
     const int window_width = static_cast<int>(window_rect.right - window_rect.left);
     const int window_height = static_cast<int>(window_rect.bottom - window_rect.top);
     hwnd_ = CreateWindowExW(0, L"LumeWindow", wide_title.c_str(), WS_OVERLAPPEDWINDOW,
@@ -75,10 +179,23 @@ class Win32Window final : public PlatformWindow {
     if (hwnd_ == nullptr) {
       return false;
     }
+    // The window can open on a monitor whose DPI differs from the system DPI.
+    // Query the live window before showing it and resize the client area to
+    // the requested logical size at that DPI.
+    dpi = DpiForWindow(hwnd_);
+    scale_ = ScaleForDpi(dpi);
+    if (!ResizeClientToLogical(width, height, dpi)) {
+      Close();
+      return false;
+    }
     SetWindowTextW(hwnd_, wide_title.c_str());
     EnableDarkTitleBar();
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
+    // ShowWindow may deliver WM_DPICHANGED if the window opened on another
+    // monitor. Refresh so Width/Height and DpiScale always agree.
+    scale_ = ScaleForDpi(DpiForWindow(hwnd_));
+    RefreshClientSize();
     return true;
   }
 
@@ -144,7 +261,36 @@ class Win32Window final : public PlatformWindow {
     return height_;
   }
 
+  [[nodiscard]] auto DpiScale() const -> float override {
+    return scale_;
+  }
+
  private:
+  // Sizes the client area to `width` x `height` logical DIPs at `dpi`, keeping
+  // the current window position and z-order.
+  auto ResizeClientToLogical(int width, int height, UINT dpi) -> bool {
+    const float scale = ScaleForDpi(dpi);
+    RECT window_rect{0, 0, PhysicalDimension(width, scale), PhysicalDimension(height, scale)};
+    AdjustWindowRectForDpi(window_rect, dpi);
+    if (SetWindowPos(hwnd_, nullptr, 0, 0, window_rect.right - window_rect.left,
+                     window_rect.bottom - window_rect.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) == 0) {
+      return false;
+    }
+    RefreshClientSize();
+    return true;
+  }
+
+  // Reads the physical client size back from the window so Width()/Height()
+  // reflect what the render target will actually be.
+  void RefreshClientSize() {
+    RECT client{};
+    if (GetClientRect(hwnd_, &client) != 0) {
+      width_ = static_cast<int>(client.right - client.left);
+      height_ = static_cast<int>(client.bottom - client.top);
+    }
+  }
+
   static auto CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
       -> LRESULT {
     auto* self = reinterpret_cast<Win32Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -193,6 +339,29 @@ class Win32Window final : public PlatformWindow {
       case WM_IME_STARTCOMPOSITION:
       case WM_IME_ENDCOMPOSITION:
         return 0;
+      case WM_DPICHANGED: {
+        // The window moved to a monitor with a different scale (or Windows
+        // changed its DPI). Update the logical->physical factor and adopt the
+        // OS-suggested outer rectangle, which preserves the logical size at
+        // the new DPI. SetWindowPos delivers WM_SIZE synchronously, so the
+        // render thread observes the new physical size on its next poll and
+        // publishes a logical viewport resize with the new scale.
+        if (self != nullptr) {
+          const UINT dpi =
+              HIWORD(wparam) != 0 ? static_cast<UINT>(HIWORD(wparam)) : DpiForWindow(hwnd);
+          self->scale_ = ScaleForDpi(dpi);
+        }
+        const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+        if (suggested != nullptr) {
+          (void)SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                             suggested->right - suggested->left, suggested->bottom - suggested->top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+          if (self != nullptr) {
+            self->RefreshClientSize();
+          }
+        }
+        return 0;
+      }
       case WM_SIZE:
         if (self != nullptr) {
           self->width_ = LOWORD(lparam);
@@ -345,8 +514,12 @@ class Win32Window final : public PlatformWindow {
   }
 
   HWND hwnd_ = nullptr;
+  // Physical client size and physical pixels per logical DIP. Both are updated
+  // by the window procedure on the render thread, which is also the only
+  // thread that reads them through Width()/Height()/DpiScale().
   int width_ = 0;
   int height_ = 0;
+  float scale_ = 1.0F;
   bool closed_ = false;
   std::vector<RawPointerEvent>* events_ = nullptr;
   std::vector<RawKeyEvent>* keys_ = nullptr;

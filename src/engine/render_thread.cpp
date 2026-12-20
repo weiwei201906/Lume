@@ -155,7 +155,7 @@ struct RenderThread::Impl {
   void PublishError(std::string message);
   void PublishPointer(const PointerEvent& pointer);
   void PublishKey(const KeyEvent& key);
-  void PublishResize(int width, int height);
+  void PublishResize(float width, float height, float dpi_scale);
 
   std::shared_ptr<const Config> config;
   NativeWindow window;
@@ -178,8 +178,14 @@ struct RenderThread::Impl {
   // was ever consumed.
   std::atomic<std::uint64_t> started_frame{kNoFrameStarted};
   std::atomic<std::uint64_t> frames_presented{0};
+  // Logical DIP viewport and DPI scale of the native window, published by the
+  // render thread and read by the UI thread after Start() and on kResize.
+  std::atomic<float> viewport_width{0.0F};
+  std::atomic<float> viewport_height{0.0F};
+  std::atomic<float> dpi_scale{1.0F};
   int last_width = 0;
   int last_height = 0;
+  float last_scale = 1.0F;
 };
 
 auto RenderThread::Impl::Apply(EngineCommand command) -> bool {
@@ -243,11 +249,12 @@ void RenderThread::Impl::PublishKey(const KeyEvent& key) {
   PushEvent(std::move(event));
 }
 
-void RenderThread::Impl::PublishResize(int width, int height) {
+void RenderThread::Impl::PublishResize(float width, float height, float dpi_scale_value) {
   EngineEvent event;
   event.type = EngineEventType::kResize;
   event.width = width;
   event.height = height;
+  event.dpi_scale = dpi_scale_value;
   PushEvent(std::move(event));
 }
 
@@ -277,12 +284,22 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
     ready.set_value(false);
     return;
   }
+  last_width = window.Width();
+  last_height = window.Height();
+  last_scale = window.DpiScale();
+  // Publish the logical viewport and DPI scale before Start() returns, so the
+  // UI thread lays out the first frame at the size the window actually has.
+  // The OS can clamp or adjust the physical window (work area, monitor DPI),
+  // so this need not equal Config::window_width/height.
+  const float initial_scale = last_scale;
+  viewport_width.store(static_cast<float>(last_width) / initial_scale, std::memory_order_relaxed);
+  viewport_height.store(static_cast<float>(last_height) / initial_scale, std::memory_order_relaxed);
+  dpi_scale.store(initial_scale, std::memory_order_release);
   running.store(true);
   ready.set_value(true);
   LOG(INFO) << "render thread running at " << config->window_width << "x" << config->window_height
-            << " (" << EngineStateName(state.load()) << ")";
-  last_width = window.Width();
-  last_height = window.Height();
+            << " logical DIPs (" << last_width << "x" << last_height << " physical, DPI scale "
+            << initial_scale << ", " << EngineStateName(state.load()) << ")";
 
   std::vector<PointerEvent> input_events;
   std::vector<KeyEvent> key_events;
@@ -311,10 +328,21 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
     }
     const int width = window.Width();
     const int height = window.Height();
-    if (width > 0 && height > 0 && (width != last_width || height != last_height)) {
+    const float scale = window.DpiScale();
+    if (width > 0 && height > 0 &&
+        (width != last_width || height != last_height || scale != last_scale)) {
       last_width = width;
       last_height = height;
-      PublishResize(width, height);
+      last_scale = scale;
+      // Widgets and Application work in logical DIPs; report the viewport as
+      // physical client size divided by the current DPI scale. A scale change
+      // alone still publishes (and repaints) even when the logical size holds.
+      const float logical_width = static_cast<float>(width) / scale;
+      const float logical_height = static_cast<float>(height) / scale;
+      viewport_width.store(logical_width, std::memory_order_relaxed);
+      viewport_height.store(logical_height, std::memory_order_relaxed);
+      dpi_scale.store(scale, std::memory_order_relaxed);
+      PublishResize(logical_width, logical_height, scale);
     }
 
     std::shared_ptr<Frame> frame;
@@ -474,6 +502,18 @@ auto RenderThread::Running() const noexcept -> bool {
 
 auto RenderThread::DroppedEvents() const noexcept -> std::uint64_t {
   return impl_->events.DroppedEvents();
+}
+
+auto RenderThread::ViewportWidth() const noexcept -> float {
+  return impl_ == nullptr ? 0.0F : impl_->viewport_width.load(std::memory_order_acquire);
+}
+
+auto RenderThread::ViewportHeight() const noexcept -> float {
+  return impl_ == nullptr ? 0.0F : impl_->viewport_height.load(std::memory_order_acquire);
+}
+
+auto RenderThread::DpiScale() const noexcept -> float {
+  return impl_ == nullptr ? 1.0F : impl_->dpi_scale.load(std::memory_order_acquire);
 }
 
 }  // namespace lume

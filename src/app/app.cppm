@@ -154,6 +154,15 @@ class Application {
     return drop_warning_limiter_.Warnings();
   }
 
+  // Physical device pixels per logical DIP of the current window: 1.0 at
+  // 100%, 1.5 at 150%, 2.0 at 200%. Widget layout and input stay in logical
+  // DIPs; the embedder applies this factor to the render target. Updated from
+  // the window's initial viewport and on every engine resize (including a
+  // DPI change with an unchanged logical size). Read it on the UI thread.
+  [[nodiscard]] auto DpiScale() const noexcept -> float {
+    return dpi_scale_;
+  }
+
  private:
   std::shared_ptr<const Config> config_;
   // Owns focus, click target, pointer capture, and pointer/key routing for the
@@ -165,6 +174,7 @@ class Application {
   DropWarningLimiter drop_warning_limiter_;
   std::uint64_t dropped_commands_ = 0;
   std::uint64_t dropped_text_bytes_ = 0;
+  float dpi_scale_ = 1.0F;
   std::atomic<bool> stop_{false};
   bool running_ = false;
 };

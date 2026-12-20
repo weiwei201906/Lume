@@ -1,5 +1,6 @@
 // Font size bounds shared by the CPU metrics and the embedder's text blob
-// cache. Sizes are physical device pixels (see docs/architecture.md).
+// cache. Sizes are logical DIPs (96 DPI units); the embedder applies the
+// window's DPI scale to the canvas when painting (see docs/architecture.md).
 #pragma once
 
 #include <cmath>

@@ -147,10 +147,16 @@ LUME_TEST(slow_renderer_within_default_timeout_completes) {
   state.surface_delay = std::chrono::milliseconds(320);
   const SeamGuard guard(&state);
   lume::Application app(MakeConfig(lume::Config::kDefaultPresentTimeoutMs));
+  const auto root = MakeRoot();
   const auto started = std::chrono::steady_clock::now();
-  LUME_CHECK_EQ(app.Run(MakeRoot()), 0);
+  LUME_CHECK_EQ(app.Run(root), 0);
   const auto elapsed = std::chrono::steady_clock::now() - started;
   LUME_CHECK(elapsed >= std::chrono::milliseconds(300));
+  // 100% scaling keeps the pre-DIP behavior: the 320x200 logical viewport maps
+  // one-to-one to the physical client area.
+  LUME_CHECK(app.DpiScale() == 1.0F);
+  LUME_CHECK_EQ(root->Bounds().Width(), 320.0F);
+  LUME_CHECK_EQ(root->Bounds().Height(), 200.0F);
   LUME_CHECK_EQ(app.SubmittedFrames(), std::uint64_t{1});
   LUME_CHECK_EQ(app.DroppedCommands(), std::uint64_t{0});
   LUME_CHECK_EQ(app.DroppedTextBytes(), std::uint64_t{0});

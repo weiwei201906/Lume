@@ -71,16 +71,27 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   if (!FontMetrics::Instance().Load(config_->font_path)) {
     LOG(WARNING) << "no font loaded; text measurement will use fallback metrics";
   }
+  // Config::window_width/height and every layout, pointer, and font-size value
+  // are logical DIPs. The window itself is physical pixels at DpiScale(); the
+  // render thread published the resulting logical viewport and scale before
+  // Start() returned, so the first layout matches the actual client area even
+  // when the OS adjusted the window (work-area clamp, monitor DPI).
+  dpi_scale_ = render_thread.DpiScale();
+  float viewport_width = render_thread.ViewportWidth();
+  float viewport_height = render_thread.ViewportHeight();
+  if (!(viewport_width > 0.0F) || !(viewport_height > 0.0F)) {
+    viewport_width = static_cast<float>(config_->window_width);
+    viewport_height = static_cast<float>(config_->window_height);
+  }
   // The tree owns focus, click target, and pointer capture for this root and
   // repairs Parent() links for constructor-built subtrees before layout.
   widget_tree_.Mount(root);
   // Build once before the first layout so a stateful root contributes its
   // child before bounds are computed.
   (void)widget_tree_.Build();
-  root->SetWidth(static_cast<float>(config_->window_width));
-  root->SetHeight(static_cast<float>(config_->window_height));
-  root->Layout(static_cast<float>(config_->window_width),
-               static_cast<float>(config_->window_height));
+  root->SetWidth(viewport_width);
+  root->SetHeight(viewport_height);
+  root->Layout(viewport_width, viewport_height);
 
   const auto frame_interval =
       std::chrono::microseconds(1'000'000 / std::max<std::uint32_t>(1, config_->target_fps));
@@ -88,8 +99,6 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
   auto last_tick = next_frame;
   std::uint64_t frame_number = 0;
   std::uint64_t frame_ticks = 0;
-  auto viewport_width = static_cast<float>(config_->window_width);
-  auto viewport_height = static_cast<float>(config_->window_height);
   stop_.store(false);
 
   // One frame is in flight at a time, so the command buffer and its capacity
@@ -137,8 +146,12 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
       } else if (event.type == EngineEventType::kResize) {
         frame_governor_.RequestFrame();
         flush_move();
-        viewport_width = static_cast<float>(event.width);
-        viewport_height = static_cast<float>(event.height);
+        // kResize carries logical DIPs plus the DPI scale that produced them.
+        // A DPI change with an unchanged logical size still repaints, because
+        // the embedder's canvas scale changed.
+        viewport_width = event.width;
+        viewport_height = event.height;
+        dpi_scale_ = event.dpi_scale > 0.0F ? event.dpi_scale : dpi_scale_;
         root->SetWidth(viewport_width);
         root->SetHeight(viewport_height);
         root->Layout(viewport_width, viewport_height);

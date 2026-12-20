@@ -7,20 +7,9 @@
 #include <string_view>
 #include <vector>
 
+#include "platform_events.h"
+
 namespace lume::detail {
-
-struct RawPointerEvent {
-  int action = 0;
-  int button = 0;
-  float x = 0.0F;
-  float y = 0.0F;
-};
-
-struct RawKeyEvent {
-  int action = 0;
-  int code = 0;
-  char32_t character = 0;
-};
 
 class PlatformWindow {
  public:
@@ -30,13 +19,28 @@ class PlatformWindow {
   PlatformWindow(const PlatformWindow&) = delete;
   PlatformWindow& operator=(const PlatformWindow&) = delete;
 
+  // Creates the native window with a client area of `width` x `height` logical
+  // DIPs (96 DPI units). An adapter that applies OS DPI scaling sizes the
+  // physical window from DpiScale(); an adapter that does not treats the values
+  // as physical pixels. Width()/Height() report the resulting physical size.
   virtual auto Create(int width, int height, std::string_view title) -> bool = 0;
   virtual auto PollEvents(std::vector<RawPointerEvent>& events, std::vector<RawKeyEvent>& keys)
       -> bool = 0;
   virtual void Close() = 0;
   virtual auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> = 0;
+  // Physical client area in device pixels: the size of the render target and
+  // the coordinate space of RawPointerEvent.
   [[nodiscard]] virtual auto Width() const -> int = 0;
   [[nodiscard]] virtual auto Height() const -> int = 0;
+
+  // Physical device pixels per logical DIP (96 DPI units): 1.0 at 100%, 1.5 at
+  // 150%, 2.0 at 200%. The default 1.0 keeps adapters without DPI scaling in
+  // physical-pixel space. A single-window adapter may update the value at
+  // runtime (on Windows, when WM_DPICHANGED arrives); callers read it through
+  // NativeWindow, which performs all logical/physical conversions.
+  [[nodiscard]] virtual auto DpiScale() const -> float {
+    return 1.0F;
+  }
 
   // Runs a task on the thread that owns the native window, which is the only
   // thread allowed to create the platform's render target (on macOS, AppKit and

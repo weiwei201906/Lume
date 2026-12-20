@@ -24,6 +24,11 @@ struct Config {
   static constexpr std::uint32_t kDefaultPresentTimeoutMs = 5000;
 
   std::string window_title{"Lume"};
+  // Window client size in logical DIPs (96 DPI units), not physical pixels.
+  // The native window is sized and the render target is scaled by the display's
+  // DPI factor, so the same logical layout stays visually identical at 100%,
+  // 150%, and 200%. At 150% a 1280x720 request opens a 1920x1080 physical
+  // client area while widgets still lay out in 1280x720 logical units.
   std::uint32_t window_width{1280};
   std::uint32_t window_height{720};
   std::uint32_t target_fps{60};

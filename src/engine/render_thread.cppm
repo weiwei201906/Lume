@@ -28,8 +28,14 @@ struct EngineEvent {
   std::uint64_t frame_number = 0;
   PointerEvent pointer;
   KeyEvent key;
-  int width = 0;
-  int height = 0;
+  // Logical DIP viewport for kResize: the physical client size divided by
+  // dpi_scale. kResize is published when the physical client size or the DPI
+  // scale changes, so the same logical viewport is still reported after a
+  // monitor DPI change.
+  float width = 0.0F;
+  float height = 0.0F;
+  // Physical pixels per logical DIP at the time of kResize (1.0 = 96 DPI).
+  float dpi_scale = 1.0F;
   std::string message;
 };
 
@@ -146,6 +152,14 @@ class RenderThread {
   [[nodiscard]] auto TryPopEvent(EngineEvent& event) -> bool;
   [[nodiscard]] auto Running() const noexcept -> bool;
   [[nodiscard]] auto DroppedEvents() const noexcept -> std::uint64_t;
+
+  // Logical DIP viewport (physical client size / DpiScale) and DPI scale of the
+  // native window. Start() initializes them before it returns; afterwards each
+  // kResize event carries the updated values. Before Start() they are 0 and
+  // 1.0 respectively.
+  [[nodiscard]] auto ViewportWidth() const noexcept -> float;
+  [[nodiscard]] auto ViewportHeight() const noexcept -> float;
+  [[nodiscard]] auto DpiScale() const noexcept -> float;
 
  private:
   struct Impl;

@@ -13,6 +13,9 @@
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <vector>
+
+#include "platform_events.h"
 
 namespace lume::detail {
 
@@ -23,8 +26,27 @@ class TestPlatformWindow {
 
   virtual auto Create(int width, int height, std::string_view title) -> bool = 0;
   virtual void Close() = 0;
+  // The fake's physical client size. Mirrors PlatformWindow::Width()/Height().
   [[nodiscard]] virtual auto Width() const -> int = 0;
   [[nodiscard]] virtual auto Height() const -> int = 0;
+
+  // Mirrors PlatformWindow::DpiScale: physical pixels per logical DIP. A fake
+  // that models a scaled display reports 1.5F, 2.0F, and so on. Create()
+  // receives logical DIPs and Width()/Height() report physical pixels, just
+  // like a real adapter, so a scaled fake computes its physical size itself.
+  [[nodiscard]] virtual auto DpiScale() const -> float {
+    return 1.0F;
+  }
+
+  // Mirrors PlatformWindow::PollEvents so a fake can inject raw (physical
+  // pixel) pointer and key events and simulate resizes or DPI changes on a
+  // poll boundary. The default keeps the window alive with no input.
+  virtual auto PollEvents(std::vector<RawPointerEvent>& events, std::vector<RawKeyEvent>& keys)
+      -> bool {
+    (void)events;
+    (void)keys;
+    return true;
+  }
 
   // Mirrors PlatformWindow::RunOnWindowThread. The default runs the task
   // directly; a fake can record the call, forward the task, or withhold it.
