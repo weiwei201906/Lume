@@ -66,7 +66,7 @@ runs its own TU. Shared or unmapped sources under `tests/` or `platform/`
 `scripts/check.sh`, `.github/workflows/**`), and thirdparty or its tooling
 changes fall back to the full set; a diff with no linted TU prints a skip and
 exits 0. Full coverage stays on pushes to main and `v*` tags, manual dispatch,
-CD preflight, and the nightly schedule (`17 3 * * *` UTC), which is where
+CD preflight, and the nightly schedule (daily at 03:17 UTC), which is where
 cross-TU effects of a `src` change (for example on test TUs) are caught. Run
 the differential selection locally with
 `LUME_TIDY_DIFF_BASE=origin/main ./scripts/tidy.sh`; add `LUME_TIDY_DRY_RUN=1`

@@ -65,25 +65,13 @@ and Win32 IME preedit exist (v0.2). The architecture leaves room for the rest.
 
 ## 3. Layer map
 
-```
-+---------------------------------------------------------------+
-| Application code                                              |
-|   widgets, State objects, routes, user coroutines             |
-+---------------------------------------------------------------+
-| Framework layer                                               |
-|   Widget / WidgetTree / build layer                           |
-|   build pass, Taitank layout, paint recording, gestures       |
-+---------------------------------------------------------------+
-| Engine layer                                                  |
-|   EngineState, RenderThread, CoroutineScheduler               |
-|   SPSC command/event channels, single in-flight Frame         |
-+---------------------------------------------------------------+
-| Embedder layer                                                |
-|   Tgfx Window/Device/Surface, input pump, present, DPI, fonts |
-+---------------------------------------------------------------+
-| OS / GPU                                                      |
-+---------------------------------------------------------------+
-```
+| Layer | Responsibilities |
+| --- | --- |
+| Application code | widgets, State objects, routes, user coroutines |
+| Framework layer | Widget / WidgetTree / build layer; build pass, Taitank layout, paint recording, gestures |
+| Engine layer | EngineState, RenderThread, CoroutineScheduler; SPSC command/event channels, single in-flight Frame |
+| Embedder layer | Tgfx Window/Device/Surface, input pump, present, DPI, fonts |
+| OS / GPU | native windowing, graphics driver, presentation |
 
 The widget layer does not import the embedder. `lume.engine.render` owns the
 native window and the replay loop; `lume.app` imports the embedder only to pump
@@ -1063,7 +1051,7 @@ CI jobs in `.github/workflows/ci.yml`:
   schedule run the full set. A newer push/PR run for the same ref cancels the
   previous run; docs-only changes (`**.md`, `docs/**`, `LICENSE`, issue
   templates) are ignored by the workflow triggers. A nightly schedule
-  (`17 3 * * *` UTC) keeps full tidy coverage.
+  (daily at 03:17 UTC) keeps full tidy coverage.
 - **build** - calls the reusable `.github/workflows/build.yml` matrix: Linux
   and Windows each obtain native thirdparty, build Lume, run tests and release
   benchmark budgets; Linux also runs `check-package.sh`. The Windows leg
