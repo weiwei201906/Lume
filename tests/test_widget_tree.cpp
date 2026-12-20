@@ -398,7 +398,7 @@ LUME_TEST(static_compatibility_is_tree_aware) {
   LUME_CHECK(tree.ClickTarget() == nullptr);
   LUME_CHECK(lume::Widget::ClickTarget() == nullptr);
 
-  // Unmounted widgets still use the process-wide detached fallback.
+  // Unmounted widgets still use the thread-local detached fallback.
   auto detached = std::make_shared<lume::Widget>();
   detached->SetFocusable(true);
   LUME_CHECK(BumpedBy([&detached] { detached->RequestFocus(); }));

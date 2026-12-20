@@ -21,8 +21,9 @@ export namespace lume {
 // Every mutation that can change painted output bumps the value. The
 // application compares the current value with the one it last submitted and
 // skips painting when neither input, animations, coroutines, nor the generation
-// changed. The type is a plain counter so it can be unit-tested on its own; the
-// process-wide instance below is owned by the UI thread.
+// changed. The type is a plain counter so it can be unit-tested on its own.
+// Each WidgetTree owns one; the compatibility instance returned by
+// GlobalSceneGeneration() is thread-local to the UI thread.
 class SceneGeneration {
  public:
   void MarkDirty() noexcept {
@@ -491,7 +492,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   virtual void OnPointerCancel();
   virtual auto OnKeyEvent(const KeyEvent& event) -> bool;
 
-  // Requests focus for this widget in its owning tree (or in the process-wide
+  // Requests focus for this widget in its owning tree (or in the thread-local
   // detached slot when the widget is not mounted). Refused for non-focusable
   // widgets.
   void RequestFocus();

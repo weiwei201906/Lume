@@ -9,8 +9,11 @@
 //
 // Resizing the deepest spine leaf invalidates every spine ancestor while the
 // wide subtree and its 9919 leaves stay cache-hot in Taitank. The widget-level
-// bounds refresh still walks all 10k widgets, so this row measures the real
-// incremental relayout cost of a deep leaf change, not just Taitank's work.
+// bounds refresh is incremental: it walks only the dirty spine path and skips
+// the clean wide subtree as one unit. This row therefore measures Taitank's
+// relayout plus the dirty-path bounds refresh; see
+// tests/test_bench_widget_incremental.cpp for the clean-subtree scaling
+// evidence and the remaining Taitank full-tree rounding bound.
 //
 // Steady-state allocations are measured on the unchanged-tree frame path: the
 // idle layout fast path and PaintTree into a reused Frame. Taitank allocates
