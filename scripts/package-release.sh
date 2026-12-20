@@ -32,13 +32,8 @@ if (( ${#STALE[@]} > 0 )); then
   done
 fi
 
-set +e
-mcpp publish --dry-run > "$DIST_DIR/publish.log" 2>&1
-status=$?
-set -e
-cat "$DIST_DIR/publish.log"
-if [[ "$status" -ne 0 ]]; then
-  echo "mcpp publish --dry-run failed (status ${status}); refusing to repack" >&2
+if ! ./scripts/make-source-archive.sh; then
+  echo "source archive creation failed; refusing to repack" >&2
   exit 1
 fi
 

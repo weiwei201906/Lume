@@ -4,9 +4,12 @@
 # SHA-256 verification, and a headless downstream consumer build.
 #
 # Fail-closed contract:
-#   - target/dist tarballs for the manifest version are removed before publish,
-#     so a failed publish can never be satisfied by a stale archive;
-#   - mcpp publish --dry-run must exit zero and produce exactly one tarball;
+#   - target/dist tarballs for the manifest version are removed before build,
+#     so a failed run can never be satisfied by a stale archive;
+#   - scripts/make-source-archive.sh must create exactly one fresh source tarball
+#     from committed HEAD (mcpp publish --dry-run is not used because its
+#     2026.12.18.1 hashing step fails on CI/host; descriptor generation and
+#     xpkg parsing still use mcpp);
 #   - the tarball digest is computed independently with sha256sum (not by
 #     reusing emit-xpkg.py's hash), recorded in target/dist/SHA256SUMS and
 #     checked against that file, and compared with the digest embedded in the
@@ -73,14 +76,9 @@ if (( ${#STALE[@]} > 0 )); then
   rm -f "${STALE[@]}"
 fi
 
-echo "== package: publish dry run =="
-set +e
-mcpp publish --dry-run >"$TMP/publish.log" 2>&1
-publish_status=$?
-set -e
-cat "$TMP/publish.log"
-if [[ "$publish_status" -ne 0 ]]; then
-  echo "package: mcpp publish --dry-run failed (status ${publish_status})" >&2
+echo "== package: source archive =="
+if ! ./scripts/make-source-archive.sh; then
+  echo "package: source archive creation failed" >&2
   exit 1
 fi
 
