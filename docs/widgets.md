@@ -306,9 +306,11 @@ when the tree is unmounted.
 
 ## State layer
 
-The state layer is deliberately thin: `StatefulWidget` owns a `State` object
-and rebuilds when the State calls `SetState`. There is no keyed reconciliation
-and no multi-child diff; a widget's `Build()` returns one child.
+`StatefulWidget` owns a `State` object and rebuilds when the State calls
+`SetState`. `BuildableWidget` can build one child (`BuildWidget`/`Build`) or a
+list (`BuildWidgets`/`BuildChildren`). Each build is reconciled against retained
+children: widgets are the retained elements, and a rebuilt child with the same
+runtime type and `Key` reuses the retained widget, its State, and its children.
 
 ```cpp
 class Counter;
@@ -350,15 +352,18 @@ Lifecycle and rules:
 - **Mount:** `CreateState()` runs at mount, after shared ownership exists.
   The widget attaches the State to itself and its tree, calls `InitState()`,
   then builds once. `StatefulWidget` and `StatelessWidget` derive from
-  `BuildableWidget`, which owns the single built child.
+  `BuildableWidget`, which owns its built child or children.
 - **SetState:** marks the owning widget for rebuild. Multiple `SetState` calls
   before a build pass coalesce into one rebuild. `SetState` before mount or
   after unmount is a no-op, as is a State detached from its tree. A `SetState`
   during `Build` is deferred to the next pass instead of recursing.
 - **Build pass:** `WidgetTree::Build()` runs scheduled rebuilds. `Application`
-  runs it every loop tick before sampling the scene generation. The built child
-  is removed and unmounted before the new child is attached; returning the same
-  node keeps it mounted and preserves its State.
+  runs it every loop tick before sampling the scene generation. The rebuilt
+  children are reconciled by runtime type and `Key`: same type+key reuses the
+  retained child/State and refreshes configuration through `UpdateFrom()`;
+  keyed children can reorder; removed children unmount; new children mount.
+  Duplicate sibling keys throw `std::invalid_argument` before mutation, and a
+  failed build leaves the old children intact and re-queues the widget.
 - **Unmount:** `Dispose()` runs, the State is destroyed, and the built child is
   removed. Reattaching the same widget creates a fresh State and runs
   `InitState()` again. `State::SetState` after unmount is a no-op.
@@ -366,23 +371,33 @@ Lifecycle and rules:
   only a non-owning owner pointer; the widget holds `std::unique_ptr<StateBase>`.
   `StateObject()` returns null before mount.
 
-### Fresh children and retained children
+### Keys, multi-child builds, and retained children
 
-Because there is no reconciliation, a rebuild that creates fresh child nodes
-loses those children's State: the old child subtree is unmounted (disposing its
-State) and the new subtree is mounted (creating fresh State). This applies to
-`StatefulWidget` children created inside `Build()`:
+Use `Options::WithKey(Key("row-3"))` (or `SetKey`) to give a rebuilt child a
+stable identity. Keys are a string or a 64-bit integer; integer and string
+domains are distinct. For a list, return children from `BuildChildren()` (State)
+or `BuildWidgets()` (widget) instead of a single `Build()`; keyed reorders and
+insertions preserve State, TextField text/cursor, focus, and animations.
 
 ```cpp
-auto Build() -> std::shared_ptr<lume::Widget> override {
-  // Every rebuild mounts a new Counter and creates a fresh CounterState.
-  return lume::Column::Build(lume::Widget::Options().WithChildren(
-      lume::Children(std::make_shared<Counter>())));
+auto BuildChildren() -> std::vector<std::shared_ptr<lume::Widget>> override {
+  return {
+      lume::TextField::Build(lume::Widget::Options().WithKey(Key("name"))),
+      lume::Button::Build(lume::Widget::Options().WithKey(Key("save")).WithLabel("Save")),
+  };
 }
 ```
 
-To preserve a child's State across parent rebuilds, retain the same node in the
-parent State and return it from `Build()`:
+Unkeyed children match by position first and then by the first unmatched
+same-type sibling, so sibling insertion/removal around a stateful child keeps
+it; a type change at a position remounts. Retaining the same node in a State
+still works and is not required for matching children.
+
+The built child is still available through `BuiltChild()` (first child) and
+`BuiltChildren()`. `Text`, `Button`, `TextField`, and `GestureDetector`
+implement `UpdateFrom` so a reused shell refreshes its configuration.
+
+Retaining the same node in a parent State still works without keys:
 
 ```cpp
 class Panel;
@@ -539,27 +554,26 @@ Taitank distributes widths independently of the text content.
 
 ## Coordinates and high-DPI displays
 
-Widget geometry is expressed in **physical device pixels**. `SetWidth`,
-`SetHeight`, `SetMinWidth`, `SetMaxWidth`, `SetMinHeight`, `SetMaxHeight`,
-`SetPadding`, `SetMargin`, `SetFlexBasis`, and `font_size` values are device
-pixels; `Bounds()` and pointer event coordinates use the same space. There is
-no logical (DIP) unit in v0.1 and no implicit scale factor anywhere in the
-widget, layout, or paint path.
+Widget geometry, pointer coordinates as dispatched to widgets, and font sizes are
+expressed in **logical DIPs** (96 DPI units). `SetWidth`, `SetHeight`,
+`SetMinWidth`, `SetMaxWidth`, `SetMinHeight`, `SetMaxHeight`, `SetPadding`,
+`SetMargin`, `SetFlexBasis`, `font_size`, `Bounds()`, and hit testing all use the
+same logical space; application code does not apply its own scale factor.
 
-The platform adapters agree on device pixels. On Windows the process is
-per-monitor DPI aware, so the OS sends raw client-area coordinates and does not
-bitmap-stretch the window. On macOS the embedder multiplies Cocoa points by the
-backing scale factor. X11 event coordinates are already device pixels. In all
-three cases a 1280x720 (device-pixel) window lays out at exactly 1280x720 widget
-pixels, which is what `tests/test_coordinate_units.cpp` checks.
+The embedder owns the physical conversion. On Windows the process is per-monitor
+DPI aware v2: `Config::window_width/height` are logical sizes, Windows computes
+the scale from `GetDpiForWindow()/96`, sizes the physical client area
+accordingly (1280x720 logical at 150% is 1920x1080 physical), converts raw
+pointer coordinates back to logical DIPs, and handles `WM_DPICHANGED` (scale
+update, suggested rectangle, relayout, and repaint). `BeginFrame` applies the
+canvas scale so widget paint records and font sizes remain logical. X11 and the
+current macOS adapter report effective scale 1.0 (macOS Retina logical-point
+scaling is a follow-up). `Application::DpiScale()` exposes the current physical
+per-logical factor for telemetry or asset selection only.
 
-Known gap: Lume has no DPI scaling policy. It does not handle `WM_DPICHANGED`,
-does not relayout when the window moves to a display with a different scale
-factor, and does not expose a scale factor to applications. On a 150% display
-the UI is therefore physically smaller than a DIP-based UI. An application that
-needs scaling must multiply its own dimensions and font sizes for now; a future
-embedder-level logical-DIP layer can add scaling without changing the widget
-API.
+`tests/test_coordinate_units.cpp` covers the logical layout/hit-test space at
+scale 1.0, and `tests/test_dpi_scaling.cpp` covers 1.0/1.5/2.0 scaling through
+the fake-platform seam.
 
 ## Painting
 

@@ -253,47 +253,51 @@ Widget
 ### 6.2 WidgetTree, build layer, and State
 
 `WidgetTree` is the per-root input-routing and lifecycle owner. It owns the root
-`shared_ptr`, focus, click target, pointer capture, and the dirty-build queue.
-`Application` owns one `WidgetTree` for the root passed to `Run`.
+`shared_ptr`, focus, click target, pointer capture, the dirty-build queue, its
+paint `Generation()`, and UI-thread ownership. `Application` owns one
+`WidgetTree` for the root passed to `Run`. Public state-touching methods check
+`IsOwnerThread()`; calls from another thread are rejected and counted in
+`ThreadViolations()` without mutating the tree.
 
-- `Mount(root)` adopts the subtree, repairs constructor-built parent links, and
-  clears focus, click target, and capture. Any previous root is unmounted first.
-- `Unmount()` cancels an in-flight pointer gesture, clears focus/click/capture,
-  unmounts the subtree, and keeps structural parent links inside the detached
-  subtree.
-- Lifecycle hooks (`OnSubtreeAttached`, `OnSubtreeDetached`,
-  `OnSubtreeDestroyed`, `OnSubtreeHidden`) clear focus, click target, and
-  capture that point into a removed, hidden, or destroyed subtree. Detach and
-  destroy also unmount the subtree so its State is disposed.
-- Focus and capture are per tree; multiple `WidgetTree` instances in one
-  process do not share state. The static `Widget::Focused`, `ClearFocus`,
-  `IsFocused`, `SetClickTarget`, and `ClickTarget` helpers are compatibility
-  entry points that search mounted trees (and a detached fallback slot) and are
-  tree-aware; new code should use the tree's methods.
-
-`BuildableWidget` is the base for widgets that produce one child from
-`BuildWidget()`. `StatelessWidget` and `StatefulWidget` override it; a
-`StatefulWidget` owns a `StateBase` and creates it at mount time.
+`BuildableWidget` builds either one child (`BuildWidget()`/`Build()`) or a list
+(`BuildWidgets()`/`BuildChildren()`). `StatelessWidget` and `StatefulWidget`
+override it; a `StatefulWidget` owns a `StateBase` and creates it at mount time.
 
 - A build pass is scheduled by `MarkNeedsBuild`/`SetState`, coalesced in the
   tree's dirty deque with an O(1) per-widget queued marker, and run by
   `WidgetTree::Build()`. `SetState` during a
   build defers to the next pass instead of recursing. One pass runs at most
   1024 builds; remaining dirty widgets stay queued.
-- `BuildableWidget` owns its built child (also a normal child in `children_`).
-  `SetBuiltChild` refuses to steal a child that has another parent or to close
-  an ancestor cycle. On rebuild, the previous built child is removed and the
-  new one attached.
+- Widgets are the retained elements. `Widget::ReconcileChildren` matches a
+  rebuilt child to a retained child by runtime type and `Key` (string or 64-bit
+  integer, set with `SetKey`/`Options::WithKey`): same type+key reuses the
+  retained widget, refreshes its configuration through `UpdateFrom()`, and
+  reconciles its own children; keyed children may reorder without unmounting;
+  unkeyed children match by position and runtime type; removed children unmount
+  and new ones mount. Duplicate sibling keys throw `std::invalid_argument`
+  before mutation; a failed build re-queues the widget.
+- `BuildableWidget` owns its built children (also normal entries in
+  `children_`). `SetBuiltChild`/`SetBuiltChildren` refuse to steal a child with
+  another parent or close an ancestor cycle. A rebuilt `TextField` keeps its
+  current text/cursor unless the rebuilt configuration requests a different
+  initial text; child State, focus, and animations survive reconciliation.
 - `StatefulWidget` owns `std::unique_ptr<StateBase>`. `CreateState` runs at
   mount, then `InitState`, then the first build. `StateBase::SetState` is a
   no-op unless the State is mounted, has an owner, and the owner is attached to
   a tree. On unmount the State is disposed and destroyed; reattaching the same
-  widget creates a fresh State.
-- The state layer is intentionally thin. There is no keyed reconciliation and
-  no multi-child diff: a `Build()` that creates fresh child nodes gains fresh
-  child State (the old child is removed and unmounted). Retaining the same
-  child node in the State (for example in a member) preserves its State across
-  parent rebuilds. See [widgets.md](widgets.md) for examples.
+  widget creates a fresh State. Retaining a child node in the parent State still
+  works and is not required for matching type/key children.
+- `WidgetTree::Generation()` is per tree. `GlobalSceneGeneration()` and
+  `MarkPaintDirty()` remain a thread-local compatibility paint epoch used by the
+  application frame loop; legacy static focus/click helpers search only trees
+  created on the calling thread plus a thread-local detached slot. See
+  [widgets.md](widgets.md) for examples.
+- Layout bounds refresh is incremental: after a dirty layout, `UpdateBounds`
+  visits only the dirty spine and children whose absolute bounds changed,
+  skipping clean subtrees; `Widget::LastLayoutStats()` reports `visited` and
+  `skipped_subtrees`. Taitank's own `DoLayout` still ends with a full-tree
+  `ConvertLayoutResult()` pass, so total layout time retains a thirdparty
+  clean-subtree term; Lume's bounds refresh is independent of clean subtree size.
 
 ### 6.3 Callback and resource lifetime
 
@@ -686,34 +690,63 @@ Lume headers.
 
 ### Coordinate units and DPI
 
-Widget, layout, pointer, and font-size units are **physical device pixels**.
-There is no logical/DIP unit and no implicit scale factor in v0.1:
+Widget, layout, pointer-as-dispatched, and font-size units are **logical DIPs**
+(96 DPI units). The widget and layout layers contain no implicit DPI scale:
+`Widget::Layout`, Taitank, `Bounds()`, paint records, and hit testing use the
+logical numbers they are given. The embedder converts between logical DIPs and
+physical device pixels at the window boundary:
 
-- `Application` sets the root layout size from `Config::window_width/height` and
-  from `kResize` event dimensions verbatim. `Widget::Layout`, Taitank,
-  `Bounds()`, paint commands, and hit testing all use those numbers as device
-  pixels.
-- Pointer events reach `WidgetTree::DispatchPointer` in device-pixel
-  coordinates. The Win32 adapter forwards `WM_*` client coordinates, X11
-  forwards X event coordinates, and the macOS adapter multiplies Cocoa points by
-  the backing scale factor so all three agree with the surface size.
-- `FontMetrics::Measure` interprets `font_size` as a pixel size
-  (`FT_Set_Pixel_Sizes`) and the embedder constructs `tgfx::Font` with the same
-  number, so text is measured and drawn in device pixels.
-- The Windows adapter opts into per-monitor DPI awareness v2, so the OS does
-  not bitmap-stretch the window. That is not DPI scaling: Lume has no
-  `WM_DPICHANGED` handling and does not re-layout when a window moves to a
-  display with a different scale factor. The macOS adapter reports backing
-  pixels for the same reason.
-- The contract is checked by `tests/test_coordinate_units.cpp`: a 1280x720
-  device-pixel viewport produces exactly 1280x720 layout bounds and pointer
-  coordinates hit-test in that same space.
+- `Config::window_width/window_height` are logical DIPs. A 1280x720 request
+  lays out as 1280x720 logical units and opens a physical client area of
+  `round(1280 * DpiScale()) x round(720 * DpiScale())`: 1280x720 at 100%,
+  1920x1080 at 150%, 2560x1440 at 200%.
+- `PlatformWindow` (private adapter interface) takes logical DIPs in
+  `Create(width, height, title)`, reports the physical client area through
+  `Width()/Height()`, and exposes `DpiScale()` = physical device pixels per
+  logical DIP (1.0 = 96 DPI). Adapters without DPI scaling keep the default 1.0,
+  so Linux/X11 and (currently) macOS dimensions are physical pixels.
+- On Windows the adapter opts into per-monitor DPI awareness v2, derives the
+  scale from `GetDpiForWindow()/96`, sizes the window with
+  `AdjustWindowRectExForDpi`, and handles `WM_DPICHANGED`: it updates the scale
+  and adopts the OS-suggested outer rectangle with `SetWindowPos`. These DPI
+  APIs are loaded dynamically with a system-DPI fallback for older Windows.
+- `NativeWindow` owns the conversions. `Create` takes logical DIPs;
+  `Width()/Height()` are physical pixels (render target size); `DpiScale()` is
+  the current factor; `LogicalWidth()/LogicalHeight()` are physical size divided
+  by `DpiScale()`. `PollEvents` receives raw pointers in physical client pixels
+  and divides by `DpiScale()` so widgets receive logical DIPs. `BeginFrame`
+  clears the physical surface and applies one canvas scale of `DpiScale()`; all
+  `Draw*`, `ClipRect`, and `font_size` values are logical DIPs, and Tgfx
+  transforms them (including text blobs shaped at the logical font size) to
+  physical pixels. `EndFrame` restores the canvas with `restoreToCount`, which
+  also discards an unbalanced save left by a paint pass.
+- `RenderThread` initializes `ViewportWidth()/ViewportHeight()` (logical DIPs)
+  and `DpiScale()` before `Start()` returns. It publishes
+  `EngineEventType::kResize` whenever the physical client size or the DPI scale
+  changes. `EngineEvent::width/height` are logical DIPs and
+  `EngineEvent::dpi_scale` is the physical/logical factor at that resize; a
+  scale change with an unchanged logical size still publishes `kResize` and
+  repaints. Minimized/zero-sized clients publish nothing.
+- `Application` sets the initial root size from the render thread's actual
+  logical viewport (so OS work-area clamping or an unusual monitor DPI is
+  reflected before the first layout) and from each `kResize` event, and exposes
+  the current factor as `Application::DpiScale()`. User code does not multiply
+  coordinates by it; it is read-only information for telemetry or asset
+  selection.
+- `FontMetrics::Measure` interprets `font_size` as a logical DIP size
+  (`FT_Set_Pixel_Sizes` at the logical size); the embedder shapes Tgfx fonts at
+  that same logical size and the canvas scale renders them at physical
+  resolution. Valid font sizes stay finite and within `[1, 4096]`.
 
-Consequence and limitation: on a 150% or 200% display the UI is physically
-smaller than a DIP-based toolkit would render, and applications that want DPI
-scaling must apply their own scale factor to widget dimensions and font sizes.
-A future embedder-level logical-DIP layer can add scaling without changing the
-widget API, but it is not implemented and is tracked in section 21.
+Tests: `tests/test_coordinate_units.cpp` checks the widget/layout/hit-test
+logical space; `tests/test_dpi_scaling.cpp` drives the fake-platform seam at
+1.0, 1.5, and 2.0 and covers logical Create to physical size, pointer
+physical-to-logical mapping, runtime DPI/size changes, RenderThread initial
+viewport/scale plus `kResize`, Application layout, OS-clamp viewport correction,
+runtime relayout, DPI-only repaint, and an end-to-end scaled click.
+
+Known limitation: macOS still reports backing pixels with an effective scale of
+1.0, so Retina logical-point scaling is a follow-up; Linux/X11 remains 1.0.
 
 ## 12. Coroutines and animation lifetime
 
@@ -789,7 +822,7 @@ fallback chain can be added without changing the widget API.
   The blob cache is bounded by 256 entries, 128 KiB of key bytes, and 4096 text
   bytes per run; long runs are shaped but not retained. The typeface cache and
   blob cache are cleared when the window closes.
-- Font sizes are physical pixels. A valid size is finite and within
+- Font sizes are logical DIPs (96 DPI units). A valid size is finite and within
   `[1, 4096]`; invalid sizes are rejected before any float-to-integer
   conversion, use deterministic fallback metrics in layout, and are neither
   cached nor shaped/drawn by the embedder.
@@ -1148,21 +1181,18 @@ release-profile measurement exceeds the gated budget.
 The following ideas are retained for future work. They are not part of the
 v0.1.8 contract and the current code does not contain them.
 
-- **ElementTree, Element, RenderObject, and BuildContext.** A future
-  declarative layer could separate a retained element tree (with build
-  contexts) from widget configuration and from render objects. The current
-  implementation has no `Element`, `RenderObject`, or `BuildContext` types:
-  widgets are the retained tree, `WidgetTree` owns routing and lifecycle, and
-  each widget records commands directly. A `BuildContext` that can outlive its
-  element has no current equivalent.
-- **A separate layout tree.** The earlier plan had a `LayoutTree` owning one
-  `LayoutNode` per element in a slot map, with elements holding weak layout
-  handles. Current widgets own their `LayoutNode` directly and there is no
-  separate `LayoutTree` owner.
-- **Keyed reconciliation and multi-child Build.** `BuildableWidget` produces
-  exactly one child per build and there are no keys. A keyed multi-child
-  reconciler would preserve child State across rebuilds; today only retaining
-  the child node preserves it.
+- **RenderObject and BuildContext.** Widgets are the retained elements
+  (configuration + identity + retained children), and child reconciliation is
+  implemented in the widget layer. There is still no separate `RenderObject`
+  tree or a `BuildContext` that can outlive its element; paint and layout stay
+  on widgets. A future split could separate configuration from retained
+  elements without changing the keyed-build API.
+- **A separate layout tree.** Current widgets own their `LayoutNode` directly
+  and there is no separate `LayoutTree` owner.
+- **Keyed reconciliation and multi-child Build.** Implemented: `Key`,
+  `Widget::ReconcileChildren`, `UpdateFrom`, and
+  `BuildWidgets()`/`BuildChildren()`. Widgets are the retained elements; a
+  separate `Element` type with the same lifecycle is deferred (see above).
 - **Multiple in-flight frames and frame slots.** The earlier plan used three
   preallocated frame slots to pipeline presentation. The current design keeps
   one in-flight `Frame` and treats a missed presentation as fatal. Pipelining
@@ -1181,8 +1211,8 @@ v0.1.8 contract and the current code does not contain them.
   not built in CI and has not been exercised on a real macOS host (section 16,
   [backends.md](backends.md)).
 - **Text shaping and DPI layers.** HarfBuzz shaping, a font fallback chain,
-  multi-line paint, IME composition, and a logical-DIP layer are outside the
-  v0.1 line.
+  multi-line paint and IME composition are outside the v0.1 line; the
+  Windows logical-DIP layer is implemented (section 11).
 
 ## 20. Roadmap
 
@@ -1224,10 +1254,10 @@ These are intentionally unresolved and will be settled with measurements:
 4. **Task error model.** `Task<T>` currently cannot carry an error. Callers can
    return a status value or error type from a task. A future `Task<T, E>` is
    possible but not planned until a real use case appears.
-5. **DPI scaling.** v0.1 coordinates are physical device pixels (section 11).
-   Whether to introduce a logical-DIP layer at the embedder boundary, and how
-   to react to a DPI change at runtime, is deferred until the platform adapters
-   expose a scale factor.
+5. **DPI scaling.** Windows now uses logical DIPs with embedder-owned DPI scale,
+   physical pointer conversion, canvas paint scaling, logical viewport resize
+   events, and per-monitor `WM_DPICHANGED` handling (section 11). macOS Retina
+   logical-point scaling and Linux/X11 scale detection remain follow-ups.
 6. **Declarative multi-child build.** Whether Lume adds keyed reconciliation
    (section 19) or keeps the thin single-child state layer is an open API
    question; the current state layer is deliberately small.
