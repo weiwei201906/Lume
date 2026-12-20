@@ -68,7 +68,7 @@ LUME_TEST(first_layout_visits_every_node_and_leaf_dirty_skips_clean_subtree) {
   LUME_CHECK_EQ(dirty_inner->Bounds().Height(), 30.0F);
   LUME_CHECK_EQ(clean->Children().at(1)->Bounds().top, 20.0F + 30.0F);
   LUME_CHECK_EQ(clean->Children().at(kCleanLeaves - 1)->Bounds().top,
-                20.0F + 30.0F + static_cast<float>(kCleanLeaves - 2) * 20.0F);
+                20.0F + 30.0F + (static_cast<float>(kCleanLeaves - 2) * 20.0F));
   LUME_CHECK_EQ(dirty->Bounds().Width(), 60.0F);
 
   // An unchanged Layout takes the idle fast path and reports no work.

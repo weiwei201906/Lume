@@ -59,7 +59,7 @@ auto MakeLeaf(std::size_t index) -> std::shared_ptr<lume::Widget> {
 auto BuildTree(std::size_t clean_leaves) -> Tree {
   Tree tree;
   tree.clean_leaves = clean_leaves;
-  tree.viewport_height = static_cast<float>(clean_leaves + kSpineDepth * 2 + 1'024);
+  tree.viewport_height = static_cast<float>(clean_leaves + (kSpineDepth * 2) + 1'024);
   tree.root = std::make_shared<lume::Column>();
   tree.root->SetWidth(kViewportWidth);
   tree.root->SetHeight(tree.viewport_height);
@@ -146,11 +146,11 @@ auto main() -> int {
         work_bounded ? "pass" : "fail");
     passed = work_bounded && passed;
   }
-  if (small_visited > kSpineDepth * 3 + 4) {
+  if (small_visited > (kSpineDepth * 3) + 4) {
     std::println(
         "test_bench_widget_incremental name=widget_leaf_dirty_clean_visited_bound value={} "
         "limit={} status=fail",
-        small_visited, kSpineDepth * 3 + 4);
+        small_visited, (kSpineDepth * 3) + 4);
     passed = false;
   }
 

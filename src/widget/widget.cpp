@@ -369,13 +369,13 @@ auto Widget::ReconcileChildren(std::vector<std::shared_ptr<Widget>> desired) -> 
   // makes the failure deterministic, leaves the tree exactly as it was, and
   // rules out ambiguous matching.
   {
-    std::unordered_set<Key, KeyHash> desired_keys;
-    for (const auto& candidate : incoming) {
-      const Key& key = candidate->GetKey();
+    std::unordered_map<Key, std::size_t, KeyHash> desired_keys;
+    for (std::size_t index = 0; index < incoming.size(); ++index) {
+      const Key& key = incoming[index]->GetKey();
       if (!key.IsSet()) {
         continue;
       }
-      if (!desired_keys.insert(key).second) {
+      if (!desired_keys.emplace(key, index).second) {
         throw std::invalid_argument("Duplicate key among sibling children: " + key.ToString());
       }
     }

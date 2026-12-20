@@ -47,6 +47,14 @@ class Probe;
 
 class ProbeState : public lume::State<Probe> {
  public:
+  [[nodiscard]] auto Controller() const noexcept -> lume::AnimationController* {
+    return controller_.get();
+  }
+
+  int value = 0;
+  int builds = 0;
+
+ protected:
   void InitState() override {
     ++g_counters->init;
     controller_ =
@@ -63,13 +71,6 @@ class ProbeState : public lume::State<Probe> {
   void Dispose() override {
     ++g_counters->dispose;
   }
-
-  [[nodiscard]] auto Controller() const noexcept -> lume::AnimationController* {
-    return controller_.get();
-  }
-
-  int value = 0;
-  int builds = 0;
 
  private:
   std::unique_ptr<lume::AnimationController> controller_;
@@ -95,7 +96,7 @@ class Probe : public lume::StatefulWidget {
   }
 
   [[nodiscard]] auto StatePtr() -> ProbeState* {
-    return static_cast<ProbeState*>(StateObject());
+    return dynamic_cast<ProbeState*>(StateObject());
   }
 
   [[nodiscard]] auto Controller() -> lume::AnimationController* {
@@ -116,15 +117,16 @@ class Panel;
 
 class PanelState : public lume::State<Panel> {
  public:
-  auto Build() -> std::shared_ptr<lume::Widget> override;
-
   int builds = 0;
+
+ protected:
+  auto Build() -> std::shared_ptr<lume::Widget> override;
 };
 
 class Panel : public lume::StatefulWidget {
  public:
-  explicit Panel(std::function<std::shared_ptr<lume::Widget>()> builder)
-      : builder_(std::move(builder)) {}
+  explicit Panel(std::function<std::shared_ptr<lume::Widget>()> builder_fn)
+      : builder(std::move(builder_fn)) {}
 
   void Rebuild() {
     if (auto* state = StatePtr(); state != nullptr) {
@@ -133,7 +135,7 @@ class Panel : public lume::StatefulWidget {
   }
 
   [[nodiscard]] auto StatePtr() -> PanelState* {
-    return static_cast<PanelState*>(StateObject());
+    return dynamic_cast<PanelState*>(StateObject());
   }
 
   [[nodiscard]] auto Builds() -> int {
@@ -141,7 +143,7 @@ class Panel : public lume::StatefulWidget {
     return state == nullptr ? -1 : state->builds;
   }
 
-  std::function<std::shared_ptr<lume::Widget>()> builder_;
+  std::function<std::shared_ptr<lume::Widget>()> builder;
 
  private:
   auto CreateState() -> std::unique_ptr<lume::StateBase> override {
@@ -151,7 +153,7 @@ class Panel : public lume::StatefulWidget {
 
 auto PanelState::Build() -> std::shared_ptr<lume::Widget> {
   ++builds;
-  return Widget().builder_();
+  return Widget().builder();
 }
 
 // A keyed list implemented with the multi-child State::BuildChildren() entry
@@ -160,9 +162,10 @@ class KeyedList;
 
 class KeyedListState : public lume::State<KeyedList> {
  public:
-  auto BuildChildren() -> std::vector<std::shared_ptr<lume::Widget>> override;
-
   int builds = 0;
+
+ protected:
+  auto BuildChildren() -> std::vector<std::shared_ptr<lume::Widget>> override;
 };
 
 class KeyedList : public lume::StatefulWidget {
@@ -176,13 +179,13 @@ class KeyedList : public lume::StatefulWidget {
     order = std::move(next_order);
     with_label = next_with_label;
     label = std::move(next_label);
-    if (auto* state = static_cast<KeyedListState*>(StateObject()); state != nullptr) {
+    if (auto* state = dynamic_cast<KeyedListState*>(StateObject()); state != nullptr) {
       state->SetState();
     }
   }
 
   [[nodiscard]] auto Builds() -> int {
-    const auto* state = static_cast<KeyedListState*>(StateObject());
+    const auto* state = dynamic_cast<KeyedListState*>(StateObject());
     return state == nullptr ? -1 : state->builds;
   }
 
@@ -465,26 +468,29 @@ LUME_TEST(unkeyed_children_match_by_position_and_type) {
   g_counters = &counters;
   auto tree = lume::WidgetTree();
   int revision = 0;
-  auto panel = std::make_shared<Panel>([&revision]() -> std::shared_ptr<lume::Widget> {
+  auto panel = std::make_shared<Panel>([&revision] {
     if (revision == 0) {
-      return lume::Column::Build(Options().WithChildren(lume::Children(std::make_shared<Probe>())));
+      return std::shared_ptr<lume::Widget>(
+          lume::Column::Build(Options().WithChildren(lume::Children(std::make_shared<Probe>()))));
     }
     if (revision == 1) {
       // A sibling inserted before the unkeyed stateful child.
-      return lume::Column::Build(Options().WithChildren(lume::Children(
-          lume::Text::Build(Options().WithText("lead")), std::make_shared<Probe>())));
+      return std::shared_ptr<lume::Widget>(
+          lume::Column::Build(Options().WithChildren(lume::Children(
+              lume::Text::Build(Options().WithText("lead")), std::make_shared<Probe>()))));
     }
     if (revision == 2) {
       // The stateful child is removed; only the Text sibling remains.
-      return lume::Column::Build(
-          Options().WithChildren(lume::Children(lume::Text::Build(Options().WithText("lead")))));
+      return std::shared_ptr<lume::Widget>(lume::Column::Build(
+          Options().WithChildren(lume::Children(lume::Text::Build(Options().WithText("lead"))))));
     }
     if (revision == 3) {
       // Same position, different runtime type: the Text is replaced by a Probe.
-      return lume::Column::Build(Options().WithChildren(lume::Children(std::make_shared<Probe>())));
+      return std::shared_ptr<lume::Widget>(
+          lume::Column::Build(Options().WithChildren(lume::Children(std::make_shared<Probe>()))));
     }
     // The built child itself changes runtime type (Column -> Text).
-    return lume::Text::Build(Options().WithText("leaf"));
+    return std::shared_ptr<lume::Widget>(lume::Text::Build(Options().WithText("leaf")));
   });
   tree.Mount(panel);
   auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
@@ -638,6 +644,7 @@ LUME_TEST(duplicate_keys_are_rejected_without_mutating_the_tree) {
   std::vector<int> order = {1, 2};
   auto panel = std::make_shared<Panel>([&order] {
     std::vector<std::shared_ptr<lume::Widget>> children;
+    children.reserve(order.size());
     for (const int id : order) {
       children.push_back(KeyedProbe(id));
     }
@@ -674,7 +681,7 @@ LUME_TEST(duplicate_keys_are_rejected_without_mutating_the_tree) {
   try {
     (void)tree.Build();
   } catch (const std::invalid_argument& error) {
-    threw = std::string_view{error.what()}.find("Duplicate key") != std::string_view::npos;
+    threw = std::string_view{error.what()}.contains("Duplicate key");
   }
   LUME_CHECK(threw);
   LUME_CHECK_EQ(column->Children().size(), std::size_t{2});
@@ -709,6 +716,7 @@ LUME_TEST(duplicate_keys_on_first_mount_fail_then_recover) {
   std::vector<int> order = {7, 7};
   auto panel = std::make_shared<Panel>([&order] {
     std::vector<std::shared_ptr<lume::Widget>> children;
+    children.reserve(order.size());
     for (const int id : order) {
       children.push_back(KeyedProbe(id));
     }
@@ -846,8 +854,8 @@ LUME_TEST(rebuilt_child_resets_align_self_when_unset) {
 LUME_TEST(key_values_are_value_typed_and_do_not_dirty_paint) {
   lume::Key unset;
   lume::Key text_key{"row-1"};
-  lume::Key other_text_key{std::string{"row-1"}};
-  lume::Key index_key = lume::Key::FromIndex(1);
+  const lume::Key other_text_key{std::string{"row-1"}};
+  const lume::Key index_key = lume::Key::FromIndex(1);
   LUME_CHECK(!unset.IsSet());
   LUME_CHECK(text_key.IsSet());
   LUME_CHECK(text_key == other_text_key);

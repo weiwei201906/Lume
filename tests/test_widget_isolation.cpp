@@ -31,11 +31,12 @@ class Counter;
 
 class CounterState : public lume::State<Counter> {
  public:
+  int value = 0;
+
+ protected:
   auto Build() -> std::shared_ptr<lume::Widget> override {
     return lume::Text::Build(Options().WithText(std::to_string(value)));
   }
-
-  int value = 0;
 };
 
 class Counter : public lume::StatefulWidget {
@@ -54,7 +55,7 @@ class Counter : public lume::StatefulWidget {
 
  private:
   [[nodiscard]] auto StatePtr() -> CounterState* {
-    return static_cast<CounterState*>(StateObject());
+    return dynamic_cast<CounterState*>(StateObject());
   }
 
   auto CreateState() -> std::unique_ptr<lume::StateBase> override {
@@ -190,7 +191,7 @@ LUME_TEST(static_compatibility_helpers_are_thread_scoped) {
     const std::uint64_t before_clear = lume::GlobalSceneGeneration().Value();
     lume::Widget::ClearFocus();
     worker_ok = worker_ok && lume::Widget::Focused() == nullptr;
-    worker_ok = worker_ok && lume::Widget::IsFocused(detached_b.get()) == false;
+    worker_ok = worker_ok && !lume::Widget::IsFocused(detached_b.get());
     worker_ok = worker_ok && lume::GlobalSceneGeneration().Value() > before_clear;
 
     tree_b.Unmount();
@@ -238,8 +239,8 @@ LUME_TEST(wrong_thread_tree_calls_are_counted_and_rejected) {
     worker_ok = worker_ok && !tree.IsFocused(root.get());
     worker_ok = worker_ok && tree.ClickTarget() == nullptr;
     worker_ok = worker_ok && tree.PointerCapture() == nullptr;
-    worker_ok = worker_ok && tree.DispatchKey(MakeChar(U'x')) == false;
-    worker_ok = worker_ok && tree.DispatchPointer(lume::PointerEvent{}) == false;
+    worker_ok = worker_ok && !tree.DispatchKey(MakeChar(U'x'));
+    worker_ok = worker_ok && !tree.DispatchPointer(lume::PointerEvent{});
     worker_ok = worker_ok && tree.Generation() == 0;
     tree.ClearFocus();
     tree.SetClickTarget(other_widget.get());
