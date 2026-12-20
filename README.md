@@ -2,111 +2,81 @@
 
 Lume is a modern C++23 UI framework with a Flutter-like three-layer
 architecture, built as a single [mcpp](https://github.com/mcpp-community/mcpp)
-package.
+package. It targets predictable frame times with **no mutex on the frame path**,
+**bounded queues**, and an explicit **one-frame-in-flight** handshake.
 
-- **Framework**: widgets, a per-root `WidgetTree`, a thin state layer, a
-  weak-parent tree, Taitank flex layout, paint recording, widget registry,
-  gestures, and coroutine-driven animation.
-- **Engine**: a two-thread frame pipeline, bounded command and event channels, a
-  semaphore-driven state machine, a single in-flight frame, and a
-  single-threaded coroutine scheduler.
-- **Embedder**: native platform window, Tgfx device, surface, input, and
-  present. This is the only layer that includes Tgfx.
+## Quick start
 
-Lume is designed for predictable frame times: no mutex on the frame path, no
-unbounded queues, and an explicit one-frame-in-flight handshake. See
-[docs/architecture.md](docs/architecture.md),
-[docs/widgets.md](docs/widgets.md), and
-[docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.2.1](docs/release-notes/v0.2.1.md); backend build instructions are in
-[docs/backends.md](docs/backends.md), package/consumer instructions are in
-[docs/packaging.md](docs/packaging.md), and the v0.1.0 review snapshot (kept for
-history; see the release notes for current state) is in
-[docs/audit-2026-12-05.md](docs/audit-2026-12-05.md).
+Use **mcpp 2026.12.18.1**, **GCC 16.2**, and **CMake 3.20+** on Linux or Windows
+(**Git Bash**); see [Requirements](#requirements).
+
+```bash
+./scripts/bootstrap.sh          # initialize thirdparty submodules
+./scripts/build-thirdparty.sh   # build Tgfx and native dependencies once
+./scripts/build.sh              # mcpp build
+./scripts/test.sh               # mcpp test
+```
+
+See [Build](#build) and [CONTRIBUTING.md](CONTRIBUTING.md); the **current release
+is [v0.2.1](docs/release-notes/v0.2.1.md)** (history: [CHANGELOG.md](CHANGELOG.md)).
 
 ## Status
 
-The vertical slice is functional:
+**v0.2.1** is functional on **Linux (EGL/X11)** and **Windows/MinGW (WGL)** with
+**61 tests** passing. **macOS is experimental** and not built in CI.
 
-- [x] Package and module skeleton
-- [x] Architecture and coroutine design
-- [x] SPSC ring, semaphore, task scheduler
-- [x] Engine state machine, message loop, frame synchronization
-- [x] Single in-flight frame with a fail-closed presentation timeout
-- [x] Win32 native window and Tgfx WGL surface
-- [x] Linux/X11 native window and Tgfx EGL surface
-- [ ] macOS native window (experimental adapter shell; not built in CI)
-- [x] Pointer message pump, hit testing, and click dispatch
-- [x] Per-root `WidgetTree` for focus, click, capture, and input routing
-- [x] Window resize events and UI relayout
-- [x] FreeType CPU text metrics and per-path font caches
-- [x] Taitank flex layout and base widgets (Widget, Row, Column, Spacer, Text)
-- [x] Widget registry and mcpplibs.cmdline-backed configuration
-- [x] Widget subclassing and typed registration (`Button`, custom cards)
-- [x] Animation controllers and a frame-driven animation scheduler
-- [x] UI coroutine scheduler with awaitable animation completion
-- [x] Tap/drag gesture detector with pointer capture
-- [x] Single-line text field with focus and keyboard editing
-- [x] `StatelessWidget`, `StatefulWidget`, and `State<W>` build layer
-- [x] Fluent `Widget::Options`, `Children(...)`, and typed `Build()` factories
-- [x] Stress benchmarks for queues, frame encoding, coroutines, layout, widgets,
-      and text
-- [x] Steady-state allocation checks and documented performance budgets
-- [x] Linux and Windows/MinGW CI, release preflight, and package consumer check
-- [x] Isolated mcpp sandbox consumer and public-package consistency check
-- [x] Sharded parallel clang-tidy and a reusable Linux+Windows build workflow
-- [x] Incremental text-cache eviction, O(1) build queue, and allocation-free
-      captured pointer dispatch
-- [x] One-command local preflight (`scripts/check.sh`) and CONTRIBUTING guide
-- [x] Modules-first `build.mcpp` (`import std; import mcpp; import
-      mcpplibs.os;`, no C headers or platform macros)
-- [x] Runtime flags parsed by `mcpplibs.cmdline`; gflags dependency removed
-- [x] Callback-less Buttons are disabled in hit testing; opt-in clip-to-bounds
-      painting (`Button` clips by default)
-- [x] Text metrics mirror Tgfx's advance model; font-size cache keys use full
-      float bits
-- [x] Grow-on-demand 16 MiB text arena, bounded drop warnings, configurable
-      presentation timeout, single command-budget default
-- [x] Deterministic coroutine/ring-queue contract violations instead of
-      assert-only aborts
-- [x] Rolling native payload prerelease (`native-linux-x64-gl.tar.zst`,
-      `native-windows-x64-gl.tar.zst`) for CI and external `LUME_INSTALL_DIR`
-- [x] Differential PR clang-tidy with nightly full coverage, run cancellation,
-      and docs-only CI skips
-- [x] Distinct issue forms for bug, feature, performance, DevEx, docs, and
-      questions
-- [x] Linux (EGL) and Windows (MinGW/WGL) OpenGL payloads in the release archive
-- [ ] Gesture arena and multi-pointer gestures
-- [ ] Offscreen render tests
+| Area | Implemented |
+| --- | --- |
+| **Framework** | Widgets, per-root `WidgetTree` (**per-tree ownership**, **keyed reconciliation**), state layer, Taitank layout, registry, gestures, coroutines |
+| **Layout, DPI, input** | **Incremental bounds** (`LayoutStats`), **logical-DIP** geometry and fonts, Windows per-monitor v2 scaling, hover, **per-pointer capture**, UTF-8 selection, **TextField scroll**, **Win32-only IME preedit**, pull-only `Semantics()` |
+| **Engine and embedder** | Two-thread pipeline, bounded channels, **single in-flight frame** with fail-closed timeout; Win32/X11 Tgfx windows; FreeType metrics |
+
+**Known limitations**
+
+- **Pointer scope:** no gesture arena, pinch/rotation, or touch/pen pointer ids
+  (adapters emit pointer id **0** only).
+- **Accessibility and IME:** no OS screen-reader bridges or semantics action
+  dispatch; IME preedit is **Win32-only** (no X11 XIM or macOS marked text).
+- **TextField:** single-line only; no Home/End, word motion, clipboard,
+  undo/redo, double-click selection, bidi, or shaping.
+- **Platforms and layout:** Taitank still ends `DoLayout` with a full-tree
+  `ConvertLayoutResult`; macOS Retina scaling and Linux scale detection remain;
+  Windows Vulkan/D3D12 smoke tests stay local; offscreen render tests are
+  pending; `RenderThread::Wait()` is unbounded.
 
 ## Architecture
 
-Interactive diagram: [GitDiagram - weiwei201906/Lume](https://gitdiagram.com/weiwei201906/lume).
+Lume has three layers, and only the embedder includes Tgfx: the **Framework**
+(widgets, per-root `WidgetTree`, state layer, Taitank layout, paint recording,
+gestures), the **Engine** (two-thread frame pipeline, bounded channels, single
+in-flight `Frame`, coroutine scheduler), and the **Embedder** (native window,
+Tgfx device/surface, input, present, DPI, fonts). [docs/architecture.md](docs/architecture.md)
+is normative for layers, frames, lifetimes, and limits; see also
+[docs/widgets.md](docs/widgets.md) and [docs/coroutines.md](docs/coroutines.md).
 
-The architecture overview below is fetched dynamically from GitDiagram's
-current diagram for this repository:
+The overview below is fetched dynamically from GitDiagram's current diagram:
 
 [![Architecture diagram of weiwei201906/Lume](https://gitdiagram.com/weiwei201906/lume/diagram.png)](https://gitdiagram.com/weiwei201906/lume?utm_source=readme&utm_medium=picture)
 
 GitDiagram draws this picture from the repository's file tree, README, and
-sampled source files. It does not watch every push: after architecture changes,
-open the interactive page and use **Regenerate** so GitDiagram redraws from the
-latest code. The image URL above then serves the new picture without a README
-edit; GitHub proxies and caches hotlinked images, so the change can lag in the
-GitHub render. Click the picture to open the interactive, current view. The
-diagram is an AI-generated overview; use
-[docs/architecture.md](docs/architecture.md) and the source for the normative
-details.
+sampled source files. It does **not** watch every push: after architecture
+changes, open the interactive [GitDiagram page](https://gitdiagram.com/weiwei201906/lume)
+and use **Regenerate** so it redraws from the latest code. The image URL above
+then serves the new picture without a README edit, but GitHub proxies and caches
+hotlinked images, so the render can lag. Click the picture for the current
+interactive view. The diagram is an AI-generated overview; use
+[docs/architecture.md](docs/architecture.md) and the source for normative details.
 
 ### Detailed flowchart
 
-The Mermaid flowchart below is refreshed from GitDiagram's Markdown twin
+The Mermaid flowchart below is the detailed, clickable counterpart to the dynamic
+picture above. It is refreshed from GitDiagram's Markdown twin
 (`https://gitdiagram.com/weiwei201906/lume.md`) by the scheduled
-`.github/workflows/gitdiagram.yml` workflow. After using **Regenerate** on
-GitDiagram, run `python3 scripts/refresh-gitdiagram.py` (or dispatch the
-workflow) to pull the new detailed flowchart into this block. The dynamic
-picture above is the compact overview; this is the detailed, clickable
-flowchart.
+[.github/workflows/gitdiagram.yml](.github/workflows/gitdiagram.yml) workflow
+(**daily at 04:23 UTC**, plus manual dispatch). After **Regenerate** on GitDiagram,
+run `python3 scripts/refresh-gitdiagram.py` (or dispatch the workflow) to pull the
+new flowchart into this block. **Do not hand-edit** the block between the
+markers; the script owns it.
 
 <!-- GITDIAGRAM:MERMA:START -->
 ```mermaid
@@ -216,111 +186,68 @@ class node_developer,node_tgfx toneIndigo
 <!-- GITDIAGRAM:MERMA:END -->
 ## Requirements
 
-- mcpp 2026.12.18.1 or newer (`mcpplibs.os` 0.4.14 needs mcpp >= 2026.12.13.1;
-  CI pins 2026.12.18.1)
-- GCC 16 (default toolchain) for the module build
-- CMake 3.20 or newer for the native thirdparty build
-- Bash (Git Bash on Windows) for the scripts
-- clang-format and clang-tidy for the lint gates (Linux CI installs both)
+| Requirement | Version / note |
+| --- | --- |
+| `mcpp` / compiler | **2026.12.18.1** or newer (CI pin; `mcpplibs.os` 0.4.14 needs >= 2026.12.13.1), **GCC 16.2** via mcpp's default toolchain |
+| Native build and lint | **CMake 3.20+**, **Bash** (**Git Bash** on Windows), **clang-format** and **clang-tidy** |
 
-CI runs the build, tests, and release benchmark budgets on Linux and on
-Windows/MinGW (MSYS2 MINGW64); Linux CI also runs the lint gates, clang-tidy,
-and the package consumer check. Pull requests use differential clang-tidy: only
-translation units affected by the diff run (`src/**` runs the library unity TU,
-`tests/<name>.cpp` runs that test TU, a linted `platform/*.cpp` adapter runs its
-TU; tidy tooling, shared headers, and thirdparty changes fall back to the full
-set). Full clang-tidy coverage runs on pushes to main and `v*` tags, manual
-dispatch, CD preflight, and the nightly schedule (daily at 03:17 UTC). Native
-thirdparty installs normally come from the `native-rolling` prerelease assets
-(verified by key/SHA-256/layout), with the Actions cache and a source build as
-fallbacks; `payloads.yml` refreshes them from main. Documentation-only pushes
-and pull requests (`**.md`, `docs/**`, `LICENSE`, issue templates) skip CI;
-newer runs for the same ref cancel the previous run (scheduled and push runs use
-separate concurrency groups). A post-merge `sandbox-consistency` job (Linux and
-Windows, plus manual `workflow_dispatch`) runs `scripts/check-sandbox.sh`: it
-initializes a fresh isolated mcpp home, checks `mcpp self doctor`, verifies the
-public mcpp-index descriptor and release asset SHA-256, then runs
-`mcpp new` + `mcpp add weiwei201906.lume@<version>` + `mcpp build` + `mcpp run`
-in that sandbox. If the public index does not yet carry the current version the
-job reports SKIP; it never falls back to a path dependency. See
-[.github/workflows/ci.yml](.github/workflows/ci.yml).
-
-On Windows, set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
-`PATH`, and set `CMAKE_MAKE_PROGRAM` to `mingw32-make` if CMake cannot find it.
+CI runs on **Linux** and **Windows/MinGW (MSYS2 MINGW64)**: both build, test,
+and enforce release benchmark budgets; Linux also runs lint, clang-tidy, and
+`scripts/check-package.sh`. Pull requests lint only affected TUs; full clang-tidy
+runs on main/`v*` pushes, manual dispatch, CD preflight, and **nightly at 03:17
+UTC**. Native thirdparty usually comes from **`native-rolling`** assets (key,
+SHA-256, layout, and backend verified), then the Actions cache and a source
+build. Docs-only pushes and PRs (`**.md`, `docs/**`, `LICENSE`, issue templates)
+**skip CI**, and newer runs for the same ref cancel the previous. See
+[.github/workflows/ci.yml](.github/workflows/ci.yml) and
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Build
 
+Once the native stack is built (see [Quick start](#quick-start)), run:
+
 ```bash
-./scripts/bootstrap.sh          # initialize thirdparty submodules
-./scripts/build-thirdparty.sh   # build Tgfx and native dependencies once
 ./scripts/build.sh              # mcpp build
-./scripts/test.sh               # mcpp test
-./scripts/tidy.sh               # clang-tidy gate
-./scripts/format.sh --check     # formatting gate
-./scripts/check-ascii.sh        # ASCII-only gate
-./scripts/check-version.sh      # version metadata gate
-./scripts/bench.sh              # performance budget gate (release profile)
-./scripts/check.sh --all        # local preflight for all gates
+./scripts/test.sh               # headless test suite
+./scripts/bench.sh              # release performance budgets
+./scripts/check.sh --all        # fast, build, test, bench, tidy, package
 ```
 
-`scripts/check.sh --fast`, `--tidy`, `--package`, and `--all` wrap the gates
-above; `--tidy` generates the glog header a fresh checkout needs.
-`LUME_TIDY_DIFF_BASE=origin/main ./scripts/tidy.sh` lints only the translation
-units affected by the committed diff; add `LUME_TIDY_DRY_RUN=1` to print the
-selection without invoking clang-tidy. With the variable unset, every TU runs
-(the default for local runs, main pushes, and releases).
-See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and when to run which
-gate.
+`scripts/check.sh` modes: **`--fast`** (`check-version.sh`, `check-ascii.sh`,
+`format.sh --check`), **`--tidy`** (glog header, clang-tidy), **`--package`**
+(clean-tree package/consumer), **`--sandbox`** (post-merge public package), and
+**`--all`** (fast, build, test, bench, tidy, package). `--tidy` needs initialized
+submodules and native headers from `scripts/build-thirdparty.sh`; `--package`
+needs a clean Git tree because it packages committed `HEAD`.
+`scripts/check-package.sh` builds the library, creates the source archive with
+`scripts/make-source-archive.sh`, verifies SHA-256 independently, and runs a
+headless downstream consumer.
 
-Run the package consumer check (requires a clean working tree; builds the
-library, creates the source archive with `scripts/make-source-archive.sh`, verifies the SHA-256 independently, and
-builds and runs a headless downstream consumer):
-
-```bash
-./scripts/check-package.sh
-```
+`LUME_TIDY_DIFF_BASE=origin/main ./scripts/tidy.sh` lints only TUs affected by the
+committed diff; see [CONTRIBUTING.md](CONTRIBUTING.md) for tidy selection and the
+change-to-gate matrix.
 
 ### Rolling native payloads
 
-CI, CD, and external users can skip the native thirdparty source build by
-downloading the rolling payload for Linux x64 or Windows x64 from the
-[`native-rolling`](https://github.com/weiwei201906/Lume/releases/tag/native-rolling)
-prerelease. Each archive contains a top-level `_install/` directory:
+Download a rolling payload from the [`native-rolling`](https://github.com/weiwei201906/Lume/releases/tag/native-rolling)
+prerelease to skip the native source build. Assets: `native-linux-x64-gl`,
+`native-windows-x64-gl`, `native-windows-x64-vulkan`, and
+`native-windows-x64-d3d12` (`.tar.zst`), each containing a top-level `_install/`:
 
 ```bash
-mkdir -p /tmp/lume-native
-curl -L -o /tmp/lume-native/native-linux-x64-gl.tar.zst \
+curl -L --create-dirs -o /tmp/lume-native/native-linux-x64-gl.tar.zst \
   https://github.com/weiwei201906/Lume/releases/download/native-rolling/native-linux-x64-gl.tar.zst
 zstd -dc /tmp/lume-native/native-linux-x64-gl.tar.zst | tar -xf - -C /tmp/lume-native
-export LUME_INSTALL_DIR=/tmp/lume-native/_install
-./scripts/build.sh
+LUME_INSTALL_DIR=/tmp/lume-native/_install ./scripts/build.sh
 ```
 
-Windows users download `native-windows-x64-gl.tar.zst`, `native-windows-x64-vulkan.tar.zst`, or `native-windows-x64-d3d12.tar.zst` (MinGW GCC 16.2, x64); `native-payloads.json` keeps `linux`/`windows` for OpenGL and adds `windows-vulkan`/`windows-d3d12`.
-Extracting into a checkout's `thirdparty/` restores `thirdparty/_install`
-directly, so `LUME_INSTALL_DIR` is then unnecessary. `native-payloads.json`
-records the source commit, payload key, compiler, CMake version, submodule
-revisions, and each asset's SHA-256/size; `SHA256SUMS` covers both payloads and
-the manifest. These are rolling, cache-like assets replaced in place on relevant
-main pushes, not versioned releases: compare the manifest's compiler, CMake, and
-submodule fields with your environment, and fall back to
-`scripts/build-thirdparty.sh` if they do not match. CI accepts a payload only
-when its key matches and verifies the SHA-256 and layout, otherwise it falls
-back to the guarded Actions cache and a source build.
-
-Lume is a library package: applications import `lume`, configure the window, and
-own their widget tree. `Application` owns a `WidgetTree` for the root passed to
-`Run`; tests can mount a `WidgetTree` directly. See
-[docs/widgets.md](docs/widgets.md) for the widget API and
-[CHANGELOG.md](CHANGELOG.md) for the release history.
-
-Runtime flags, parsed by `mcpplibs.cmdline`, are `target_fps`, `max_frames`,
-`render_queue_capacity`, `command_budget`, `event_queue_capacity`,
-`present_timeout_ms` (default 5000 ms, 0 = no deadline), and `font_path`.
-`--help` and `--version` print and exit 0; usage errors print a message and exit
-2; value-range checks still report `ConfigError` from `CreateConfig`. Window
-title and size are set by application code on the `Config` returned by
-`CreateConfig`.
+Extracting into a checkout's `thirdparty/` restores `thirdparty/_install`, so
+`LUME_INSTALL_DIR` is then unnecessary. `native-payloads.json` records the source
+commit, payload key, compiler, CMake version, submodule revisions, and asset
+SHA-256/size; `SHA256SUMS` covers all payloads and the manifest. These are
+**rolling, cache-like assets replaced in place** on relevant main pushes, not
+versioned releases: compare the manifest with your environment, and fall back to
+`scripts/build-thirdparty.sh` on a mismatch.
 
 ## Configuration
 
@@ -331,111 +258,113 @@ config->window_width = 960;
 config->window_height = 600;
 config->target_fps = 120;
 config->present_timeout_ms = 5000;  // 0 = wait without a deadline
-
 lume::Application app(config);
 return app.Run(root);
 ```
 
-`Application::Run` returns nonzero for an invalid configuration, a null root, a
-re-entrant call, a window-creation failure, a fatal presentation timeout, or an
-engine error. Directly constructed `Config` values are checked with
-`lume::ValidateConfig`/`lume::ConfigError` before the window is created.
+Lume is a library package: applications import `lume`, configure the window, and
+own their widget tree. `Application` owns a `WidgetTree` for the root passed to
+`Run`; tests can mount a `WidgetTree` directly. Runtime flags are parsed by
+**`mcpplibs.cmdline` 0.7.0**:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `target_fps` | **60** | target frame rate (1..1000) |
+| `max_frames` | **0** | stop after N frames; **0 = until the window closes** |
+| `render_queue_capacity` | **64** | frames the UI-to-render command ring holds (2..2^20) |
+| `command_budget` | **16384** | per-frame render command limit (64..2^24) |
+| `event_queue_capacity` | **256** | control events in flight (16..2^20) |
+| `present_timeout_ms` | **5000** | presentation deadline; **0 = unlimited**, max **600000** |
+| `font_path` | empty | default TTF/OTF; empty uses platform font candidates |
+
+`--help` and `--version` exit **0**; usage errors exit **2**; value-range checks
+still report `ConfigError` from `CreateConfig`. Window title and size (logical
+DIPs) are set on the returned `Config`. `Application::Run` returns nonzero for an
+invalid configuration, null root, re-entrant call, window-creation failure, fatal
+presentation timeout, or engine error; directly constructed `Config` values are
+checked with `lume::ValidateConfig`/`lume::ConfigError` before window creation.
 
 ## Layout
 
-```
-platform/     native Win32, X11, and macOS window adapters
-src/
-  core/       geometry, color, input events, value types
-  config/     cmdline-backed immutable configuration
-  foundation/ SPSC rings, semaphores, tasks, scheduler
-  render/     command stream, Frame, PaintContext
-  layout/     Taitank wrapper
-  text/       FreeType CPU text metrics and caches
-  widget/     Widget, WidgetTree, state layer, registry, concrete widgets
-  animation/  controllers, scheduler, curves
-  gesture/    tap/drag gesture detector
-  engine/     engine state machine and render thread
-  embedder/   native window and Tgfx integration
-  app/        Application, FrameGovernor, run()
-  lume.cppm   public root
-tests/        smoke, correctness, stress, and benchmark binaries
-docs/         architecture, widgets, backends, packaging, release notes
-thirdparty/   git submodules and native build output
-scripts/      build, lint, benchmark, and packaging tooling
-```
+| Path | Contents |
+| --- | --- |
+| `src/` | `core`, `config`, `foundation`, `render`, `layout`, `text`, `widget`, `animation`, `gesture`, `engine`, `embedder`, `app`; public root `lume.cppm` |
+| `platform/` | native Win32, X11, and macOS window adapters |
+| `tests/`, `docs/`, `scripts/`, `thirdparty/` | tests and benchmarks; docs; build, lint, and packaging tooling; submodules and native build output |
 
-## Graphics backend
+## Graphics backends
 
-The backend is selected when the native thirdparty is configured:
+The backend is chosen when the native thirdparty stack is configured, not when
+the package is consumed: `LUME_BACKEND` configures the native build, which
+records `<install>/lume_backend.txt`; `build.mcpp` reads that marker. `opengl` is
+the release-verified default.
 
-```bash
-LUME_BACKEND=opengl ./scripts/build-thirdparty.sh
-```
+| Platform | Backend | Status |
+| --- | --- | --- |
+| Linux x64 | **OpenGL ES / EGL + X11** | default; CI-tested; default + `linux-x64-gl` archives |
+| Windows x64 | **OpenGL / WGL** | default; CI-tested (MinGW); default + `windows-x64-gl` archives |
+| Windows x64 | **Vulkan** | CD-built payload; `windows-x64-vulkan` archive; local smoke test |
+| Windows x64 | **D3D12** | CD-built payload; `windows-x64-d3d12` archive; local smoke test |
+| macOS | OpenGL / CGL, Metal opt-in | experimental adapter shell; **not built in CI** |
 
-`opengl` is the default backend; the Linux (EGL/X11) and Windows (WGL) paths
-are CI-tested. Windows Vulkan and D3D12 are available through the pinned payload
-bootstrap:
-
-```bash
-LUME_BACKEND=vulkan ./scripts/fetch-backend-deps.sh vulkan
-LUME_BACKEND=vulkan ./scripts/build-thirdparty.sh
-LUME_BACKEND=vulkan ./scripts/build.sh
-```
-
-Windows Vulkan and D3D12 were smoke-tested locally with the MinGW toolchain;
-CD now builds their native payloads in `backend-payloads.yml` and publishes
-per-platform/per-backend archives. The default archive carries OpenGL native
-trees for Linux and Windows/MinGW (`thirdparty/_install` and
-`thirdparty/_install-windows`); variant archives
-(`weiwei201906.lume-<version>-linux-x64-gl.tar.gz`,
-`-windows-x64-gl`, `-windows-x64-vulkan`, `-windows-x64-d3d12`) each carry one
-matching `thirdparty/_install` and select it through `lume_backend.txt`.
-Extract a variant and set `LUME_INSTALL_DIR=<extracted>/thirdparty/_install` if
-building from a separate checkout. The package consumer check exercises the
-library on native Linux. D3D12 needs the `dcomp` and `d3dcompiler` import
-libraries. The macOS Objective-C++ shell is in `platform/macos.mm` and remains
-experimental; macOS and Linux Vulkan are excluded from the artifact matrix.
-See [docs/backends.md](docs/backends.md).
-
-## Conventions
-
-- Google C++ style, 100 columns, clang-tidy clean.
-- ASCII only in source, scripts, documentation, and commit messages.
-- Every mutable object has one owning thread.
-- Weak pointers are only for cycles and cross-layer handles; ownership is
-  always strong and explicit.
+**Linux Vulkan is unavailable**: the pinned Tgfx revision has no X11
+`VulkanWindow`. D3D12 needs the `dcomp` and `d3dcompiler` import libraries;
+Windows Vulkan/D3D12 runtime smoke tests remain local. Run
+`LUME_BACKEND=opengl ./scripts/build-thirdparty.sh` by default, or
+`LUME_BACKEND=vulkan ./scripts/build-thirdparty.sh` (or `d3d12`; both fetch
+pinned shader payloads); `LUME_BACKEND` configures only the native stack, so
+build Lume against the same tree with `LUME_INSTALL_DIR`. See
+[docs/backends.md](docs/backends.md) for separate install trees, payload
+variables, and the MinGW shader prelude.
 
 ## Releases
 
-The project version is declared once in `mcpp.toml` and exposed at runtime as
-`lume::kLumeVersion`; cmdline's `--version` (bare version) and the glog startup
-banner use the same value. Pushing a `v*` tag runs
-[.github/workflows/cd.yml](.github/workflows/cd.yml). A `preflight` job must
-pass first: version consistency, ASCII, formatting, and clang-tidy
-(`scripts/check.sh --tidy`). A reusable Linux+Windows build workflow then runs
-the native builds, tests, release benchmarks, and the Linux package consumer
-check; a Windows failure stops the release. Its legs upload the Linux and
-Windows OpenGL payloads. A `backend-payloads` job builds the Windows Vulkan and
-D3D12 native payloads; `release` needs preflight, build, and backend payloads,
-requires `docs/release-notes/v<version>.md` (there is no CHANGELOG fallback),
-and runs `scripts/package-matrix-release.sh`. It publishes the default
-`weiwei201906.lume-<version>.tar.gz` with both OpenGL payloads plus the
-per-platform/per-backend variants (`-linux-x64-gl`, `-windows-x64-gl`,
-`-windows-x64-vulkan`, `-windows-x64-d3d12`), the Form A
-`weiwei201906.lume.lua` descriptor for the default archive,
-`release-matrix.json`, and `SHA256SUMS`. macOS and Linux Vulkan are excluded by
-design. The default archive remains the mcpp-index package; variant users pick
-the matching archive and point `LUME_INSTALL_DIR` at its
-`thirdparty/_install`. The Form A descriptor is prepared for publication in
-[`mcpp-index`](https://github.com/mcpplibs/mcpp-index) under the package identity
-`weiwei201906.lume`; `scripts/check-package.sh` independently verifies the
-tarball digest and fails closed during the Linux build leg. Release notes are
-required and are used as the GitHub release body. After the matching mcpp-index
-PR is merged, run the `sandbox-consistency` workflow (or push to main) to
-verify the public package in an isolated mcpp home; a version not yet in the
-index is reported as SKIP, not as a pass.
+The version lives in `mcpp.toml`, is exposed as `lume::kLumeVersion`, and is
+reused by `--version` and the glog banner. Pushing a `v*` tag runs
+[.github/workflows/cd.yml](.github/workflows/cd.yml): `preflight` (version, ASCII,
+format, clang-tidy), the Linux+Windows build (tests, release benchmarks, Linux
+consumer check), `payloads` (Windows Vulkan/D3D12), then `release`, which requires
+`docs/release-notes/v<version>.md` (no CHANGELOG fallback) and runs
+`scripts/package-matrix-release.sh`. Any failing leg stops the release.
+
+| Artifact | Platform | Backend / payload |
+| --- | --- | --- |
+| `weiwei201906.lume-<version>.tar.gz` | Linux + Windows | default combined **OpenGL** archive: Linux EGL/X11 in `thirdparty/_install`, Windows MinGW/WGL in `thirdparty/_install-windows`, plus `weiwei201906.lume.lua` |
+| `...-linux-x64-gl.tar.gz` | Linux x64 | OpenGL ES / EGL + X11, one `thirdparty/_install` |
+| `...-windows-x64-gl.tar.gz` | Windows x64 | OpenGL / WGL, one `thirdparty/_install` |
+| `...-windows-x64-vulkan.tar.gz` | Windows x64 | Vulkan, one `thirdparty/_install` |
+| `...-windows-x64-d3d12.tar.gz` | Windows x64 | D3D12, one `thirdparty/_install` |
+
+Every release also publishes `release-matrix.json` (version, commit, per-variant
+archive name/SHA-256, platform, backend, marker, exclusions) and `SHA256SUMS`
+(default archive, four variants, descriptor, matrix). Variant archives embed one
+matching `thirdparty/_install` selected via `lume_backend.txt`; set
+`LUME_INSTALL_DIR=<extracted>/thirdparty/_install` for a separate checkout.
+**macOS and Linux Vulkan are excluded by design.**
+
+The default archive remains the mcpp-index package (`weiwei201906.lume`); its Form
+A descriptor is prepared for [`mcpp-index`](https://github.com/mcpplibs/mcpp-index).
+Release notes are required and used as the GitHub release body. After the
+matching index PR merges, run `sandbox-consistency` (or push to main); a version
+not yet in the index reports **SKIP**, not a pass. See [docs/packaging.md](docs/packaging.md).
+History: [CHANGELOG.md](CHANGELOG.md), `docs/release-notes/`, and the historical
+[v0.1.0 review snapshot](docs/audit-2026-12-05.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the change-to-gate matrix, PR
+checks, and Windows caveats. Docs follow [docs/style.md](docs/style.md):
+**short, current, and normative where they describe contracts**, with key terms,
+defaults, and limits in bold. Conventions:
+
+- **Google C++ style**, **100 columns**, clang-tidy clean.
+- **ASCII only** in source, scripts, documentation, and commit messages; LF
+  endings with no trailing whitespace.
+- Every mutable object has **one owning thread**; ownership is strong and
+  explicit, with weak pointers only for cycles and cross-layer handles.
+- Run **`./scripts/check.sh --fast`** before pushing; docs-only changes need only
+  the fast gate.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+**GPL-3.0-or-later**. See [LICENSE](LICENSE).
