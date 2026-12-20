@@ -52,7 +52,7 @@ body:
     attributes:
       label: Environment
       description: OS, compiler, mcpp version, Lume version, backend.
-      placeholder: "Windows 11, GCC 16.2, mcpp 2026.10.24.1, v0.1.8, OpenGL"
+      placeholder: "Windows 11, GCC 16.2, mcpp 2026.12.18.1, v0.1.8, OpenGL"
     validations:
       required: true
 

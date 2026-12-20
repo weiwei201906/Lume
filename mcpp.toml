@@ -17,6 +17,12 @@ kind = "lib"
 [dependencies]
 mcpplibs.cmdline = "0.7.0"
 
+[build-dependencies]
+mcpplibs.os = "0.4.14"
+# Windows-only link flags for the build program that imports mcpplibs.os; see
+# tools/mcpp-os-link/mcpp.toml for why this workaround exists.
+lume-mcpp-os-link = { path = "tools/mcpp-os-link" }
+
 [build]
 include_dirs = ["src"]
 cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wsign-conversion"]

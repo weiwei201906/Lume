@@ -1,0 +1,33 @@
+[package]
+name        = "lume-mcpp-os-link"
+version     = "0.0.0"
+description = "Build-only Windows link flags for Lume's mcpplibs.os build program"
+license     = "GPL-3.0-or-later"
+standard    = "c++23"
+
+[lib]
+path = "src/os_link.cppm"
+
+[build]
+sources = []
+
+# mcpp 2026.12.18.1 evaluates `cfg(env = "msvc")` as true on Windows when no
+# explicit --target is passed (it is false with --target x86_64-w64-mingw32), so
+# openkal-windows 0.24.1's
+#   [target.'cfg(all(windows, not(env = "msvc")))'.build] ldflags = [...]
+# is not read in the default build. Without those libraries the build-program
+# link that imports mcpplibs.os fails on the Windows NT imports, and GCC on PE
+# emits the libstdc++ make_shared tag as a non-COMDAT duplicate. A
+# [build-dependencies] package's target build flags do reach that link, so this
+# package contributes them. It carries no code and is not imported. Remove it
+# once the mcpp pin no longer needs the workaround.
+[target.windows.build]
+ldflags = [
+  "-Wl,--allow-multiple-definition",
+  "-lntdll",
+  "-lsynchronization",
+  "-lshell32",
+  "-lkernel32",
+  "-lbcrypt",
+  "-ladvapi32",
+]

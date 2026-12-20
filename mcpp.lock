@@ -11,3 +11,21 @@ version = "0.7.0"
 source  = "index+mcpplibs@0.7.0"
 hash    = "fnv1a:d6255b99c44a8b14"
 
+[package."openkal"]
+namespace = "mcpplibs"
+version = "0.27.1"
+source  = "index+mcpplibs@0.27.1"
+hash    = "fnv1a:57587d076d390985"
+
+[package."openkal-windows"]
+namespace = "mcpplibs"
+version = "0.24.1"
+source  = "index+mcpplibs@0.24.1"
+hash    = "fnv1a:a6249823912679fc"
+
+[package."os"]
+namespace = "mcpplibs"
+version = "0.4.14"
+source  = "index+mcpplibs@0.4.14"
+hash    = "fnv1a:ef813d0e6e277450"
+

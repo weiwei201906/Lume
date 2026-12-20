@@ -139,7 +139,7 @@ jobs:
             libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev
 
       - name: Install mcpp
-        run: python3 -m pip install --user "mcpp-bin==2026.10.24.1"
+        run: python3 -m pip install --user "mcpp-bin==2026.12.18.1"
 
       - name: Build native thirdparty
         run: ./scripts/build-thirdparty.sh

@@ -58,8 +58,8 @@ The vertical slice is functional:
 - [x] Incremental text-cache eviction, O(1) build queue, and allocation-free
       captured pointer dispatch
 - [x] One-command local preflight (`scripts/check.sh`) and CONTRIBUTING guide
-- [x] Modules-first `build.mcpp` (`import std; import mcpp;`, no C headers or
-      platform macros; `mcpplibs.os` tracked in #55)
+- [x] Modules-first `build.mcpp` (`import std; import mcpp; import
+      mcpplibs.os;`, no C headers or platform macros)
 - [x] Runtime flags parsed by `mcpplibs.cmdline`; gflags dependency removed
 - [x] Callback-less Buttons are disabled in hit testing; opt-in clip-to-bounds
       painting (`Button` clips by default)
@@ -177,7 +177,8 @@ class node_developer,node_tgfx toneIndigo
 
 ## Requirements
 
-- mcpp 2026.10.24.1 or newer
+- mcpp 2026.12.18.1 or newer (`mcpplibs.os` 0.4.14 needs mcpp >= 2026.12.13.1;
+  CI pins 2026.12.18.1)
 - GCC 16 (default toolchain) for the module build
 - CMake 3.20 or newer for the native thirdparty build
 - Bash (Git Bash on Windows) for the scripts

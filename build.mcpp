@@ -4,9 +4,10 @@
 // native thirdparty install tree and contributes the private include paths,
 // static libraries, and the Taitank translation units that Lume needs.
 //
-// The program is modules-first: the standard library comes from `import std;`
-// and the build directives, target OS, and manifest directory from the typed
-// API in `import mcpp;`. No C headers or preprocessor macros are used.
+// The program is modules-first: the standard library comes from `import std;`,
+// the build directives and manifest directory from the typed API in
+// `import mcpp;`, and the target platform constants and environment from
+// `import mcpplibs.os;`. No C headers or preprocessor macros are used.
 //
 // The thirdparty root is resolved in this order:
 //   1. LUME_THIRDPARTY_DIR
@@ -14,12 +15,13 @@
 //   3. ./thirdparty for standalone Lume development
 import std;
 import mcpp;
+import mcpplibs.os;
 
 namespace {
 
-auto GetEnv(const char* name) -> std::string {
-  const char* value = std::getenv(name);
-  return value == nullptr ? std::string{} : std::string{value};
+auto GetEnv(std::string_view name) -> std::string {
+  auto value = mcpplibs::os::env::get(name);
+  return value.has_value() ? *value : std::string{};
 }
 
 auto FindThirdpartyRoot(const std::filesystem::path& project_root) -> std::filesystem::path {
@@ -42,10 +44,6 @@ auto main() -> int {
   const std::filesystem::path project_root =
       manifest.empty() ? std::filesystem::current_path() : std::filesystem::path{manifest};
   const std::filesystem::path thirdparty = FindThirdpartyRoot(project_root);
-  // mcpplibs.os would provide these platform checks as compile-time constants;
-  // until the mcpp pin can move to a version that resolves it (issue #55), the
-  // target OS comes from mcpp's typed build environment instead.
-  const std::string target_os = mcpp::target_os();
 
   mcpp::rerun_if_env_changed("LUME_THIRDPARTY_DIR");
   mcpp::rerun_if_env_changed("LUME_INSTALL_DIR");
@@ -56,7 +54,7 @@ auto main() -> int {
   const std::string install_override = GetEnv("LUME_INSTALL_DIR");
   std::filesystem::path install =
       install_override.empty() ? thirdparty / "_install" : std::filesystem::path{install_override};
-  if (target_os == "windows") {
+  if constexpr (mcpplibs::os::is_windows) {
     // A release archive carries the Linux payload in _install and the Windows
     // payload in _install-windows. Select the matching native tree for the target.
     if (install_override.empty()) {
@@ -141,11 +139,11 @@ auto main() -> int {
 
   // Exactly one native window adapter is part of this build.
   std::filesystem::path platform_source = project_root / "platform" / "stub.cpp";
-  if (target_os == "windows") {
+  if constexpr (mcpplibs::os::is_windows) {
     platform_source = project_root / "platform" / "win32.cpp";
-  } else if (target_os == "linux") {
+  } else if constexpr (mcpplibs::os::is_linux) {
     platform_source = project_root / "platform" / "linux.cpp";
-  } else if (target_os == "macos") {
+  } else if constexpr (mcpplibs::os::is_macos) {
     platform_source = project_root / "platform" / "macos_bridge.cpp";
     const std::filesystem::path macos_source = project_root / "platform" / "macos.mm";
     mcpp::source(macos_source.string().c_str());
@@ -179,7 +177,7 @@ auto main() -> int {
     link_archive("libshaderc_combined.a");
   }
 
-  if (target_os == "windows") {
+  if constexpr (mcpplibs::os::is_windows) {
     // GCC 16 emits the libstdc++ make_shared tag as a strong local symbol in
     // every module TU on MinGW. The tag is only used for type identification
     // (RTTI is enabled), so a single COMDAT selection is safe.
@@ -206,7 +204,7 @@ auto main() -> int {
       mcpp::link_lib("d3dcompiler");
     }
   }
-  if (target_os == "linux") {
+  if constexpr (mcpplibs::os::is_linux) {
     // mcpp uses its own glibc sysroot; X11/EGL development headers live in the
     // host's /usr/include. Search them after the sysroot so libc stays pinned.
     std::string linux_include = GetEnv("LUME_LINUX_INCLUDE");
@@ -236,7 +234,7 @@ auto main() -> int {
     mcpp::link_lib("pthread");
     mcpp::link_lib("crypto");
   }
-  if (target_os == "macos") {
+  if constexpr (mcpplibs::os::is_macos) {
     mcpp::link_flag("-Wl,-framework,Cocoa");
     mcpp::link_flag("-Wl,-framework,Foundation");
     mcpp::link_flag("-Wl,-framework,QuartzCore");

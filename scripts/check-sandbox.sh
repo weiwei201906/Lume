@@ -33,8 +33,8 @@
 #
 # Environment:
 #   PYTHON                 Python 3.11+ executable (default: python3, else python)
-#   MCPP_EXPECTED_VERSION  mcpp version to require (default 2026.10.24.1, the
-#                          pin in ci.yml/cd.yml and the package's floor)
+#   MCPP_EXPECTED_VERSION  mcpp version to require (default 2026.12.18.1, the
+#                          pin in ci.yml/cd.yml and the README requirements)
 #   LUME_KEEP_SANDBOX=1    keep the temporary sandbox for inspection
 set -euo pipefail
 
@@ -80,7 +80,7 @@ command -v curl >/dev/null 2>&1 || fail "curl is required to download the public
 VERSION="$("$PYTHON" -c 'import tomllib; print(tomllib.load(open("mcpp.toml", "rb"))["package"]["version"])')"
 [[ -n "$VERSION" ]] || fail "could not read the version from mcpp.toml"
 
-MCPP_PIN="${MCPP_EXPECTED_VERSION:-2026.10.24.1}"
+MCPP_PIN="${MCPP_EXPECTED_VERSION:-2026.12.18.1}"
 MCPP_VERSION_OUTPUT="$(mcpp --version 2>&1)"
 case "$MCPP_VERSION_OUTPUT" in
   *"$MCPP_PIN"*) say "mcpp $MCPP_PIN is installed" ;;

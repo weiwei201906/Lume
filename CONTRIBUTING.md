@@ -1,13 +1,13 @@
 # Contributing to Lume
 
-Lume is a C++23 module library built with `mcpp` 2026.10.24.1 and GCC 16.2.
+Lume is a C++23 module library built with `mcpp` 2026.12.18.1 and GCC 16.2.
 Issues and pull requests are welcome; keep changes small and reviewable.
 
 ## Setup
 
 Requirements:
 
-- `mcpp` 2026.10.24.1 (the version CI pins)
+- `mcpp` 2026.12.18.1 (the version CI pins; `mcpplibs.os` needs >= 2026.12.13.1)
 - GCC 16.2 via mcpp's toolchain, CMake 3.20+, and Bash (Git Bash on Windows)
 - clang-format and clang-tidy for the quality gates
 - Git submodules initialized (`./scripts/bootstrap.sh`)

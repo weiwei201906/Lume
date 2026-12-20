@@ -121,7 +121,7 @@ body:
       label: Toolchain and environment
       description: mcpp version, compiler and version, CMake, GPU/driver, and shell.
       placeholder: |
-        mcpp 2026.10.24.1
+        mcpp 2026.12.18.1
         GCC 16.1.0 (MinGW)
         CMake 4.1
         NVIDIA driver 5xx / Mesa xx

@@ -81,7 +81,7 @@ body:
     attributes:
       label: Environment
       description: OS, shell, compiler/mcpp version, backend, and whether this is CI or local.
-      placeholder: "Ubuntu 24.04, GCC 16.2, mcpp 2026.10.24.1, CI ubuntu-latest"
+      placeholder: "Ubuntu 24.04, GCC 16.2, mcpp 2026.12.18.1, CI ubuntu-latest"
     validations:
       required: true
 

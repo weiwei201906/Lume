@@ -22,8 +22,9 @@ This page covers:
 - current limitations and the release checklist.
 
 Backend support is documented in [backends.md](backends.md); release history is
-in [CHANGELOG.md](../CHANGELOG.md). The package requires mcpp 2026.10.24.1 or
-newer, GCC 16, and CMake 3.20 or newer for the native stack.
+in [CHANGELOG.md](../CHANGELOG.md). The package requires mcpp 2026.12.18.1 or
+newer (the pin; `mcpplibs.os` 0.4.14 needs mcpp >= 2026.12.13.1 through openkal
+0.27.1), GCC 16, and CMake 3.20 or newer for the native stack.
 
 ## What the package contains
 
@@ -91,7 +92,7 @@ lume-0.1.8/
   .github/ (workflows, templates)
   CHANGELOG.md, LICENSE, README.md
   build.mcpp, mcpp.toml
-  docs/, scripts/, src/, tests/, platform/
+  docs/, scripts/, src/, tests/, platform/, tools/mcpp-os-link/
   thirdparty/
     CMakeLists.txt, shims/, stubs/
     taitank/                 <- full Taitank subtree (with .git removed)
@@ -143,6 +144,11 @@ platform sources:
 - It resolves the thirdparty root from `LUME_THIRDPARTY_DIR`, else `../` when
   Lume sits at `<project>/thirdparty/Lume` and that parent contains
   `tgfx/include`, else `<package>/thirdparty`.
+- It imports `mcpplibs.os` for the compile-time target platform constants and
+  `LUME_*` environment overrides. On Windows, the build-program link gets the
+  openkal-windows link libraries and `-Wl,--allow-multiple-definition` from the
+  build-only `tools/mcpp-os-link` dependency; [architecture.md](architecture.md)
+  records the mcpp 2026.12.18.1 `cfg(env = "msvc")` workaround.
 - It resolves the native install prefix in this order: `LUME_INSTALL_DIR` when
   set; otherwise, on Windows, `<thirdparty>/_install-windows` when that
   directory exists; otherwise `<thirdparty>/_install`. If `<install>/lib` is
