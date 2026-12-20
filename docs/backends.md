@@ -14,10 +14,10 @@ vulkan, d3d12, metal) instead of silently selecting OpenGL.
 
 | Platform | Backend | Status |
 | --- | --- | --- |
-| Linux | OpenGL ES / EGL + X11 | default, CI-tested |
-| Windows | OpenGL / WGL | default, CI-tested (MinGW), shipped in the release archive |
-| Windows | Vulkan | builds and runs with the pinned payloads; local runs only |
-| Windows | D3D12 | builds and runs with the pinned payloads; local runs only |
+| Linux | OpenGL ES / EGL + X11 | default, CI-tested, shipped as default + `linux-x64-gl` artifact |
+| Windows | OpenGL / WGL | default, CI-tested (MinGW), shipped as default + `windows-x64-gl` artifact |
+| Windows | Vulkan | CD-built payload, shipped as `windows-x64-vulkan` artifact |
+| Windows | D3D12 | CD-built payload, shipped as `windows-x64-d3d12` artifact |
 | macOS | OpenGL / CGL | adapter shell under `platform/macos.mm`; not built in CI |
 | macOS | Metal | explicit opt-in; needs the shader payload; not built in CI |
 
@@ -158,3 +158,5 @@ which is the Linux OpenGL tree that CI builds.
   must supply their own native tree.
 - **OpenGL remains the release-verified backend.** Linux EGL/X11 and
   Windows/MinGW WGL are the CI-tested paths.
+
+

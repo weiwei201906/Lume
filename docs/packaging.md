@@ -205,63 +205,77 @@ same contributor scripts as CI:
   clang-tidy in a bounded worker pool);
 - uploads the per-TU tidy logs when present.
 
-### Build matrix
+### Build matrix and backend payloads
 
 The `build` job needs preflight and calls the reusable
 `.github/workflows/build.yml` matrix with the release tag. The Linux and Windows
-legs each obtain native thirdparty (normally from the `native-rolling`
-prerelease when its payload key, SHA-256, layout, and OpenGL marker verify;
-otherwise the Actions cache, then a source build), build Lume, run the tests
-and release benchmarks; Linux also runs `scripts/check-package.sh`. A failure on
-either platform stops the release. The Windows leg uploads
-`thirdparty/_install` as
-the `lume-windows-payload` workflow artifact when requested by CD; there is no
-separate Windows payload job and the native stack is not rebuilt for it.
+OpenGL legs obtain native thirdparty (normally from the `native-rolling`
+prerelease when its payload key, SHA-256, layout, and marker verify; otherwise
+the Actions cache, then a source build), build Lume, run the tests and release
+benchmarks; Linux also runs `scripts/check-package.sh`. They upload
+`lume-linux-payload` and `lume-windows-payload`. A failure on either platform
+stops the release.
+
+The `payloads` job needs preflight and calls
+`.github/workflows/backend-payloads.yml`, which builds the Windows Vulkan and
+D3D12 native stacks in isolated build/install trees and uploads
+`lume-payload-windows-x64-vulkan` and `lume-payload-windows-x64-d3d12`. A failed
+backend leg stops publication. Linux Vulkan (no X11 surface in the pinned Tgfx
+revision) and macOS (experimental, not built in CI) are excluded and recorded in
+`release-matrix.json`.
 
 ### Release job
 
-The `release` job needs `preflight` and `build`:
+The `release` job needs `preflight`, `build`, and `payloads`:
 
 1. Checks the version again and requires `docs/release-notes/v<tag>.md`. A
    missing or empty file fails the job; there is no CHANGELOG fallback.
-2. Builds the native Linux thirdparty stack with the OpenGL settings.
-3. Downloads the `lume-windows-payload` artifact into
-   `thirdparty/_install-windows`.
-4. Runs `scripts/package-release.sh`, which repacks the archive with the Linux
-   and Windows OpenGL payloads described above.
-5. Requires `target/dist/weiwei201906.lume-<version>.tar.gz` to exist.
-6. Generates a Form A descriptor with `scripts/emit-xpkg.py` from `mcpp.toml`
-   and the archive, writing `target/dist/weiwei201906.lume.lua`, and validates
-   it with `mcpp xpkg parse --all-os`.
-7. Writes `target/dist/SHA256SUMS` with `sha256sum` and prints it.
-8. Uploads the tarball, descriptor, and `SHA256SUMS` as a workflow artifact.
-9. Creates or updates the GitHub release for the tag using the release-notes
-   file as the body, then uploads the tarball, `weiwei201906.lume.lua`, and
-   `SHA256SUMS`.
+2. Downloads the four payload artifacts into `thirdparty/_install`,
+   `_install-windows`, `_install-vulkan`, and `_install-d3d12`.
+3. Runs `scripts/package-matrix-release.sh`, which builds from one
+   `scripts/make-source-archive.sh` source archive:
+   - the default combined OpenGL archive
+     `weiwei201906.lume-<version>.tar.gz` (Linux GL `_install` + Windows GL
+     `_install-windows`);
+   - `weiwei201906.lume-<version>-linux-x64-gl.tar.gz`,
+     `...-windows-x64-gl.tar.gz`, `...-windows-x64-vulkan.tar.gz`, and
+     `...-windows-x64-d3d12.tar.gz`, each with exactly one matching
+     `thirdparty/_install` payload and backend marker;
+   - the Form A descriptor `weiwei201906.lume.lua` for the default archive,
+     `release-matrix.json` (version, commit, per-variant archive/SHA-256,
+     platform, backend, marker, exclusions), and `SHA256SUMS` covering every
+     archive, descriptor, and manifest.
+4. Validates every archive exists, every backend marker matches, and the
+   descriptor parses with `mcpp xpkg parse --all-os`.
+5. Uploads all archives, descriptor, manifest, and `SHA256SUMS` as a workflow
+   artifact.
+6. Creates or updates the GitHub release using the release-notes file as the
+   body and uploads every asset.
 
-Asset naming is namespaced:
+Variant archives are selected by platform/backend; users extract the archive and
+set `LUME_INSTALL_DIR=<extracted>/thirdparty/_install` when building from a
+separate checkout. The default archive is namespaced and remains the
+mcpp-index package:
 
 ```text
-https://github.com/weiwei201906/Lume/releases/download/v0.1.8/weiwei201906.lume-0.1.8.tar.gz
+https://github.com/weiwei201906/Lume/releases/download/v<version>/weiwei201906.lume-<version>.tar.gz
+https://github.com/weiwei201906/Lume/releases/download/v<version>/weiwei201906.lume-<version>-windows-x64-vulkan.tar.gz
 ```
 
 The descriptor uses `namespace = "weiwei201906"`, `name = "lume"`, the package
 repository, the GPL-3.0-or-later license, an autoupdate pattern for
-`v${version}`, and Linux, macOS, and Windows entries that reference the same
-source archive and SHA-256 digest. The descriptor is ready for a pull request
-to [`mcpp-index`](https://github.com/mcpplibs/mcpp-index). Index publication is
-an external step; local and git dependency forms work before the index carries
-the version.
+`v${version}`, and Linux, macOS, and Windows entries that reference the default
+source archive and SHA-256 digest. The default archive and descriptor stay
+mcpp-index-compatible; backend variants are additional release assets.
+Index publication is an external step; local and git dependency forms work
+before the index carries the version.
 
-The release job checks that the repacked archive exists, records its SHA-256 in
-`SHA256SUMS`, and embeds the same digest in the descriptor, but CD does not
-extract and rebuild the repacked archive. The Linux payload comes from the
-Linux matrix leg's build, tests, benchmarks, and package check; the Windows
-payload comes from the Windows leg of the same matrix. A clean-archive rebuild
-is not an automated gate in this revision; the [v0.1.8 release notes](release-notes/v0.1.8.md)
-record a clean Windows consumer build of the archive, and the post-merge
-sandbox job (`scripts/check-sandbox.sh`) exercises the published package in an
-isolated mcpp home.
+CD does not extract and rebuild each released variant in a clean consumer; the
+Linux package check runs against the built tree, and the post-merge
+`sandbox-consistency` job exercises the published default package in an isolated
+mcpp home. The Windows build leg executes the Windows consumer path in its
+tests/benchmarks, and `backend-payloads.yml` proves each backend native stack
+links and produces the expected marker.
 
 ## The package consumer check
 

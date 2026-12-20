@@ -18,7 +18,7 @@ unbounded queues, and an explicit one-frame-in-flight handshake. See
 [docs/architecture.md](docs/architecture.md),
 [docs/widgets.md](docs/widgets.md), and
 [docs/coroutines.md](docs/coroutines.md). The current release is
-[v0.2.0](docs/release-notes/v0.2.0.md); backend build instructions are in
+[v0.2.1](docs/release-notes/v0.2.1.md); backend build instructions are in
 [docs/backends.md](docs/backends.md), package/consumer instructions are in
 [docs/packaging.md](docs/packaging.md), and the v0.1.0 review snapshot (kept for
 history; see the release notes for current state) is in
@@ -244,7 +244,7 @@ builds and runs a headless downstream consumer):
 ### Rolling native payloads
 
 CI, CD, and external users can skip the native thirdparty source build by
-downloading the rolling OpenGL payload for Linux x64 or Windows x64 from the
+downloading the rolling payload for Linux x64 or Windows x64 from the
 [`native-rolling`](https://github.com/weiwei201906/Lume/releases/tag/native-rolling)
 prerelease. Each archive contains a top-level `_install/` directory:
 
@@ -257,7 +257,7 @@ export LUME_INSTALL_DIR=/tmp/lume-native/_install
 ./scripts/build.sh
 ```
 
-Windows users download `native-windows-x64-gl.tar.zst` (MinGW GCC 16.2, x64).
+Windows users download `native-windows-x64-gl.tar.zst`, `native-windows-x64-vulkan.tar.zst`, or `native-windows-x64-d3d12.tar.zst` (MinGW GCC 16.2, x64); `native-payloads.json` keeps `linux`/`windows` for OpenGL and adds `windows-vulkan`/`windows-d3d12`.
 Extracting into a checkout's `thirdparty/` restores `thirdparty/_install`
 directly, so `LUME_INSTALL_DIR` is then unnecessary. `native-payloads.json`
 records the source commit, payload key, compiler, CMake version, submodule
@@ -344,14 +344,20 @@ LUME_BACKEND=vulkan ./scripts/build-thirdparty.sh
 LUME_BACKEND=vulkan ./scripts/build.sh
 ```
 
-Windows Vulkan and D3D12 were built and smoke-tested locally with the MinGW
-toolchain and are not part of CI. The release archive carries OpenGL native
+Windows Vulkan and D3D12 were smoke-tested locally with the MinGW toolchain;
+CD now builds their native payloads in `backend-payloads.yml` and publishes
+per-platform/per-backend archives. The default archive carries OpenGL native
 trees for Linux and Windows/MinGW (`thirdparty/_install` and
-`thirdparty/_install-windows`); Vulkan and D3D12 remain source-build options.
-The package consumer check exercises the library on native Linux. D3D12 needs
-the `dcomp` and `d3dcompiler` import libraries. The macOS Objective-C++ shell is
-in `platform/macos.mm` and remains experimental; macOS has no native payload
-and is not built in CI. See [docs/backends.md](docs/backends.md).
+`thirdparty/_install-windows`); variant archives
+(`weiwei201906.lume-<version>-linux-x64-gl.tar.gz`,
+`-windows-x64-gl`, `-windows-x64-vulkan`, `-windows-x64-d3d12`) each carry one
+matching `thirdparty/_install` and select it through `lume_backend.txt`.
+Extract a variant and set `LUME_INSTALL_DIR=<extracted>/thirdparty/_install` if
+building from a separate checkout. The package consumer check exercises the
+library on native Linux. D3D12 needs the `dcomp` and `d3dcompiler` import
+libraries. The macOS Objective-C++ shell is in `platform/macos.mm` and remains
+experimental; macOS and Linux Vulkan are excluded from the artifact matrix.
+See [docs/backends.md](docs/backends.md).
 
 ## Conventions
 
@@ -370,15 +376,19 @@ banner use the same value. Pushing a `v*` tag runs
 pass first: version consistency, ASCII, formatting, and clang-tidy
 (`scripts/check.sh --tidy`). A reusable Linux+Windows build workflow then runs
 the native builds, tests, release benchmarks, and the Linux package consumer
-check; a Windows failure stops the release. Its Windows leg uploads the MinGW
-OpenGL payload. The release job needs both preflight and the build matrix,
+check; a Windows failure stops the release. Its legs upload the Linux and
+Windows OpenGL payloads. A `backend-payloads` job builds the Windows Vulkan and
+D3D12 native payloads; `release` needs preflight, build, and backend payloads,
 requires `docs/release-notes/v<version>.md` (there is no CHANGELOG fallback),
-downloads the Windows payload into `thirdparty/_install-windows`, repacks the
-source archive with both OpenGL payloads, and publishes namespaced assets:
-`weiwei201906.lume-<version>.tar.gz`, `weiwei201906.lume.lua`, and
-`SHA256SUMS`. The archive carries Linux and Windows OpenGL payloads; Windows
-consumers need no `LUME_INSTALL_DIR`, while macOS still needs its own native
-tree. The Form A descriptor is prepared for publication in
+and runs `scripts/package-matrix-release.sh`. It publishes the default
+`weiwei201906.lume-<version>.tar.gz` with both OpenGL payloads plus the
+per-platform/per-backend variants (`-linux-x64-gl`, `-windows-x64-gl`,
+`-windows-x64-vulkan`, `-windows-x64-d3d12`), the Form A
+`weiwei201906.lume.lua` descriptor for the default archive,
+`release-matrix.json`, and `SHA256SUMS`. macOS and Linux Vulkan are excluded by
+design. The default archive remains the mcpp-index package; variant users pick
+the matching archive and point `LUME_INSTALL_DIR` at its
+`thirdparty/_install`. The Form A descriptor is prepared for publication in
 [`mcpp-index`](https://github.com/mcpplibs/mcpp-index) under the package identity
 `weiwei201906.lume`; `scripts/check-package.sh` independently verifies the
 tarball digest and fails closed during the Linux build leg. Release notes are
@@ -390,6 +400,8 @@ index is reported as SKIP, not as a pass.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+
 
 
 

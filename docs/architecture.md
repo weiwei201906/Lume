@@ -1071,12 +1071,18 @@ CI jobs in `.github/workflows/ci.yml`:
   normally fetched from the `native-rolling` prerelease after key, SHA-256,
   layout, and backend verification; the Actions cache is a guarded fallback and
   a source build is the final fallback. `.github/workflows/payloads.yml`
-  rebuilds and publishes the Linux/Windows x64 OpenGL payloads on relevant main
-  pushes and manual dispatch (`native-<os>-x64-gl.tar.zst`,
-  `native-payloads.json`, `SHA256SUMS`). Only its publish job has
+  rebuilds and publishes the Linux/Windows x64 OpenGL payloads plus Windows
+  Vulkan/D3D12 payloads on relevant main pushes and manual dispatch
+  (`native-<variant>.tar.zst`, `native-payloads.json`, `SHA256SUMS`); existing
+  OpenGL assets and manifest keys are unchanged. Only its publish job has
   `contents: write`, and only main publishes. Native payloads change only when
   native scripts, thirdparty inputs, compiler/CMake versions, or submodule
-  commits change, so ordinary PRs can reuse the rolling asset.
+  commits change, so ordinary PRs can reuse the rolling asset. CD's
+  `backend-payloads` job builds the Windows Vulkan/D3D12 payloads for the
+  release; `release` publishes the default combined OpenGL archive plus
+  `-linux-x64-gl`, `-windows-x64-gl`, `-windows-x64-vulkan`, and
+  `-windows-x64-d3d12` archives with `release-matrix.json` and `SHA256SUMS`.
+  macOS and Linux Vulkan are excluded by design.
 - **sandbox-consistency (linux, windows)** - post-merge public-package gate on
   pushes to main, `v*` tags, and `workflow_dispatch`: `check-sandbox.sh` in a
   fresh mcpp home. It is deliberately not part of PR CI or CD preflight, because

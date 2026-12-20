@@ -4,6 +4,24 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-20
+
+### CI and packaging
+
+- CD publishes per-platform/per-backend archives:
+  `weiwei201906.lume-<v>-linux-x64-gl.tar.gz`,
+  `...-windows-x64-gl.tar.gz`, `...-windows-x64-vulkan.tar.gz`, and
+  `...-windows-x64-d3d12.tar.gz`, each with its matching `thirdparty/_install`
+  payload and backend marker.
+- Add `backend-payloads.yml` for Windows Vulkan/D3D12 payloads; release now
+  depends on every backend leg. Default combined OpenGL archive, Form A
+  descriptor, `release-matrix.json`, and `SHA256SUMS` are published together.
+- Rolling payload assets now include Windows Vulkan/D3D12; OpenGL assets and
+  manifest keys are unchanged. `scripts/package-matrix-release.sh` builds all
+  archives from one source tree and fails closed on payload/marker mismatches.
+- Excluded by design: macOS experimental and Linux Vulkan (no X11 surface in the
+  pinned Tgfx revision).
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
