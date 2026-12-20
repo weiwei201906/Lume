@@ -844,4 +844,3 @@ extern "C" auto lume_create_macos_window() -> void* {
 // there.
 
 #endif  // defined(__APPLE__)
-

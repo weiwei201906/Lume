@@ -55,4 +55,3 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
 void PumpPlatformMainThread() {}
 
 }  // namespace lume::detail
-
