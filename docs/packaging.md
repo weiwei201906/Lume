@@ -1,91 +1,83 @@
 # Packaging
 
-Lume is published as one mcpp package: name `lume` in namespace
-`weiwei201906`, so its package identity is `weiwei201906.lume`. The manifest
-version is `0.2.1` in `mcpp.toml`. Lume is a library-only source package with one
-library target: a consumer declares a dependency, mcpp resolves the package
-into the build, and the release asset is a source tarball.
+Lume is published as one mcpp package, **`weiwei201906.lume` version `0.2.1`**, and every release
+asset is a **source archive with an embedded native payload**. Pick an archive under
+[Release assets](#release-assets) and follow
+[Building from a release archive](#building-from-a-release-archive); backend support is documented
+in [backends.md](backends.md).
 
-The default release archive embeds two native OpenGL payloads and Taitank
-sources: `thirdparty/_install` for Linux and `thirdparty/_install-windows` for
-Windows MinGW. Per-platform/per-backend variant archives each embed one matching
-`thirdparty/_install` (`linux-x64-gl`, `windows-x64-gl`, `windows-x64-vulkan`,
-`windows-x64-d3d12`). A clean consumer can build Lume without bootstrapping the
-native stack; `build.mcpp` selects the tree from `lume_backend.txt`. macOS has
-no embedded payload and still needs its own native install tree.
+Building or packaging needs mcpp **2026.12.18.1** (the CI pin; `mcpplibs.os` 0.4.14 requires mcpp >=
+2026.12.13.1), GCC 16.2, CMake 3.20+, Bash, and Python 3.11+ with `tomllib` for the packaging
+scripts. `build.mcpp` imports `mcpplibs.os` **0.4.14**; the build-only `lume-mcpp-os-link` package in
+`tools/mcpp-os-link` supplies Windows link flags that work around mcpp's `cfg(env = "msvc")` bug, as
+recorded in [architecture.md](architecture.md).
 
-This page covers:
-
-- what the package contains;
-- the release pipeline and its CD preflight;
-- the package consumer check;
-- how a downstream mcpp project declares the dependency;
-- how each graphics backend is configured;
-- current limitations and the release checklist.
-
-Backend support is documented in [backends.md](backends.md); release history is
-in [CHANGELOG.md](../CHANGELOG.md). The package requires mcpp 2026.12.18.1 or
-newer (the pin; `mcpplibs.os` 0.4.14 needs mcpp >= 2026.12.13.1 through openkal
-0.27.1), GCC 16, and CMake 3.20 or newer for the native stack.
-
-## What the package contains
-
-`mcpp.toml` declares one library target and no program target:
+## Package identity and contents
 
 | Manifest entry | Value |
 | --- | --- |
-| `[package] name` | `lume` |
-| `[package] namespace` | `weiwei201906` |
-| package identity | `weiwei201906.lume` |
+| Package identity | `weiwei201906.lume` |
+| `[package] name` / `namespace` | `lume` / `weiwei201906` |
 | `[package] version` | `0.2.1` |
-| `[package] standard` | `c++23` |
-| `[package] license` | `GPL-3.0-or-later` |
+| `[package] standard` / `license` | `c++23` / `GPL-3.0-or-later` |
 | `[package] repo` | `https://github.com/weiwei201906/Lume` |
 | `[lib] path` | `src/lume.cppm` |
 | `[targets.lume]` | `kind = "lib"` |
-| `[build] include_dirs` | `["src"]` |
-| `[build] cxxflags` | `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion` |
+| `[dependencies]` | `mcpplibs.cmdline = "0.7.0"` |
+| `[build-dependencies]` | `mcpplibs.os = "0.4.14"`, `lume-mcpp-os-link` (`tools/mcpp-os-link`) |
+| `[build]` | `include_dirs = ["src"]`; `cxxflags = -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion` |
 
-`lume` is the library target and its interface root is the module `lume`;
-downstream code imports `lume`. Lume ships no application target.
+Lume is **library-only**: `mcpp.toml` declares no program target, and **no prebuilt binary release**
+is published. A consumer declares `weiwei201906.lume`, and mcpp compiles Lume from the source
+archive.
 
-### Modules
+### Modules and compatibility contract
 
-`mcpp.toml` does not list modules. `[lib] path` names the interface root, and
-mcpp derives the module set from the units it reaches; in this checkout the set
-is 26 modules:
+`mcpp.toml` does not list modules: `[lib] path` names the interface root and mcpp derives the module
+set, currently **26 modules**. The root `lume` **re-exports twelve modules**: `lume.core`,
+`lume.config`, `lume.foundation`, `lume.render`, `lume.layout`, `lume.text`, `lume.widget.defaults`,
+`lume.animation`, `lume.gesture`, `lume.engine`, `lume.embedder`, and `lume.app`.
+`lume.widget.defaults` re-exports the concrete widget modules and provides
+`RegisterDefaultWidgets()`. Other modules are importable, but
+**only the re-exported surface is the compatibility contract**; see [widgets.md](widgets.md) for the
+widget API.
 
-- Root: `lume`.
-- Core and configuration: `lume.core`, `lume.config`.
-- Foundation: `lume.foundation`, `lume.foundation.ring_queue`,
-  `lume.foundation.scheduler`, `lume.foundation.semaphore`,
-  `lume.foundation.task`.
-- Render, layout, and text: `lume.render`, `lume.layout`, `lume.text`.
-- Widgets: `lume.widget`, `lume.widget.row`, `lume.widget.column`,
-  `lume.widget.text`, `lume.widget.button`, `lume.widget.text_field`,
-  `lume.widget.spacer`, `lume.widget.defaults`.
-- Animation and gestures: `lume.animation`, `lume.gesture`.
-- Engine, embedder, and application: `lume.engine`, `lume.engine.render`,
-  `lume.engine.state`, `lume.embedder`, `lume.app`.
+## Release assets
 
-The root module `lume` re-exports twelve modules: `lume.core`, `lume.config`,
-`lume.foundation`, `lume.render`, `lume.layout`, `lume.text`,
-`lume.widget.defaults`, `lume.animation`, `lume.gesture`, `lume.engine`,
-`lume.embedder`, and `lume.app`. `lume.widget.defaults` re-exports the concrete
-widget modules and provides `RegisterDefaultWidgets()`. The other modules are
-importable, but `src/lume.cppm` states that only the re-exported surface is the
-compatibility contract.
+Each release publishes **eight assets** from `target/dist/` and attaches all eight to the GitHub
+release:
 
-### Source archive layout
+| Asset | Contents |
+| --- | --- |
+| `weiwei201906.lume-0.2.1.tar.gz` | **Default** archive: source plus Linux GL `_install` and Windows GL `_install-windows` |
+| `weiwei201906.lume-0.2.1-linux-x64-gl.tar.gz` | One matching `thirdparty/_install` (Linux x64, OpenGL/EGL) |
+| `weiwei201906.lume-0.2.1-windows-x64-gl.tar.gz` | One matching `thirdparty/_install` (Windows x64, WGL) |
+| `weiwei201906.lume-0.2.1-windows-x64-vulkan.tar.gz` | One matching `thirdparty/_install` (Windows x64, Vulkan) |
+| `weiwei201906.lume-0.2.1-windows-x64-d3d12.tar.gz` | One matching `thirdparty/_install` (Windows x64, D3D12) |
+| `weiwei201906.lume.lua` | Form A descriptor for the default archive |
+| `release-matrix.json` | Machine-readable release matrix |
+| `SHA256SUMS` | SHA-256 for the five archives, the descriptor, and the matrix |
 
-`scripts/package-matrix-release.sh` (used by CD) builds the default combined
-OpenGL archive and the four variant archives from one
-`scripts/make-source-archive.sh` source archive (`git archive` of committed
-`HEAD`; mcpp 2026.12.18.1's publish hashing step is not used), plus the Form A
-descriptor, `release-matrix.json`, and `SHA256SUMS`. `scripts/package-release.sh`
-remains a standalone helper for the default archive only. The top-level
-directory in every archive is `weiwei201906.lume-<version>/`; variant archive
-names add `-<platform>-<backend>`. The default archive holds:
+The default archive is **the mcpp-index package**; variant archives are additional release assets.
+It keeps the backward-compatible layout (Linux GL in `thirdparty/_install`, Windows GL in
+`thirdparty/_install-windows`). Each variant is `weiwei201906.lume-<version>-<variant>.tar.gz` and
+carries **exactly one** native tree at `thirdparty/_install`: Linux GL, Windows GL, Windows Vulkan,
+or Windows D3D12.
+
+`release-matrix.json` is schema 1 and records the package, version, commit, default archive
+name/SHA-256, descriptor name/SHA-256, `default_payloads` (`platform`, `backend`, `layout`,
+`marker`), `variants` (`variant`, `platform`, `arch`, `backend`, `archive`, `payload_layout`,
+`payload_marker`, `sha256`), and `exclusions`. `SHA256SUMS` covers the
+**five archives, the descriptor, and the matrix manifest**.
+
+The Form A descriptor sets `namespace = "weiwei201906"`, `name = "lume"`, the repository,
+the GPL-3.0-or-later license, a `v${version}` autoupdate pattern, and Linux, macOS, and
+Windows entries that reference the default archive and its SHA-256.
+
+### Archive layout
+
+Every archive extracts under the top-level directory `weiwei201906.lume-<version>/` (here
+`weiwei201906.lume-0.2.1/`). The default archive holds:
 
 ```text
 weiwei201906.lume-0.2.1/
@@ -96,249 +88,216 @@ weiwei201906.lume-0.2.1/
   docs/, scripts/, src/, tests/, platform/, tools/mcpp-os-link/
   thirdparty/
     CMakeLists.txt, shims/, stubs/
-    taitank/                 <- full Taitank subtree (with .git removed)
-    _install/                <- embedded Linux OpenGL native payload
-    _install-windows/        <- embedded Windows MinGW OpenGL native payload
-  taitank-src/               <- copy of thirdparty/taitank/src
+    taitank/                 full Taitank subtree (without .git)
+    _install/                Linux OpenGL/EGL native payload
+    _install-windows/        Windows MinGW OpenGL/WGL native payload
+  taitank-src/               copy of thirdparty/taitank/src
 ```
 
-The archive carries two install trees, both built by
-`scripts/build-thirdparty.sh` with the OpenGL backend:
+A variant archive has the same source tree with **only** `thirdparty/_install/` (no
+`_install-windows`), and its `lume_backend.txt` matches the variant's backend. Of the native
+dependencies, only Taitank travels as source: `thirdparty/taitank/` is the full subtree without
+`.git`, and `taitank-src/` mirrors `thirdparty/taitank/src`. The remaining submodules do not travel
+as source; rebuilding the native stack from scratch needs a git checkout with submodules and the
+pinned shader payloads (see [backends.md](backends.md)).
 
-- `thirdparty/_install/` is the Linux OpenGL payload:
-  - `lib/`: `tgfx.a`, `libfreetype.a`, glog, PathKit, skcms, and
-    Highway archives;
-  - `lume_backend.txt`: the backend marker;
-  - `include/`: Tgfx, FreeType, glog, and related headers;
-  - on Linux, `X11/`, `GL/`, `EGL/`, `GLES2/`, `GLES3/`, and `KHR/`
-    development headers plus `libX11`, `libXext`, `libEGL`, `libGLESv2`,
-    `libGL`, and `libcrypto` shared libraries, so a clean consumer does not
-    need the matching `-dev` packages.
-- `thirdparty/_install-windows/` is the Windows MinGW OpenGL payload. CD's
-  Windows build-matrix leg builds it with the mcpp MinGW GCC 16.2 toolchain and
-  the same install layout (`lib/`, `include/`, `lume_backend.txt`). It is a
-  MinGW/WGL build and does not contain X11/EGL/GLES development files.
+Each payload contains `lib/`, `include/`, and `lume_backend.txt`. `lib/` carries `tgfx.a`,
+`liblume_pathkit.a`, `liblume_skcms.a`, `liblume_hwy.a`, `libfreetype.a`, and `libglog.a`;
+non-OpenGL payloads also carry `libshaderc_combined.a` and the SPIRV-Cross archives. The Linux tree
+is augmented at packaging time with `X11/`, `GL/`, `EGL/`, `GLES2/`, `GLES3/`, and `KHR/` headers
+plus `libX11`, `libXext`, `libEGL`, `libGLESv2`, `libGL`, and `libcrypto` shared libraries, so a
+clean Linux consumer needs **no matching `-dev` packages**. The Windows tree is a **MinGW/WGL**
+payload and has no X11/EGL/GLES development files.
 
-`package-release.sh` copies `thirdparty/_install` and also copies
-`thirdparty/_install-windows` when that directory exists. It validates
-`thirdparty/_install/lib/tgfx.a`, `taitank-src/taitank.h`, and (on a Linux host)
-`thirdparty/_install/lib/libX11.so`; when the Windows tree is present, it also
-validates `thirdparty/_install-windows/lib/tgfx.a`. The script accepts `PYTHON`
-(default `python3`) for reading `mcpp.toml`. CD's release job downloads the
-Windows payload artifact before packaging; `package-matrix-release.sh` also packages the Vulkan/D3D12 payloads, so the published default archive
-contains both trees.
+### Build program contract
 
-The archive is still a source archive. The eight native dependency submodules
-(`tgfx`, `taitank`, `freetype`, `pathkit`, `skcms`, `concurrentqueue`,
-`highway`, `glog`) do not travel as submodule sources, so rebuilding
-the native stack from scratch still needs a git checkout with submodules. The
-archive carries enough to build Lume against the embedded Linux and Windows
-OpenGL payloads; it does not carry macOS native libraries. The Windows payload
-is MinGW/OpenGL. The default archive embeds OpenGL only; variant archives embed the matching `windows-x64-vulkan` or `windows-x64-d3d12` payload.
+`build.mcpp` runs before the module build and contributes native include paths, defines, link
+inputs, and the platform adapter. These resolution rules are the contract for archives and for
+`path`/`git` dependencies:
 
-### The build program
-
-`build.mcpp` is a build program that mcpp compiles and runs before the module
-build. It contributes the native include paths, defines, link inputs, and
-platform sources:
-
-- It resolves the thirdparty root from `LUME_THIRDPARTY_DIR`, else `../` when
-  Lume sits at `<project>/thirdparty/Lume` and that parent contains
-  `tgfx/include`, else `<package>/thirdparty`.
-- It imports `mcpplibs.os` for the compile-time target platform constants and
-  `LUME_*` environment overrides. On Windows, the build-program link gets the
-  openkal-windows link libraries and `-Wl,--allow-multiple-definition` from the
-  build-only `tools/mcpp-os-link` dependency; [architecture.md](architecture.md)
-  records the mcpp 2026.12.18.1 `cfg(env = "msvc")` workaround.
-- It resolves the native install prefix in this order: `LUME_INSTALL_DIR` when
-  set; otherwise, on Windows, `<thirdparty>/_install-windows` when that
-  directory exists; otherwise `<thirdparty>/_install`. If `<install>/lib` is
-missing, `build.mcpp` exits nonzero with an error naming the missing tree and
-the `scripts/build-thirdparty.sh`, `LUME_INSTALL_DIR`, and `LUME_THIRDPARTY_DIR`
-remedies.
-  An explicit `LUME_INSTALL_DIR` overrides the Windows `_install-windows`
-  selection.
-- It adds `<install>/include`, `<package>/platform`, and the Taitank source
-  directory as include directories. It reads `<install>/lume_backend.txt` from
-  the selected tree and defines the matching `LUME_BACKEND_*` and `TGFX_USE_*`
-  macros; an absent or empty marker means OpenGL, while an unknown non-empty
-  marker is a build error naming the allowed values (opengl, vulkan, d3d12,
-  metal).
-- Taitank is compiled directly into the library: it uses
-  `<thirdparty>/taitank/src` when present, else `<package>/taitank-src`.
-- It links `tgfx.a`, `liblume_pathkit.a`, `liblume_skcms.a`, `liblume_hwy.a`,
-  `libfreetype.a`, and `libglog.a`. For
-  every backend other than OpenGL it also links the SPIRV-Cross archives and
-  `libshaderc_combined.a`.
-- It compiles exactly one window adapter: `platform/win32.cpp` on Windows,
-  `platform/linux.cpp` on Linux, `platform/macos_bridge.cpp` with
-  `platform/macos.mm` on macOS, and `platform/stub.cpp` elsewhere.
-- It appends the platform link libraries (Win32, X11/EGL/GLESv2, or the macOS
-  frameworks) and, on MinGW, the `-Wl,--allow-multiple-definition` workaround
-  that `build.mcpp` documents.
+- **Thirdparty root:** `LUME_THIRDPARTY_DIR`, else `../` when Lume sits at
+  `<project>/thirdparty/Lume` and that parent contains `tgfx/include`, else `<package>/thirdparty`.
+- **Install tree:** `LUME_INSTALL_DIR` when set; otherwise, on Windows,
+  `<thirdparty>/_install-windows` when that directory exists; otherwise `<thirdparty>/_install`. An
+  explicit `LUME_INSTALL_DIR` overrides the Windows auto-selection.
+- **Missing tree:** if `<install>/lib` is missing, the build exits nonzero before compilation with
+  an error naming the missing tree and the `scripts/build-thirdparty.sh`, `LUME_INSTALL_DIR`, and
+  `LUME_THIRDPARTY_DIR` remedies.
+- **Backend:** read from `<install>/lume_backend.txt`, **not** from `LUME_BACKEND`. An absent or
+  empty marker means OpenGL; an unknown non-empty marker is a build error naming the allowed values.
+  The marker defines `LUME_BACKEND_*` and `TGFX_USE_*` and selects the link set; see
+  [backends.md](backends.md).
+- **Taitank:** compiled into the library from `<thirdparty>/taitank/src` when present, else
+  `<package>/taitank-src`.
+- **Adapter:** exactly one of `platform/win32.cpp`, `platform/linux.cpp`,
+  `platform/macos_bridge.cpp` plus `platform/macos.mm`, or `platform/stub.cpp`.
+- **Link inputs:** `tgfx.a` followed by the vendor archives; SPIRV-Cross and `libshaderc_combined.a`
+  for every non-OpenGL backend; platform libraries (Win32/D3D, X11/EGL/GLESv2, or macOS frameworks);
+  and on MinGW `-Wl,--allow-multiple-definition`.
 
 ## Release pipeline
 
-`.github/workflows/cd.yml` runs on a `v*` tag push or on manual dispatch with a
-release tag. It has three jobs: `preflight`, `build`, and `release`.
+[.github/workflows/cd.yml](../.github/workflows/cd.yml) runs on a **`v*` tag push** or
+**manual dispatch with a release tag**. `release` needs every upstream job, so
+**a failed build or payload leg blocks publication**.
 
-### Version consistency
+| Job | Needs | Output |
+| --- | --- | --- |
+| `preflight` | - | Validates tag and version metadata, ASCII, format, and clang-tidy; uploads `tidy-logs` |
+| `build` | `preflight` | Calls `build.yml` for Linux and Windows OpenGL: build, tests, benchmarks, Linux `check-package.sh`; uploads `lume-linux-payload` and `lume-windows-payload` |
+| `payloads` | `preflight` | Calls `backend-payloads.yml` for Windows Vulkan and D3D12 native stacks; uploads `lume-payload-windows-x64-vulkan` and `lume-payload-windows-x64-d3d12` |
+| `release` | `preflight`, `build`, `payloads` | Packages, validates, uploads, and publishes the eight assets |
 
-`scripts/check-version.sh` is the metadata gate. It verifies that the same
-version appears in:
+The `release` job downloads the four payloads into `thirdparty/_install`, `_install-windows`,
+`_install-vulkan`, and `_install-d3d12`, then runs `scripts/package-matrix-release.sh`. It requires
+non-empty `docs/release-notes/v<tag>.md` (there is **no CHANGELOG fallback**) and uses that file as
+the GitHub release body. It validates that all five archives exist, that the descriptor parses with
+`mcpp xpkg parse --all-os`, and that `sha256sum -c SHA256SUMS` passes. It uploads the
+`lume-package-<version>` artifact and creates or updates the release with all eight assets; the
+release job also runs `check-version.sh` again against the resolved version.
+
+### Version metadata gate
+
+`scripts/check-version.sh [expected-version]` verifies that the same version appears in all five
+places:
 
 1. `mcpp.toml` `[package].version`;
 2. `src/config/config.cppm` `kLumeVersion`;
-3. `docs/release-notes/v<version>.md`, including the heading `# Lume v<version>`;
-4. the top section of `CHANGELOG.md`;
-5. the README current-release link (`current release is [v<version>](...)`).
+3. `docs/release-notes/v<version>.md`, whose first line is `# Lume v<version>`;
+4. the top section of `CHANGELOG.md`, `## [<version>]`;
+5. the README current-release link
+   `current release is [v<version>](docs/release-notes/v<version>.md)`.
 
-CD passes the resolved tag to the script, so a tag that disagrees with the
-manifest fails before any artifact is built or published.
+CD passes the resolved tag, so
+**a tag that disagrees with the manifest fails before any artifact is built or published**.
 
-### Preflight
+### Source and archive construction
 
-The `preflight` job runs the tag metadata and quality gates on Linux, using the
-same contributor scripts as CI:
+`scripts/make-source-archive.sh` is the **sole source-archive producer**: it runs `git archive` on
+committed `HEAD` with the `weiwei201906.lume-<version>/` prefix. mcpp 2026.12.18.1's publish
+pipeline has a **sha256 hashing bug**, so packaging does not use `mcpp publish`; `scripts/emit-xpkg.py`
+generates the descriptor and `mcpp xpkg parse` validates it.
 
-- `scripts/check-version.sh <version>`;
-- `scripts/check.sh --tidy` (ASCII, formatting, glog header, and
-  clang-tidy in a bounded worker pool);
-- uploads the per-TU tidy logs when present.
+`scripts/package-matrix-release.sh` is CD's only archive producer. It requires a
+**clean working tree**, Python 3.11+, and all four payload directories, and validates `VERSION`
+(optional; defaults to and must match `mcpp.toml`). It removes stale outputs, builds one base source
+archive, replaces the git-archive submodule placeholders with the Taitank subtree and `taitank-src`,
+and validates every payload marker and required archive. It then validates each packaged tree: exact
+payload counts, Taitank sources, no `thirdparty/taitank/.git`, and the Linux X11 payload on Linux.
+It fixes tar metadata to the release commit and uses `gzip -n`, so
+**repeated runs on the same commit produce identical archive bytes**. The descriptor digest, matrix,
+and `SHA256SUMS` are verified in a staging directory before the complete set is moved to
+`target/dist`.
 
-### Build matrix and backend payloads
+`scripts/package-release.sh` is a **standalone default-archive helper**: it runs
+`make-source-archive.sh`, adds `_install` and (when present) `_install-windows`, and writes only
+`weiwei201906.lume-<version>.tar.gz`. It does not produce variant archives, `release-matrix.json`,
+or `SHA256SUMS`.
 
-The `build` job needs preflight and calls the reusable
-`.github/workflows/build.yml` matrix with the release tag. The Linux and Windows
-OpenGL legs obtain native thirdparty (normally from the `native-rolling`
-prerelease when its payload key, SHA-256, layout, and marker verify; otherwise
-the Actions cache, then a source build), build Lume, run the tests and release
-benchmarks; Linux also runs `scripts/check-package.sh`. They upload
-`lume-linux-payload` and `lume-windows-payload`. A failure on either platform
-stops the release.
+### Rolling native payloads
 
-The `payloads` job needs preflight and calls
-`.github/workflows/backend-payloads.yml`, which builds the Windows Vulkan and
-D3D12 native stacks in isolated build/install trees and uploads
-`lume-payload-windows-x64-vulkan` and `lume-payload-windows-x64-d3d12`. A failed
-backend leg stops publication. Linux Vulkan (no X11 surface in the pinned Tgfx
-revision) and macOS (experimental, not built in CI) are excluded and recorded in
-`release-matrix.json`.
+[.github/workflows/payloads.yml](../.github/workflows/payloads.yml) publishes cache-like native
+payloads on the **`native-rolling`** prerelease on relevant `main` pushes and manual dispatch. Only
+`main` publishes, and only its `publish` job has `contents: write`. The four assets map to the
+release variants; the manifest keeps the OpenGL keys `linux` and `windows` unchanged for `build.yml`
+compatibility:
 
-### Release job
+| `native-payloads.json` key | Rolling asset | Variant |
+| --- | --- | --- |
+| `linux` | `native-linux-x64-gl.tar.zst` | `linux-x64-gl` |
+| `windows` | `native-windows-x64-gl.tar.zst` | `windows-x64-gl` |
+| `windows-vulkan` | `native-windows-x64-vulkan.tar.zst` | `windows-x64-vulkan` |
+| `windows-d3d12` | `native-windows-x64-d3d12.tar.zst` | `windows-x64-d3d12` |
 
-The `release` job needs `preflight`, `build`, and `payloads`:
+The prerelease also carries `native-payloads.json` and `SHA256SUMS` covering the four archives and
+the manifest. Each archive extracts to a top-level `_install/`; extract it into a checkout's
+`thirdparty/` or point `LUME_INSTALL_DIR` at the extracted `_install`. The manifest records the
+source commit, per-leg payload key, compiler, CMake version, file-set hash, submodule commits, and
+each asset's SHA-256 and size. Rolling assets are **best effort and cache-like**: a missing, stale,
+or rejected asset costs build time, never correctness.
 
-1. Checks the version again and requires `docs/release-notes/v<tag>.md`. A
-   missing or empty file fails the job; there is no CHANGELOG fallback.
-2. Downloads the four payload artifacts into `thirdparty/_install`,
-   `_install-windows`, `_install-vulkan`, and `_install-d3d12`.
-3. Runs `scripts/package-matrix-release.sh`, which builds from one
-   `scripts/make-source-archive.sh` source archive:
-   - the default combined OpenGL archive
-     `weiwei201906.lume-<version>.tar.gz` (Linux GL `_install` + Windows GL
-     `_install-windows`);
-   - `weiwei201906.lume-<version>-linux-x64-gl.tar.gz`,
-     `...-windows-x64-gl.tar.gz`, `...-windows-x64-vulkan.tar.gz`, and
-     `...-windows-x64-d3d12.tar.gz`, each with exactly one matching
-     `thirdparty/_install` payload and backend marker;
-   - the Form A descriptor `weiwei201906.lume.lua` for the default archive,
-     `release-matrix.json` (version, commit, per-variant archive/SHA-256,
-     platform, backend, marker, exclusions), and `SHA256SUMS` covering every
-     archive, descriptor, and manifest.
-4. Validates every archive exists, every backend marker matches, and the
-   descriptor parses with `mcpp xpkg parse --all-os`.
-5. Uploads all archives, descriptor, manifest, and `SHA256SUMS` as a workflow
-   artifact.
-6. Creates or updates the GitHub release using the release-notes file as the
-   body and uploads every asset.
+`build.yml` resolves native thirdparty in this order: the rolling asset when its manifest key
+matches the key computed from runner OS, backend, compiler/CMake versions, build scripts,
+shims/stubs, and pinned submodule commits (**verify SHA-256, `_install` layout, and OpenGL
+marker**), then the **Actions cache** keyed by the same key, then `scripts/build-thirdparty.sh`. The
+cache is restored only after a rolling miss, is saved only after a successful source build, and is
+never populated on a rolling hit.
 
-Variant archives are selected by platform/backend; users extract the archive and
-set `LUME_INSTALL_DIR=<extracted>/thirdparty/_install` when building from a
-separate checkout. The default archive is namespaced and remains the
-mcpp-index package:
+## Consumer checks
 
-```text
-https://github.com/weiwei201906/Lume/releases/download/v<version>/weiwei201906.lume-<version>.tar.gz
-https://github.com/weiwei201906/Lume/releases/download/v<version>/weiwei201906.lume-<version>-windows-x64-vulkan.tar.gz
-```
+### Package consumer check
 
-The descriptor uses `namespace = "weiwei201906"`, `name = "lume"`, the package
-repository, the GPL-3.0-or-later license, an autoupdate pattern for
-`v${version}`, and Linux, macOS, and Windows entries that reference the default
-source archive and SHA-256 digest. The default archive and descriptor stay
-mcpp-index-compatible; backend variants are additional release assets.
-Index publication is an external step; local and git dependency forms work
-before the index carries the version.
-
-CD does not extract and rebuild each released variant in a clean consumer; the
-Linux package check runs against the built tree, and the post-merge
-`sandbox-consistency` job exercises the published default package in an isolated
-mcpp home. The Windows build leg executes the Windows consumer path in its
-tests/benchmarks, and `backend-payloads.yml` proves each backend native stack
-links and produces the expected marker.
-
-## The package consumer check
-
-`scripts/check-package.sh` reproduces the in-repository parts of `mcpp-index`
-CI. It requires:
-
-- a clean working tree (`git status --porcelain` must be empty);
-- Python 3.11+ with `tomllib` (set `PYTHON` to override), and `mcpp`;
-- a native install tree with `tgfx.a` under `LUME_INSTALL_DIR` (default
-  `thirdparty/_install`), plus `LUME_THIRDPARTY_DIR` when the thirdparty root is
-  not `<repo>/thirdparty`.
-
-It fails closed:
+`scripts/check-package.sh` (`scripts/check.sh --package`) reproduces the in-repo parts of mcpp-index
+CI against the built tree. It requires a **clean working tree**, Python 3.11+ with `tomllib`
+(`PYTHON`), `mcpp`, and a native install tree with `tgfx.a` under `LUME_INSTALL_DIR` (default
+`thirdparty/_install`); set `LUME_THIRDPARTY_DIR` when the thirdparty root is not
+`<repo>/thirdparty`. It **fails closed**:
 
 1. Removes stale `*lume-<version>.tar.gz` files and `target/dist/SHA256SUMS`.
-2. Runs `scripts/make-source-archive.sh`; a nonzero exit fails the check.
-3. Requires exactly one fresh `*lume-<version>.tar.gz` and a non-empty archive.
-4. Generates the Form A descriptor with `scripts/emit-xpkg.py` and validates it
-   with `mcpp xpkg parse --all-os`; the descriptor must reference the version
-   and the archive asset.
-5. Computes the archive SHA-256 independently with `sha256sum` (or a Python
-   fallback that does not call the generator), writes `target/dist/SHA256SUMS`,
-   verifies that file, and checks that the digest in the descriptor is exactly
-   one value matching the archive.
-6. Creates a temporary headless consumer under `${TMPDIR:-target}` with
-   `[dependencies] weiwei201906.lume = { path = "<repo>" }`, imports `lume` and
-   `lume.widget.defaults`, and runs `mcpp build && mcpp run`. The consumer builds
-   a `Column`/`Text`/`Widget` tree and checks sizing, padding, layout bounds,
-   and containment.
+2. Runs `scripts/make-source-archive.sh` and requires exactly one fresh, non-empty
+   `*lume-<version>.tar.gz`.
+3. Generates a temporary Form A descriptor with `scripts/emit-xpkg.py` and validates it with
+   `mcpp xpkg parse --all-os`; the descriptor must reference `releases/download/v<version>/<asset>`.
+4. Computes the archive SHA-256 independently with `sha256sum` (or the Python fallback, which never
+   calls the generator), writes and verifies `target/dist/SHA256SUMS`, and requires exactly one
+   descriptor digest equal to the archive digest.
+5. Creates a temporary **headless** consumer under `${TMPDIR:-target}` with
+   `weiwei201906.lume = { path = "<repo>" }`, imports `lume` and `lume.widget.defaults`, and runs
+   `mcpp build && mcpp run`. It checks fluent `Options`/`Build` factories, a registered `Widget`
+   subclass, `Column`/`Text`/`Button`/`TextField`, focus and click dispatch, and layout bounds and
+   containment.
 
-The consumer is deliberately headless: it does not start the native window,
-render thread, or GPU device. It checks the published module surface, a concrete
-widget module, basic setters, layout, and bounds.
+The consumer does **not** start a native window, render thread, or GPU device; it validates the
+published module surface and headless widget behavior.
 
-## Building from the release archive
+### Post-merge sandbox check
 
-The release archive is the source tree plus the embedded Linux and Windows
-OpenGL payloads. On Linux, the extracted archive contains `thirdparty/_install`
-and `thirdparty/taitank/src`, which are the default paths `build.mcpp` resolves,
-so no override is needed:
+`scripts/check-sandbox.sh` is the **post-merge public-package gate** in
+[ci.yml](../.github/workflows/ci.yml)'s `sandbox-consistency` job (Linux and Windows). It runs on
+pushes to `main`, `v*` tags, and `workflow_dispatch`,
+**not on pull requests, the nightly schedule, or CD preflight**, because the public index entry and
+release asset must already exist.
+
+The script requires mcpp 2026.12.18.1 (`MCPP_EXPECTED_VERSION` override), verifies local version
+metadata, and initializes a fresh isolated `MCPP_HOME`. It asserts through
+`mcpp self env --format json` that every path stays inside the sandbox, and checks
+`mcpp self doctor` for a consistent, self-contained home. It then inspects the public mcpp-index
+descriptor fetched from scratch: if the descriptor is missing or does not list the manifest version,
+it prints **`SKIP` and exits 0**; a skipped run is **not a pass**. Otherwise the descriptor must
+name the expected release asset URL and SHA-256 for Linux, Windows, and macOS; the Linux archive is
+downloaded and its SHA-256 verified. The script installs gcc@16.2.0, runs `mcpp new`, adds
+`weiwei201906.lume@<version>` from the public index (no path or git dependency and no index
+override), and builds and runs a headless consumer that must print **`lume-sandbox-ok`**. Only then
+does it report `PASS`. It never falls back to path or git dependencies or the repository's own
+caches. Set `LUME_KEEP_SANDBOX=1` to inspect the sandbox; `PYTHON` selects Python.
+
+## Building from a release archive
+
+Extract the default archive and build: on Linux `thirdparty/_install` is selected automatically, and
+on Windows `thirdparty/_install-windows` is selected automatically when `LUME_INSTALL_DIR` is unset.
+Neither needs an override or a native build:
 
 ```bash
-tar -xzf weiwei201906.lume-0.1.8.tar.gz
-cd lume-0.1.8
+tar -xzf weiwei201906.lume-0.2.1.tar.gz
+cd weiwei201906.lume-0.2.1
 mcpp build
 mcpp test
 ```
 
-On Windows, the extracted archive also contains `thirdparty/_install-windows`.
-With `LUME_INSTALL_DIR` unset, `build.mcpp` selects that tree on Windows, so a
-clean Windows consumer of the release archive needs no install-tree override
-either; the same `mcpp build`/`mcpp test` commands apply.
+Use the **MSYS2 MINGW64 shell and the mcpp MinGW GCC 16.2 toolchain** on Windows. To build a
+**variant**, extract it into a separate directory and use the same commands; its single
+`thirdparty/_install` and `lume_backend.txt` select the backend on either platform:
 
-The default archive's embedded payloads are OpenGL only; variant archives carry one matching backend payload (Windows GL/Vulkan/D3D12 or Linux GL). None is a macOS tree. macOS
-consumers must point `LUME_INSTALL_DIR` (and `LUME_THIRDPARTY_DIR` when the
-thirdparty root differs) at a native macOS install tree. Without one,
-`build.mcpp` exits with an actionable missing-tree error. Do not reuse the Linux
-or Windows payload on macOS.
+```bash
+mkdir -p /tmp/lume-vulkan
+tar -xzf weiwei201906.lume-0.2.1-windows-x64-vulkan.tar.gz -C /tmp/lume-vulkan
+cd /tmp/lume-vulkan/weiwei201906.lume-0.2.1
+mcpp build
+mcpp test
+```
 
-To build the archive's source against a normal checkout's native tree instead,
-set `LUME_INSTALL_DIR` (it overrides the automatic tree selection on every
-platform):
+To build a checkout's source against an extracted tree instead, point `LUME_INSTALL_DIR` at that
+tree (it overrides the automatic selection on every platform):
 
 ```bash
 export LUME_THIRDPARTY_DIR=/path/to/Lume/thirdparty
@@ -347,239 +306,115 @@ mcpp build
 mcpp test
 ```
 
-`scripts/make-source-archive.sh` produces the base source archive before the
-payloads are added. Use `scripts/package-release.sh` (as CD does) for the
-release asset, or set `LUME_THIRDPARTY_DIR`/`LUME_INSTALL_DIR` when testing the
-base archive.
+**macOS** has no embedded payload. A macOS consumer must supply its own native macOS install tree
+and set `LUME_INSTALL_DIR` (and `LUME_THIRDPARTY_DIR` when the thirdparty root differs); without
+one, `build.mcpp` exits with the missing-tree error.
+**Do not reuse the Linux or Windows payload on macOS.** macOS is experimental and not built in CI;
+see [backends.md](backends.md).
 
-## Using Lume from a downstream mcpp project
+The [v0.2.1 release notes](release-notes/v0.2.1.md) record that iteration's build, test, and
+packaging evidence.
 
-The dependency key is the package identity `weiwei201906.lume`.
+## Using Lume from a downstream project
 
-### From a package index
-
-Once the descriptor is published to `mcpp-index`, the dependency can be added
-with an exact version:
+Declare the dependency key `weiwei201906.lume`. Once the release descriptor is published to
+`mcpp-index`, pin the exact version:
 
 ```bash
-mcpp add weiwei201906.lume@0.1.8
+mcpp add weiwei201906.lume@0.2.1
 ```
 
-The descriptor for this checkout is generated into
-`target/dist/weiwei201906.lume.lua`; index publication is an external release
-step. Before the index carries the version, use one of the manifest forms below.
+Index publication is an **external release step**; before the index carries the version, use a
+manifest form below. `target/dist/weiwei201906.lume.lua` is the Form A descriptor for the default
+archive.
 
-### Local path
+### Path and git dependencies
 
 ```toml
 [dependencies]
 weiwei201906.lume = { path = "../Lume" }
 ```
 
-`scripts/check-package.sh` exercises this form in a scratch consumer.
-
-### Git URL
-
 ```toml
 [dependencies]
-weiwei201906.lume = { git = "https://github.com/weiwei201906/Lume.git", tag = "v0.1.8" }
+weiwei201906.lume = { git = "https://github.com/weiwei201906/Lume.git", tag = "v0.2.1" }
 ```
+
+`scripts/check-package.sh` exercises the path form, and `scripts/check-sandbox.sh` exercises the
+public index form. A `path` or `git` dependency is a
+**source build of Lume in the consumer's build**.
 
 ### Native dependencies of a source dependency
 
-A `path` or `git` dependency is a source build of Lume in the consumer's build.
-The thirdparty root comes from `LUME_THIRDPARTY_DIR`, else `../` when the
-package sits at `<project>/thirdparty/Lume`, else `<dependency>/thirdparty`; the
-install tree comes from `LUME_INSTALL_DIR` when set; otherwise, on Windows,
-`<thirdparty>/_install-windows` when it exists; otherwise `<thirdparty>/_install`.
+The consumer follows [build.mcpp's resolution rules](#build-program-contract): thirdparty root from
+`LUME_THIRDPARTY_DIR`, then `../` for `<project>/thirdparty/Lume`, then `<dependency>/thirdparty`;
+install tree from `LUME_INSTALL_DIR`, else Windows `_install-windows`, else `_install`. The backend
+comes from the selected tree's `lume_backend.txt`, **not** from a `LUME_BACKEND` variable in the
+consumer's environment; select the backend by naming a matching install tree. In practice:
 
-- On Linux, the release archive embeds `_install` (OpenGL), so a consumer of
-  the archive needs no extra variables.
-- On Windows, the release archive embeds `_install-windows` (MinGW OpenGL) and
-  `build.mcpp` selects it automatically; a clean Windows consumer needs no
-  `LUME_INSTALL_DIR`. A native Windows source checkout built with
-  `scripts/build-thirdparty.sh` has its tree in `thirdparty/_install`, which is
-  the fallback when `_install-windows` is absent.
-- On macOS, a source dependency still needs a native install tree for that
-  platform. Set `LUME_THIRDPARTY_DIR` and `LUME_INSTALL_DIR` in the consumer's
-  environment; macOS has no embedded payload.
-- The backend is read from `<selected install>/lume_backend.txt`, not from a
-  `LUME_BACKEND` variable on the consumer. Select the backend by naming the
-  install tree configured for it.
+- **Linux release archive:** `_install` (OpenGL) is embedded, so no variables are needed.
+- **Windows release archive:** the default archive's `_install-windows` (MinGW OpenGL) is selected
+  automatically, and a variant archive's single `_install` is selected too. A native Windows
+  checkout built with `scripts/build-thirdparty.sh` uses `thirdparty/_install`, the fallback when
+  `_install-windows` is absent.
+- **macOS:** a source dependency needs a native macOS install tree; set `LUME_INSTALL_DIR` and, if
+  needed, `LUME_THIRDPARTY_DIR`. No payload is embedded.
+- **Other backends:** point `LUME_INSTALL_DIR` at a source-built `thirdparty/_install-vulkan` or
+  `_install-d3d12`.
 
-Without an install tree, `build.mcpp` exits nonzero with an actionable
-missing-tree error before compilation.
+Without an install tree, `build.mcpp` exits nonzero with the missing-tree error before compilation.
 
-## Backend builds
+## Environment variables
 
-The backend is chosen when the native thirdparty stack is configured, not when
-the package is consumed. Tgfx bakes one backend into `tgfx.a` and Lume's
-`build.mcpp` reads it back from `<install>/lume_backend.txt`.
-
-| Platform | `LUME_BACKEND` | Status |
+| Variable | Used by | Meaning / default |
 | --- | --- | --- |
-| Linux | `opengl` | Default; EGL/X11; CI-tested; shipped in the release archive |
-| Windows | `opengl` | Default; WGL; CI-tested with MinGW; shipped in the release archive |
-| Windows | `vulkan` | Builds and runs with the pinned payloads; local runs only |
-| Windows | `d3d12` | Builds and runs with the pinned payloads; local runs only |
-| Linux | `vulkan` | Refused at configure: no X11 `VulkanWindow` in this Tgfx revision |
-| macOS | `opengl` | CGL; experimental adapter shell; not built in CI |
-| macOS | `metal` | Explicit opt-in; needs the shader payload; not built in CI |
+| `LUME_BACKEND` | `build-thirdparty.sh`, CMake | Native backend: `auto` (default, resolves to `opengl`), `opengl`, `vulkan`, `d3d12`, `metal`; written to `lume_backend.txt`; does not configure `build.mcpp` |
+| `LUME_PYTHON` | `build-thirdparty.sh` | Python executable for shaderc's build-version generation; falls back to `python3`, then `python` on `PATH` |
+| `LUME_BUILD_DIR` | `build-thirdparty.sh` | CMake build tree; default `<thirdparty>/_build` |
+| `LUME_INSTALL_DIR` | `build-thirdparty.sh`, `build.mcpp`, `check-package.sh` | Native install prefix; default `<thirdparty>/_install`; overrides Windows `_install-windows` auto-selection in `build.mcpp` |
+| `LUME_THIRDPARTY_DIR` | scripts and `build.mcpp` | Thirdparty root; default `<repo>/thirdparty` |
+| `LUME_BUILD_JOBS` | `build-thirdparty.sh` | Native build parallelism; default detected CPUs capped at **8**; CI uses 4 |
+| `LUME_FORCE_DEPS` | `fetch-backend-deps.sh` | `1` replaces existing payload checkouts |
+| `LUME_LINUX_INCLUDE`, `LUME_LINUX_LIBDIR` | `build.mcpp` | Override Linux host include/lib directories added for X11/EGL |
+| `PYTHON` | `check-package.sh`, `check-sandbox.sh`, `package-matrix-release.sh`, `package-release.sh`, `make-source-archive.sh` | Python **3.11+** with `tomllib`; default `python3` (some scripts fall back to `python`); distinct from `LUME_PYTHON` |
+| `LUME_PAYLOAD_LINUX_GL`, `LUME_PAYLOAD_WINDOWS_GL`, `LUME_PAYLOAD_WINDOWS_VULKAN`, `LUME_PAYLOAD_WINDOWS_D3D12` | `package-matrix-release.sh` | Payload directories; defaults `thirdparty/_install`, `_install-windows`, `_install-vulkan`, `_install-d3d12` |
+| `VERSION` | `package-matrix-release.sh` | Optional expected version; must match `mcpp.toml` |
 
-`thirdparty/CMakeLists.txt` accepts `auto`, `opengl`, `vulkan`, `d3d12`, and
-`metal`; `auto` resolves to `opengl` on every platform. It refuses `vulkan` on
-non-Apple Unix, refuses `d3d12` outside Windows, and refuses `metal` outside
-Apple. See [backends.md](backends.md) for the CI split and the macOS status.
+## Limitations
 
-The release archive ships only the two OpenGL trees (`_install` for Linux and
-`_install-windows` for Windows MinGW). Vulkan, D3D12, and Metal are source-build
-choices and need a matching install tree selected with `LUME_INSTALL_DIR`.
-
-### Variables
-
-- `LUME_BACKEND` is read by `scripts/build-thirdparty.sh` and
-  `thirdparty/CMakeLists.txt`. The resolved value is written to
-  `<install>/lume_backend.txt`; `build.mcpp` reads that file, not the variable.
-- `LUME_PYTHON` is read by `scripts/build-thirdparty.sh` and passed to CMake for
-  shaderc's build-version generation. Without it the script uses `python3` or
-  `python` on `PATH`.
-- `LUME_BUILD_DIR` is the CMake build tree (default `thirdparty/_build`).
-- `LUME_INSTALL_DIR` is the native install prefix (default `thirdparty/_install`)
-  and is also read by `build.mcpp` and `check-package.sh`. When set, it
-  overrides `build.mcpp`'s automatic Windows selection of
-  `thirdparty/_install-windows`.
-- `LUME_THIRDPARTY_DIR` selects the thirdparty root for `build.mcpp`.
-- `PYTHON` is read by `scripts/check-package.sh` and
-  `scripts/package-release.sh` (default `python3`) for `tomllib` and related
-  helper work; `LUME_PYTHON` is the separate native-build Python variable.
-- `LUME_FORCE_DEPS=1` replaces existing payload checkouts in
-  `scripts/fetch-backend-deps.sh`.
-- `LUME_BUILD_JOBS` sets the native build's `--parallel` value (default 2).
-- `LUME_LINUX_INCLUDE` and `LUME_LINUX_LIBDIR` override the Linux host
-  include/lib directories that `build.mcpp` adds for X11 and EGL.
-
-### Pinned dependency payloads
-
-`scripts/fetch-backend-deps.sh <backend>` fetches the payloads Tgfx expects
-inside its own worktree, under `thirdparty/tgfx/third_party`:
-
-- SPIRV-Cross and shaderc for every shader-translating backend;
-- Vulkan-Headers, volk, and VulkanMemoryAllocator for `vulkan`;
-- glslang, SPIRV-Tools, and SPIRV-Headers for shaderc itself.
-
-Each commit is pinned to `thirdparty/tgfx/DEPS` in this checkout; shaderc's own
-dependencies follow shaderc's `DEPS` file. `opengl` and `auto` need no payload.
-Existing checkouts are reused unless `LUME_FORCE_DEPS=1` is set.
-`scripts/build-thirdparty.sh` calls the script automatically for every backend
-other than `opengl`/`auto`.
-
-### Commands
-
-OpenGL (default) on Linux or Windows/MinGW:
-
-```bash
-./scripts/bootstrap.sh
-./scripts/build-thirdparty.sh
-./scripts/build.sh
-./scripts/test.sh
-```
-
-Windows Vulkan:
-
-```bash
-LUME_BACKEND=vulkan LUME_PYTHON=/path/to/python.exe \
-  LUME_BUILD_DIR=thirdparty/_build-vulkan \
-  LUME_INSTALL_DIR=thirdparty/_install-vulkan \
-  ./scripts/build-thirdparty.sh
-LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/build.sh
-LUME_INSTALL_DIR=thirdparty/_install-vulkan ./scripts/check-package.sh
-```
-
-Windows D3D12 uses the same sequence with `LUME_BACKEND=d3d12`,
-`thirdparty/_build-d3d12`, and `thirdparty/_install-d3d12`. D3D12 also needs
-the `dcomp` and `d3dcompiler` import libraries: `scripts/build-thirdparty.sh`
-locates `libdcomp.a` for MinGW, and `build.mcpp` links `d3d12`, `dcomp`, and
-`d3dcompiler` when the recorded backend is D3D12.
-
-macOS is not built in CI. The adapter shell exists, but treat macOS commands as
-intended configuration rather than a verified run:
-
-```bash
-# CGL/OpenGL: LUME_BACKEND=auto resolves to opengl
-./scripts/build-thirdparty.sh
-./scripts/build.sh
-```
-
-## Current limitations
-
-- **macOS consumers need their own native tree.** The release archive embeds
-  the Linux (`thirdparty/_install`) and Windows MinGW
-  (`thirdparty/_install-windows`) OpenGL payloads; it does not embed macOS
-  native libraries. Windows consumers of the v0.1.8 archive no longer need
-  `LUME_INSTALL_DIR`; macOS consumers still do.
-- **The default embedded payloads are OpenGL only; variant archives cover Windows Vulkan/D3D12.** Linux uses EGL/X11 and Windows
-  uses MinGW/WGL. Vulkan, D3D12, and Metal are not part of the release archive;
-  consumers select them by naming a matching source-built install tree.
-- **Older release archives are Linux-only.** The v0.1.5 and v0.1.6 archives
-  carried only the Linux payload; Windows consumers of those versions must
-  supply a Windows native tree. v0.1.8 and later carry both payloads.
-- **macOS is experimental and not built in CI.** The pinned Tgfx revision trips
-  Apple Clang's `-Werror` on FreeType pointer signedness, and the adapter shell
-  in `platform/macos.mm` has not been exercised on a real macOS host.
-- **Linux Vulkan has no X11 surface.** Tgfx's `VulkanWindow` has Win32,
-  Android, and OHOS constructors but no X11 surface constructor, and
+- **No prebuilt binary release.** Every release asset is a source archive; consumers compile Lume.
+- **macOS needs its own native tree.** No macOS payload is embedded, and macOS is experimental and
+  not built in CI. Consumers must set `LUME_INSTALL_DIR`; do not reuse Linux or Windows payloads.
+- **Linux Vulkan is unavailable.** The pinned Tgfx revision has no X11 `VulkanWindow`;
   `thirdparty/CMakeLists.txt` refuses `LUME_BACKEND=vulkan` on non-Apple Unix.
-- **A source build from scratch needs the native dependencies.** The archive
-  carries the Linux `_install` and Windows `_install-windows` payloads plus
-  Taitank sources, but not the other submodule sources; building the native
-  stack needs a git checkout with submodules. Shader payloads are fetched by the
-  pinned script and need network access the first time.
-- **No prebuilt binary release.** Every consumer compiles Lume from source. The
-  release asset is a source archive; there is no prebuilt library distribution.
-- **CI does not cover the full backend matrix.** Linux and Windows/MinGW cover
-  OpenGL; the Windows release payload is built by CD's `Windows build-matrix leg` job;
-  Vulkan and D3D12 were verified by local runs. macOS is not built.
-- **The archive is not a minimal consumer distribution.** It is the repository
-  at `HEAD` (minus submodule contents) plus the embedded payloads, so it
-  includes `docs/`, `scripts/`, `tests/`, and `.github/` as well as the build
-  inputs.
-- **The repacked archive is not rebuilt by CD.** Release automation checks that
-  the repacked archive exists and records its SHA-256; it does not extract and
-  build it in a fresh job. The v0.1.8 release notes record a clean Windows
-  consumer build of the archive.
+- **Windows Vulkan/D3D12 runtime is not CI-tested.** CD builds and verifies their native payloads
+  and ships variant archives, but runtime smoke tests are local. OpenGL is the CI-runtime-tested and
+  default backend.
+- **A native rebuild needs the submodules.** The archive embeds OpenGL payloads plus Taitank
+  sources, but not the other submodule sources; rebuilding the native stack needs a git checkout
+  with submodules and the network-fetched shader payloads on first use.
+- **The archive is not a minimal consumer distribution.** It is committed `HEAD` plus payloads and
+  Taitank, so it includes `.github/`, `docs/`, `scripts/`, and `tests/`.
+- **Release automation does not rebuild every variant in a clean consumer.** It validates archives,
+  markers, the descriptor, and checksums. The Linux package check runs against the built tree;
+  `sandbox-consistency` exercises the published default package in a fresh mcpp home on Linux and
+  Windows. `backend-payloads.yml` builds each Windows Vulkan/D3D12 native stack and verifies its
+  marker and required archives.
 
-## Release checklist for v0.1.8
+## Release checklist
 
-1. Confirm the version is `0.1.8` in `mcpp.toml`, `kLumeVersion`,
-   `docs/release-notes/v0.1.8.md`, `CHANGELOG.md`, and the README current-release
-   link; run `./scripts/check-version.sh`.
-2. Write or update `docs/release-notes/v0.1.8.md`; CD requires it and uses it as
-   the GitHub release body.
-3. Commit everything and confirm `git status --porcelain` is empty.
-4. Run the local gates on a clean tree: `./scripts/build.sh`, `./scripts/test.sh`,
-   `./scripts/tidy.sh`, `./scripts/format.sh --check`, `./scripts/check-ascii.sh`,
-   `./scripts/bench.sh`, and `./scripts/check-package.sh`.
-5. Tag and push the release: `git tag -a v0.1.8 -m "v0.1.8"` and
-   `git push --tags` (or run the CD workflow by hand with tag `v0.1.8`).
-6. Let CD preflight, `Windows build-matrix leg`, and release pass, then confirm the
-   release job created the GitHub release with the notes and the three
-   namespaced assets: `weiwei201906.lume-0.1.8.tar.gz`,
-   `weiwei201906.lume.lua`, and `SHA256SUMS`. Confirm the archive contains
-   `thirdparty/_install` and `thirdparty/_install-windows`.
-7. Open a pull request to `mcpp-index` adding
-   `pkgs/w/weiwei201906.lume.lua` with the generated descriptor.
-
-## Verification scope
-
-This page describes the v0.1.8 packaging pipeline from the scripts, workflows,
-and build program in this checkout. It does not report a new local release run;
-the [v0.1.8 release notes](release-notes/v0.1.8.md) record the iteration's
-build, test, benchmark, and package-check results and a clean Windows consumer
-build of the archive. CI definitions run `check-package.sh` on Linux and the
-Windows/MinGW OpenGL build; the CD `Windows build-matrix leg` job builds the Windows
-payload. macOS builds/consumers, index publication, and the public GitHub git
-URL are not verified here.
-
-
-
-
+1. Set the version in all five metadata places and add `docs/release-notes/v<version>.md`; run
+   `./scripts/check-version.sh`.
+2. Commit and confirm `git status --porcelain` is empty.
+3. On a clean tree run `./scripts/check.sh --fast`, `./scripts/check.sh --tidy`,
+   `./scripts/build.sh`, `./scripts/test.sh`, `./scripts/bench.sh`, and `./scripts/check-package.sh`
+   (or `./scripts/check.sh --all` for most of these).
+4. Tag and push (`git tag -a v<version> -m "v<version>"`, `git push --tags`) or run CD manually with
+   the tag.
+5. Confirm `preflight`, `build`, `payloads`, and `release` pass; the GitHub release has
+   **eight assets**; the default archive has both GL trees and each variant exactly one matching
+   `_install`.
+6. Open the `mcpp-index` pull request adding `pkgs/w/weiwei201906.lume.lua` from
+   `target/dist/weiwei201906.lume.lua`.
+7. After the index entry is published, run CI manually (`workflow_dispatch`) or push to `main`/a
+   `v*` tag so `sandbox-consistency` reports **PASS**; `SKIP` is not a pass.
