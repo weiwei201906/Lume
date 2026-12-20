@@ -137,7 +137,7 @@ inputs, and the platform adapter. These resolution rules are the contract for ar
 
 ## Release pipeline
 
-[.github/workflows/cd.yml](../.github/workflows/cd.yml) runs on a **`v*` tag push** or
+[.github/workflows/cd.yml](https://github.com/weiwei201906/Lume/blob/main/.github/workflows/cd.yml) runs on a **`v*` tag push** or
 **manual dispatch with a release tag**. `release` needs every upstream job, so
 **a failed build or payload leg blocks publication**.
 
@@ -196,7 +196,7 @@ or `SHA256SUMS`.
 
 ### Rolling native payloads
 
-[.github/workflows/payloads.yml](../.github/workflows/payloads.yml) publishes cache-like native
+[.github/workflows/payloads.yml](https://github.com/weiwei201906/Lume/blob/main/.github/workflows/payloads.yml) publishes cache-like native
 payloads on the **`native-rolling`** prerelease on relevant `main` pushes and manual dispatch. Only
 `main` publishes, and only its `publish` job has `contents: write`. The four assets map to the
 release variants; the manifest keeps the OpenGL keys `linux` and `windows` unchanged for `build.yml`
@@ -253,7 +253,7 @@ published module surface and headless widget behavior.
 ### Post-merge sandbox check
 
 `scripts/check-sandbox.sh` is the **post-merge public-package gate** in
-[ci.yml](../.github/workflows/ci.yml)'s `sandbox-consistency` job (Linux and Windows). It runs on
+[ci.yml](https://github.com/weiwei201906/Lume/blob/main/.github/workflows/ci.yml)'s `sandbox-consistency` job (Linux and Windows). It runs on
 pushes to `main`, `v*` tags, and `workflow_dispatch`,
 **not on pull requests, the nightly schedule, or CD preflight**, because the public index entry and
 release asset must already exist.

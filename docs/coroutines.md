@@ -31,7 +31,7 @@ event mechanism.
 `Application::AddAnimation` adds a controller. Tests may create a
 `CoroutineScheduler` and call `BeginFrame`/`RunReady` directly.
 
-## Task<T>
+## `Task<T>`
 
 `Task<T>` is lazy and move-only. Creating it allocates a frame but runs no user
 code until the first resume, when it is awaited or scheduled. Awaiting uses

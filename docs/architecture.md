@@ -5,6 +5,122 @@ This page is the **normative contract** for Lume's layers, threading, ownership,
 [coroutines.md](coroutines.md) the coroutine model, [backends.md](backends.md) platform support, and
 [packaging.md](packaging.md) artifacts. Deferred work (section 19) is not part of the contract.
 
+## Architecture diagrams
+
+The **dynamic overview** below is served by GitDiagram from the current repository;
+use **Regenerate** on GitDiagram after structural changes. The detailed **Mermaid
+flowchart** is refreshed from GitDiagram's Markdown twin by
+`.github/workflows/gitdiagram.yml` (daily at 04:23 UTC and on manual dispatch).
+
+[![Architecture diagram of weiwei201906/Lume](https://gitdiagram.com/weiwei201906/lume/diagram.png)](https://gitdiagram.com/weiwei201906/lume?utm_source=readme&utm_medium=picture)
+
+<!-- GITDIAGRAM:MERMA:START -->
+```mermaid
+flowchart TD
+
+subgraph group_framework["UI framework"]
+  node_config["Configuration<br/>[config.cpp]"]
+  node_app["Application<br/>[app.cpp]"]
+  node_widget_tree["Widget tree<br/>[widget.cpp]"]
+  node_widgets["Widgets and state"]
+  node_layout["Flex layout<br/>[layout.cpp]"]
+  node_gestures["Gestures and input<br/>[gesture.cpp]"]
+  node_paint["Paint recording<br/>[render.cppm]"]
+end
+
+subgraph group_runtime["Engine runtime"]
+  node_engine["Engine state<br/>[state.cppm]"]
+  node_render_thread["Render thread<br/>[render_thread.cpp]"]
+  node_foundation["Queues and scheduler"]
+end
+
+subgraph group_text_motion["Text and animation"]
+  node_animation["Animation<br/>[animation.cpp]"]
+  node_font_metrics["Font metrics<br/>[font_metrics.cpp]"]
+  node_font_size["Font size rules<br/>[font_size.h]"]
+end
+
+subgraph group_embedder["Native embedder"]
+  node_native_window["Native window"]
+  node_typeface_cache["Typeface cache<br/>[typeface_cache.h]"]
+  node_blob_cache["Text blob cache<br/>[text_blob_cache.h]"]
+  node_teardown["Window teardown"]
+  node_platform_api["Platform interface<br/>[platform.h]"]
+  node_platform_events["Raw input events<br/>[platform_events.h]"]
+  node_linux_adapter["Linux adapter<br/>[linux.cpp]"]
+  node_windows_adapter["Windows adapter<br/>[win32.cpp]"]
+  node_mac_adapter["macOS adapter<br/>[macos.mm]"]
+end
+
+node_developer(("App developer"))
+node_tgfx["Tgfx graphics"]
+
+node_developer -->|"configures"| node_config
+node_developer -->|"runs"| node_app
+node_app -->|"uses"| node_config
+node_app -->|"owns root"| node_widget_tree
+node_widget_tree -->|"mounts"| node_widgets
+node_widgets -->|"uses"| node_layout
+node_widgets -->|"records paint"| node_paint
+node_widget_tree -->|"routes input"| node_gestures
+node_app -->|"starts"| node_engine
+node_engine -->|"uses channels"| node_foundation
+node_engine -->|"dispatches work"| node_render_thread
+node_render_thread -->|"consumes commands"| node_paint
+node_widgets -->|"measures text"| node_font_metrics
+node_font_metrics -->|"validates sizes"| node_font_size
+node_native_window -->|"validates sizes"| node_font_size
+node_native_window -->|"resolves fonts"| node_typeface_cache
+node_native_window -->|"caches text"| node_blob_cache
+node_native_window -->|"creates and polls"| node_platform_api
+node_native_window -->|"orders cleanup"| node_teardown
+node_platform_api -->|"uses event types"| node_platform_events
+node_linux_adapter -->|"implements"| node_platform_api
+node_windows_adapter -->|"implements"| node_platform_api
+node_mac_adapter -.->|"implements"| node_platform_api
+node_native_window -->|"draws and presents"| node_tgfx
+node_platform_api -->|"creates graphics window"| node_tgfx
+node_widgets -->|"uses animations"| node_animation
+node_animation -->|"schedules coroutines"| node_foundation
+
+click node_config "https://github.com/weiwei201906/lume/blob/main/src/config/config.cpp"
+click node_app "https://github.com/weiwei201906/lume/blob/main/src/app/app.cpp"
+click node_widget_tree "https://github.com/weiwei201906/lume/blob/main/src/widget/widget.cpp"
+click node_widgets "https://github.com/weiwei201906/lume/tree/main/src/widget"
+click node_layout "https://github.com/weiwei201906/lume/blob/main/src/layout/layout.cpp"
+click node_gestures "https://github.com/weiwei201906/lume/blob/main/src/gesture/gesture.cpp"
+click node_paint "https://github.com/weiwei201906/lume/blob/main/src/render/render.cppm"
+click node_engine "https://github.com/weiwei201906/lume/blob/main/src/engine/state.cppm"
+click node_render_thread "https://github.com/weiwei201906/lume/blob/main/src/engine/render_thread.cpp"
+click node_foundation "https://github.com/weiwei201906/lume/tree/main/src/foundation"
+click node_animation "https://github.com/weiwei201906/lume/blob/main/src/animation/animation.cpp"
+click node_font_metrics "https://github.com/weiwei201906/lume/blob/main/src/text/font_metrics.cpp"
+click node_font_size "https://github.com/weiwei201906/lume/blob/main/src/text/font_size.h"
+click node_native_window "https://github.com/weiwei201906/lume/blob/main/src/embedder/embedder_common.cpp"
+click node_typeface_cache "https://github.com/weiwei201906/lume/blob/main/src/embedder/typeface_cache.h"
+click node_blob_cache "https://github.com/weiwei201906/lume/blob/main/src/embedder/text_blob_cache.h"
+click node_teardown "https://github.com/weiwei201906/lume/blob/main/src/embedder/native_window_teardown.h"
+click node_platform_api "https://github.com/weiwei201906/lume/blob/main/platform/platform.h"
+click node_platform_events "https://github.com/weiwei201906/lume/blob/main/platform/platform_events.h"
+click node_linux_adapter "https://github.com/weiwei201906/lume/blob/main/platform/linux.cpp"
+click node_windows_adapter "https://github.com/weiwei201906/lume/blob/main/platform/win32.cpp"
+click node_mac_adapter "https://github.com/weiwei201906/lume/blob/main/platform/macos.mm"
+
+classDef toneNeutral fill:#f8fafc,stroke:#334155,stroke-width:1.5px,color:#0f172a
+classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
+classDef toneAmber fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f
+classDef toneMint fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
+classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
+classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
+classDef toneTeal fill:#ccfbf1,stroke:#0f766e,stroke-width:1.5px,color:#134e4a
+class node_config,node_app,node_widget_tree,node_widgets,node_layout,node_gestures,node_paint toneBlue
+class node_engine,node_render_thread,node_foundation toneAmber
+class node_animation,node_font_metrics,node_font_size toneMint
+class node_native_window,node_typeface_cache,node_blob_cache,node_teardown,node_platform_api,node_platform_events,node_linux_adapter,node_windows_adapter,node_mac_adapter toneRose
+class node_developer,node_tgfx toneIndigo
+```
+<!-- GITDIAGRAM:MERMA:END -->
+
 ## 1. Goals and constraints
 Lume is a C++23 UI framework built as one mcpp library on **Tgfx** (only GPU abstraction), **Taitank** (flexbox),
 FreeType (CPU text metrics), and C++ coroutines (animation and high-level interaction).
@@ -78,7 +194,7 @@ text blobs, typefaces, context, device, Tgfx window, then platform window/displa
 close plus a `WindowCloser` guard; `Close` is idempotent. On macOS teardown marshals to the main thread while
 `Application` and `RenderThread::Wait` pump the platform queue.
 
-## 6. Ownership and lifetime
+## 6. Ownership and lifetime {#6-ownership-and-lifetime}
 ### 6.1 Widget tree
 - **Children are strong; parent links are weak** (`Parent()` locks the weak edge; `ParentRaw()` is lock-free
   traversal). **Each `Widget` owns one `LayoutNode`**; Taitank nodes hold raw parent/child links valid while the
@@ -160,7 +276,7 @@ loop, and legacy static focus/click helpers see only calling-thread trees plus a
   are copied into the frame arena while recording, so the render thread never depends on widget string lifetime; the
   in-flight guard (section 7.3) protects the arena until replay finishes.
 
-## 7. Frame pipeline
+## 7. Frame pipeline {#7-frame-pipeline}
 A frame has ordered phases on the UI thread, then replay and publication on the render thread; sections 7.1 and 7.2
 are normative.
 
@@ -297,7 +413,7 @@ semaphore is authoritative, and `Application::Run` logs dropped counts at exit. 
 **16384**, `command_budget`, min 64) is a **per-frame recording limit, not a queue capacity**; arena/drop accounting
 is in section 7.1.
 
-## 10. Render command stream
+## 10. Render command stream {#10-render-command-stream}
 Commands are fixed-size records. Variable text lives in the frame's text arena, referenced by `std::string_view`;
 the frame owns those bytes for the replay. Current command set: **`Rect`, `RRect`, `Text`, `Save`, `Restore`,
 `ClipRect`**. Only implemented cases exist: no transform, opacity, image, path, or line command, and no
@@ -318,7 +434,7 @@ unsupported-command skip counter.
   framework. `EndFrame` restores with `restoreToCount`, discarding an unbalanced save. Command expansion is deferred
   (section 19).
 
-## 11. Layout
+## 11. Layout {#11-layout}
 Taitank is wrapped by `lume.layout`; no Taitank type appears in exported Lume modules.
 
 - **Each `Widget` owns one `LayoutNode`**, the Taitank root used by `Widget::Layout`; there is no separate
@@ -338,7 +454,7 @@ Taitank is wrapped by `lume.layout`; no Taitank type appears in exported Lume mo
   `PaintTree` into a reused `Frame`) do not allocate; a dirty relayout may allocate inside Taitank for flex lines
   and is tracked separately (section 17).
 
-### Coordinate units and DPI
+### Coordinate units and DPI {#coordinate-units-and-dpi}
 Widget geometry, layout, dispatched pointer coordinates, paint records, and font sizes use **logical DIPs** (96 DPI
 units); no widget or layout code applies an implicit DPI scale; the embedder converts at the window boundary.
 
@@ -363,7 +479,7 @@ units); no widget or layout code applies an implicit DPI scale; the embedder con
   **`Application::DpiScale()`** is read-only telemetry or asset-selection input; user code never multiplies
   coordinates by it.
 
-## 12. Coroutines and animation lifetime
+## 12. Coroutines and animation lifetime {#12-coroutines-and-animation-lifetime}
 The coroutine model is specified in [coroutines.md](coroutines.md); the architecture-level invariants are:
 
 - Coroutines run **on the UI thread only** and may not block, take a lock, or touch Tgfx; `co_await NextFrame()` is
@@ -388,7 +504,7 @@ The coroutine model is specified in [coroutines.md](coroutines.md); the architec
   controllers. Waiters hold a weak scheduler lifetime token; destroying a `CoroutineScheduler` detaches external
   waiters and destroys pending detached roots first, so a retained controller cannot resume a dead promise.
 
-## 13. Text and fonts
+## 13. Text and fonts {#13-text-and-fonts}
 v0.2.1 supports **UTF-8 text runs with single-line measurement and simple left-to-right shaping**; interfaces leave
 room for HarfBuzz and a fallback chain.
 
@@ -567,9 +683,14 @@ All scripts are bash except `scripts/emit-xpkg.py` and `scripts/refresh-gitdiagr
   `-linux-x64-gl`, `-windows-x64-gl`, `-windows-x64-vulkan`, and `-windows-x64-d3d12` archives with
   `release-matrix.json`, the Form A descriptor, and `SHA256SUMS`, which are published. **Linux Vulkan and macOS are
   excluded by design**; there is no macOS CI job.
-- **`.github/workflows/gitdiagram.yml`** refreshes the README's generated Mermaid flowchart from its GitDiagram
-  Markdown twin **daily at 04:23 UTC** and on manual dispatch, committing `README.md` only when the block changed.
+- **`.github/workflows/gitdiagram.yml`** refreshes the generated Mermaid flowcharts in README and the architecture pages from GitDiagram's
+  Markdown twin **daily at 04:23 UTC** and on manual dispatch, committing only when a block changed.
   The block between `GITDIAGRAM:MERMA:START`/`END` is generated; do not hand-edit it.
+- **`.github/workflows/docs.yml`** builds the **VitePress** guide (`docs/`, `package.json`, `docs/.vitepress/`) with
+  English and Simplified Chinese locales and deploys it to **GitHub Pages** at
+  `https://weiwei201906.github.io/Lume/`. It runs on docs/tooling changes, manual dispatch, and **daily at 04:41 UTC**;
+  a docs-only push skips the code CI matrix but still rebuilds and deploys the site. The site is the rendered form of
+  `docs/`; `docs/style.md` defines its voice and formatting rules.
 
 ## 17. Performance budgets
 Measured on a 4-core desktop in a release build. The widget benchmark tree has 10k nodes and a 40-level spine; the

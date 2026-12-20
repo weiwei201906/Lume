@@ -32,12 +32,13 @@ jobs:
         run: python3 scripts/refresh-gitdiagram.py
       - name: Commit the refreshed flowchart
         run: |
-          if git diff --quiet -- README.md; then
+          if git diff --quiet -- README.md docs/architecture.md docs/zh/architecture.md; then
             echo "GitDiagram flowchart is already current"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md
+          git add README.md docs/architecture.md
+          if [ -f docs/zh/architecture.md ]; then git add docs/zh/architecture.md; fi
           git commit -m "docs: refresh GitDiagram Mermaid flowchart"
           git push

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Refresh the Mermaid flowchart in README from GitDiagram's Markdown twin.
+"""Refresh the generated Mermaid flowcharts (README and architecture docs) from GitDiagram's Markdown twin.
 
 GitDiagram publishes a Markdown rendering of the current architecture at
 https://gitdiagram.com/<owner>/<repo>.md. This script extracts its first
-```mermaid block and replaces the README content between two HTML comment
+```mermaid block and replaces each target's content between two HTML comment
 markers. The dynamic summary picture above the flowchart is a separate hotlink;
 both are refreshed from GitDiagram when its diagram is regenerated.
 """
@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 
 DEFAULT_URL = "https://gitdiagram.com/weiwei201906/lume.md"
+DEFAULT_TARGETS = ("README.md", "docs/architecture.md", "docs/zh/architecture.md")
 START = "<!-- GITDIAGRAM:MERMA:START -->"
 END = "<!-- GITDIAGRAM:MERMA:END -->"
 
@@ -58,23 +59,38 @@ def render(readme: str, block: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default=DEFAULT_URL, help="GitDiagram Markdown twin URL")
-    parser.add_argument("--readme", default=None, help="README path (default: repository README.md)")
-    parser.add_argument("--check", action="store_true", help="exit 1 if the README is stale; do not write")
+    parser.add_argument(
+        "--target",
+        action="append",
+        default=None,
+        help="Markdown file with GITDIAGRAM markers (repeatable; default: README + architecture docs)",
+    )
+    parser.add_argument("--check", action="store_true", help="exit 1 if any target is stale; do not write")
     args = parser.parse_args()
 
     root = pathlib.Path(__file__).resolve().parent.parent
-    readme_path = pathlib.Path(args.readme).resolve() if args.readme else root / "README.md"
-    before = readme_path.read_text(encoding="utf-8")
+    targets = [root / name for name in (args.target or DEFAULT_TARGETS)]
     block = fetch_mermaid(args.url)
-    after = render(before, block)
-    if after == before:
-        print("GitDiagram flowchart is up to date")
-        return 0
-    if args.check:
+    stale: list[pathlib.Path] = []
+    for readme_path in targets:
+        if not readme_path.exists():
+            if readme_path.name == "README.md":
+                raise SystemExit(f"missing target {readme_path}")
+            continue
+        before = readme_path.read_text(encoding="utf-8")
+        after = render(before, block)
+        if after == before:
+            print(f"{readme_path.relative_to(root)}: up to date")
+            continue
+        stale.append(readme_path)
+        if not args.check:
+            readme_path.write_text(after, encoding="utf-8", newline="\n")
+            print(f"Updated {readme_path.relative_to(root)} from {args.url}")
+    if stale and args.check:
         print("GitDiagram flowchart is stale; run scripts/refresh-gitdiagram.py", file=sys.stderr)
         return 1
-    readme_path.write_text(after, encoding="utf-8", newline="\n")
-    print(f"Updated {readme_path} from {args.url}")
+    if not stale:
+        print("GitDiagram flowchart is up to date")
     return 0
 
 

@@ -47,3 +47,8 @@ thirdparty/_install*
 
 # Per-platform resolved package graph; mcpp rewrites it on each build (not a pin).
 mcpp.lock
+
+# VitePress docs site
+node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/

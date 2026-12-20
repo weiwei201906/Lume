@@ -5,6 +5,10 @@ architecture, built as a single [mcpp](https://github.com/mcpp-community/mcpp)
 package. It targets predictable frame times with **no mutex on the frame path**,
 **bounded queues**, and an explicit **one-frame-in-flight** handshake.
 
+**Documentation:** [English](https://weiwei201906.github.io/Lume/) |
+[Chinese](https://weiwei201906.github.io/Lume/zh/) (built from `docs/` with
+VitePress and deployed by CD to GitHub Pages).
+
 ## Quick start
 
 Use **mcpp 2026.12.18.1**, **GCC 16.2**, and **CMake 3.20+** on Linux or Windows
