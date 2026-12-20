@@ -128,8 +128,13 @@ auto Application::Run(std::shared_ptr<Widget> root) -> int {
     while (render_thread.TryPopEvent(event)) {
       if (event.type == EngineEventType::kPointer) {
         if (event.pointer.action == PointerAction::kMove) {
-          // Coalesce consecutive moves inside one drain; down/up flush first
-          // so their ordering relative to the move is preserved.
+          // Coalesce consecutive moves of the same pointer inside one drain;
+          // down/up flush first so their ordering relative to the move is
+          // preserved, and a move for another pointer flushes the pending one
+          // instead of replacing it.
+          if (pending_move.has_value() && pending_move->pointer_id != event.pointer.pointer_id) {
+            flush_move();
+          }
           pending_move = event.pointer;
           continue;
         }

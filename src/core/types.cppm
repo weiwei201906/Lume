@@ -2,6 +2,7 @@
 module;
 
 #include <cstdint>
+#include <string>
 
 export module lume.core;
 
@@ -37,12 +38,21 @@ struct PointerEvent {
   PointerButton button = PointerButton::kNone;
   float x = 0.0F;
   float y = 0.0F;
+  // Pointer identity. 0 is the mouse (and every single-pointer adapter and
+  // legacy caller). Simultaneous contacts carry distinct ids so WidgetTree can
+  // keep capture and click targets per pointer; a widget that only understands
+  // one pointer can compare this against the id it started tracking.
+  std::uint32_t pointer_id = 0;
 };
 
 enum class KeyAction : std::uint8_t {
   kDown,
   kUp,
   kChar,
+  // IME composition update (event.text is the current preedit, possibly
+  // empty) and IME commit (event.text is the final committed text).
+  kPreedit,
+  kCommit,
 };
 
 enum class KeyCode : std::uint8_t {
@@ -56,12 +66,37 @@ enum class KeyCode : std::uint8_t {
   kUp,
   kDown,
   kDelete,
+  kA,
+};
+
+// Modifier keys held when a key event was produced. Plain value type: tests
+// construct it directly and platform adapters fill it from the OS key state.
+struct KeyModifiers {
+  bool shift = false;
+  bool ctrl = false;
+  bool alt = false;
+
+  [[nodiscard]] constexpr auto Any() const noexcept -> bool {
+    return shift || ctrl || alt;
+  }
+
+  // Written out instead of defaulted: GCC 16.2 can crash while importing a
+  // module that exports a defaulted comparison operator and a consumer TU
+  // actually uses it.
+  friend constexpr auto operator==(const KeyModifiers& left, const KeyModifiers& right) -> bool {
+    return left.shift == right.shift && left.ctrl == right.ctrl && left.alt == right.alt;
+  }
 };
 
 struct KeyEvent {
   KeyAction action = KeyAction::kDown;
   KeyCode code = KeyCode::kUnknown;
   char32_t character = 0;
+  KeyModifiers modifiers;
+  // IME payload for KeyAction::kPreedit and KeyAction::kCommit. Ordinary key
+  // and character events leave it empty, so existing event construction and
+  // comparison stay source-compatible.
+  std::string text;
 };
 
 struct Size {

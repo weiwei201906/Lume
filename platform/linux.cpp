@@ -235,6 +235,17 @@ class LinuxWindow final : public PlatformWindow {
       }
     }
 
+    int modifiers = 0;
+    if ((event.state & ShiftMask) != 0) {
+      modifiers |= kModifierShift;
+    }
+    if ((event.state & ControlMask) != 0) {
+      modifiers |= kModifierCtrl;
+    }
+    if ((event.state & Mod1Mask) != 0) {
+      modifiers |= kModifierAlt;
+    }
+
     int code = 0;
     switch (symbol) {
       case XK_BackSpace:
@@ -265,12 +276,19 @@ class LinuxWindow final : public PlatformWindow {
       case XK_Delete:
         code = 9;
         break;
+      case XK_a:
+      case XK_A:
+        // Ctrl+A is a shortcut, not text input; XLookupString reports it as a
+        // control character, so map the key symbol as well.
+        code = 10;
+        break;
       default:
         return;
     }
     RawKeyEvent key;
     key.action = 0;
     key.code = code;
+    key.modifiers = modifiers;
     keys_->push_back(key);
   }
 

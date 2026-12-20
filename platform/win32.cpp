@@ -88,6 +88,23 @@ auto SystemDpi() -> UINT {
   return kDefaultDpi;
 }
 
+// Modifier keys currently held, in the RawKeyEvent bit layout. Platform
+// adapters report the key state at the time the event is translated because
+// key events do not carry their own modifier payload.
+auto HeldModifiers() -> int {
+  int modifiers = 0;
+  if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+    modifiers |= kModifierShift;
+  }
+  if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+    modifiers |= kModifierCtrl;
+  }
+  if ((GetKeyState(VK_MENU) & 0x8000) != 0) {
+    modifiers |= kModifierAlt;
+  }
+  return modifiers;
+}
+
 // DPI of the monitor a live window is on. Falls back to the system DPI when the
 // per-monitor API is unavailable.
 auto DpiForWindow(HWND hwnd) -> UINT {
@@ -320,7 +337,10 @@ class Win32Window final : public PlatformWindow {
         Push(self, 2, 0, lparam);
         return 0;
       case WM_KEYDOWN:
-        PushKey(self, static_cast<int>(wparam));
+        PushKey(self, static_cast<int>(wparam), 0);
+        return 0;
+      case WM_KEYUP:
+        PushKey(self, static_cast<int>(wparam), 1);
         return 0;
       case WM_CHAR:
         if (self != nullptr && self->keys_ != nullptr && wparam >= 32 && wparam <= 0x10FFFF &&
@@ -332,12 +352,20 @@ class Win32Window final : public PlatformWindow {
         }
         return 0;
       case WM_IME_COMPOSITION:
-        if (self != nullptr && (lparam & GCS_RESULTSTR) != 0) {
-          PushIme(self);
+        if (self != nullptr) {
+          PushIme(self, lparam);
         }
         return 0;
       case WM_IME_STARTCOMPOSITION:
+        return 0;
       case WM_IME_ENDCOMPOSITION:
+        // The composition ended without (or after) a result string; clear any
+        // preedit still shown by the focused field.
+        if (self != nullptr && self->keys_ != nullptr) {
+          RawKeyEvent key;
+          key.action = 3;
+          self->keys_->push_back(std::move(key));
+        }
         return 0;
       case WM_DPICHANGED: {
         // The window moved to a monitor with a different scale (or Windows
@@ -402,44 +430,63 @@ class Win32Window final : public PlatformWindow {
     self->events_->push_back(event);
   }
 
-  static void PushIme(Win32Window* self) {
-    if (self == nullptr || self->keys_ == nullptr) {
-      return;
-    }
+  static auto ReadImeString(Win32Window* self, DWORD kind) -> std::string {
     HIMC context = ImmGetContext(self->hwnd_);
     if (context == nullptr) {
-      return;
+      return {};
     }
-    const LONG bytes = ImmGetCompositionStringW(context, GCS_RESULTSTR, nullptr, 0);
+    std::string utf8;
+    const LONG bytes = ImmGetCompositionStringW(context, kind, nullptr, 0);
     if (bytes > 0) {
       std::wstring text(static_cast<std::size_t>(bytes) / sizeof(wchar_t), L'\0');
       const LONG copied =
-          ImmGetCompositionStringW(context, GCS_RESULTSTR, text.data(), static_cast<DWORD>(bytes));
+          ImmGetCompositionStringW(context, kind, text.data(), static_cast<DWORD>(bytes));
       if (copied > 0) {
         text.resize(static_cast<std::size_t>(copied) / sizeof(wchar_t));
-        auto high = static_cast<char32_t>(0);
-        for (const wchar_t unit : text) {
-          const auto value = static_cast<std::uint32_t>(unit);
-          if (value >= 0xD800 && value <= 0xDBFF) {
-            high = static_cast<char32_t>(value);
-            continue;
+        const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                             nullptr, 0, nullptr, nullptr);
+        if (size > 0) {
+          utf8.assign(static_cast<std::size_t>(size), '\0');
+          const int written =
+              WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                  utf8.data(), size, nullptr, nullptr);
+          if (written > 0) {
+            utf8.resize(static_cast<std::size_t>(written));
+          } else {
+            utf8.clear();
           }
-          auto character = static_cast<char32_t>(value);
-          if (high != 0 && value >= 0xDC00 && value <= 0xDFFF) {
-            character = 0x10000 + ((high - 0xD800) << 10) + (static_cast<char32_t>(value) - 0xDC00);
-          }
-          high = 0;
-          RawKeyEvent key;
-          key.action = 2;
-          key.character = character;
-          self->keys_->push_back(key);
         }
       }
     }
     (void)ImmReleaseContext(self->hwnd_, context);
+    return utf8;
   }
 
-  static void PushKey(Win32Window* self, int virtual_key) {
+  // Translates WM_IME_COMPOSITION into key events: a commit (action 4) carrying
+  // the final result string, then a preedit update (action 3) carrying the
+  // remaining composition string when both are present. The field renders the
+  // preedit inline and inserts committed text at the caret.
+  static void PushIme(Win32Window* self, LPARAM lparam) {
+    if (self == nullptr || self->keys_ == nullptr) {
+      return;
+    }
+    if ((lparam & GCS_RESULTSTR) != 0) {
+      RawKeyEvent key;
+      key.action = 4;
+      key.text = ReadImeString(self, GCS_RESULTSTR);
+      if (!key.text.empty()) {
+        self->keys_->push_back(std::move(key));
+      }
+    }
+    if ((lparam & GCS_COMPSTR) != 0) {
+      RawKeyEvent key;
+      key.action = 3;
+      key.text = ReadImeString(self, GCS_COMPSTR);
+      self->keys_->push_back(std::move(key));
+    }
+  }
+
+  static void PushKey(Win32Window* self, int virtual_key, int action) {
     if (self == nullptr || self->keys_ == nullptr) {
       return;
     }
@@ -472,12 +519,16 @@ class Win32Window final : public PlatformWindow {
       case VK_DELETE:
         code = 9;
         break;
+      case 'A':  // VK_A: virtual-key codes for letters are their ASCII uppercase.
+        code = 10;
+        break;
       default:
         return;
     }
     RawKeyEvent key;
-    key.action = 0;
+    key.action = action;
     key.code = code;
+    key.modifiers = HeldModifiers();
     self->keys_->push_back(key);
   }
 

@@ -288,6 +288,7 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<Key
     event.button = static_cast<PointerButton>(raw.button);
     event.x = raw.x / scale;
     event.y = raw.y / scale;
+    event.pointer_id = raw.pointer_id < 0 ? 0U : static_cast<std::uint32_t>(raw.pointer_id);
     events.push_back(event);
   }
   for (const detail::RawKeyEvent& raw : impl_->raw_key_events) {
@@ -295,6 +296,10 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<Key
     event.action = static_cast<KeyAction>(raw.action);
     event.code = static_cast<KeyCode>(raw.code);
     event.character = raw.character;
+    event.modifiers.shift = (raw.modifiers & detail::kModifierShift) != 0;
+    event.modifiers.ctrl = (raw.modifiers & detail::kModifierCtrl) != 0;
+    event.modifiers.alt = (raw.modifiers & detail::kModifierAlt) != 0;
+    event.text = raw.text;
     keys.push_back(event);
   }
   return alive;

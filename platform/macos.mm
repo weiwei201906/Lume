@@ -138,9 +138,29 @@ auto KeyCodeForVirtualKey(unsigned short virtual_key) -> int {
       return 8;
     case 0x75:  // kVK_ForwardDelete.
       return 9;
+    case 0x00:  // kVK_ANSI_A: Command+A / Ctrl+A select-all shortcut.
+      return 10;
     default:
       return 0;
   }
+}
+
+// RawKeyEvent modifier bits from an NSEvent. The platform's command modifier is
+// reported as Ctrl so Command+A reaches the same select-all shortcut as
+// Ctrl+A on Windows and X11.
+auto ModifierBits(NSEvent* event) -> int {
+  const NSEventModifierFlags flags = event.modifierFlags;
+  int modifiers = 0;
+  if ((flags & NSEventModifierFlagShift) != 0) {
+    modifiers |= kModifierShift;
+  }
+  if ((flags & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0) {
+    modifiers |= kModifierCtrl;
+  }
+  if ((flags & NSEventModifierFlagOption) != 0) {
+    modifiers |= kModifierAlt;
+  }
+  return modifiers;
 }
 
 void ActivateApplication(NSApplication* application) {
@@ -215,7 +235,7 @@ class MacWindow final : public PlatformWindow {
   [[nodiscard]] auto HasCocoaObjects() const noexcept -> bool;
   auto PushCharacter(NSEvent* event) -> bool;
   void PushPointer(int action, int button, float x, float y);
-  void PushKey(int action, int code, char32_t character);
+  void PushKey(int action, int code, char32_t character, int modifiers);
   auto CocoaBackingScale() const -> CGFloat;
 
   // Owned explicitly through the helpers above; never released by ARC.
@@ -536,7 +556,7 @@ void MacWindow::HandleKeyEvent(NSEvent* event, int action) {
   if (code == 0) {
     return;
   }
-  PushKey(action, code, 0);
+  PushKey(action, code, 0, ModifierBits(event));
 }
 
 auto MacWindow::PushCharacter(NSEvent* event) -> bool {
@@ -555,7 +575,7 @@ auto MacWindow::PushCharacter(NSEvent* event) -> bool {
       const char32_t code_point =
           static_cast<char32_t>(0x10000 + ((static_cast<char32_t>(first) - 0xD800) << 10) +
                                 (static_cast<char32_t>(second) - 0xDC00));
-      PushKey(2, 0, code_point);
+      PushKey(2, 0, code_point, 0);
       return true;
     }
   }
@@ -565,7 +585,7 @@ auto MacWindow::PushCharacter(NSEvent* event) -> bool {
       (first >= 0xF700 && first <= 0xF8FF)) {
     return false;
   }
-  PushKey(2, 0, static_cast<char32_t>(first));
+  PushKey(2, 0, static_cast<char32_t>(first), 0);
   return true;
 }
 
@@ -578,11 +598,12 @@ void MacWindow::PushPointer(int action, int button, float x, float y) {
   pointer_events_.push_back(event);
 }
 
-void MacWindow::PushKey(int action, int code, char32_t character) {
+void MacWindow::PushKey(int action, int code, char32_t character, int modifiers) {
   RawKeyEvent key;
   key.action = action;
   key.code = code;
   key.character = character;
+  key.modifiers = modifiers;
   key_events_.push_back(key);
 }
 
