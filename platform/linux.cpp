@@ -149,6 +149,10 @@ class LinuxWindow final : public PlatformWindow {
     task();
   }
 
+  [[nodiscard]] auto DpiScale() const -> float override {
+    return 1.0F;
+  }
+
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
     return tgfx::EGLWindow::MakeFrom(static_cast<EGLNativeWindowType>(window_));
   }
@@ -321,3 +325,4 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
 void PumpPlatformMainThread() {}
 
 }  // namespace lume::detail
+

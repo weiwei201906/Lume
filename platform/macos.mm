@@ -189,6 +189,10 @@ class MacWindow final : public PlatformWindow {
 
   auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override;
 
+  [[nodiscard]] auto DpiScale() const -> float override {
+    return 1.0F;
+  }
+
   [[nodiscard]] auto Width() const -> int override {
     return width_.load();
   }
@@ -840,3 +844,4 @@ extern "C" auto lume_create_macos_window() -> void* {
 // there.
 
 #endif  // defined(__APPLE__)
+

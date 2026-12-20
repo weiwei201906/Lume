@@ -38,9 +38,7 @@ class PlatformWindow {
   // physical-pixel space. A single-window adapter may update the value at
   // runtime (on Windows, when WM_DPICHANGED arrives); callers read it through
   // NativeWindow, which performs all logical/physical conversions.
-  [[nodiscard]] virtual auto DpiScale() const -> float {
-    return 1.0F;
-  }
+  [[nodiscard]] virtual auto DpiScale() const -> float = 0;
 
   // Runs a task on the thread that owns the native window, which is the only
   // thread allowed to create the platform's render target (on macOS, AppKit and
