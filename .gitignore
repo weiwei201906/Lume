@@ -44,3 +44,6 @@ build-report/
 thirdparty/_deps/
 thirdparty/_build*
 thirdparty/_install*
+
+# Per-platform resolved package graph; mcpp rewrites it on each build (not a pin).
+mcpp.lock
