@@ -60,6 +60,15 @@ auto Text::SetFontSize(float font_size) -> Text& {
   return *this;
 }
 
+void Text::UpdateFrom(const Widget& next) {
+  const auto& source = static_cast<const Text&>(next);
+  Widget::UpdateFrom(source);
+  SetText(source.text_);
+  SetColor(source.color_);
+  SetFontPath(source.font_path_);
+  SetFontSize(source.font_size_);
+}
+
 void Text::Paint(PaintContext& context) const {
   Widget::Paint(context);
   const Rect& bounds = Bounds();

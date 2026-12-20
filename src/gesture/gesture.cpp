@@ -48,6 +48,16 @@ auto GestureDetector::SetOnDragEnd(std::function<void()> callback) -> GestureDet
   return *this;
 }
 
+void GestureDetector::UpdateFrom(const Widget& next) {
+  const auto& source = static_cast<const GestureDetector&>(next);
+  Widget::UpdateFrom(source);
+  drag_threshold_ = source.drag_threshold_;
+  on_tap_ = source.on_tap_;
+  on_drag_start_ = source.on_drag_start_;
+  on_drag_update_ = source.on_drag_update_;
+  on_drag_end_ = source.on_drag_end_;
+}
+
 auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
   // Callbacks may replace themselves, remove this detector from the tree, or
   // drop the last external reference. Pin it for the call and snapshot every

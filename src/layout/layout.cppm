@@ -62,6 +62,10 @@ class LayoutNode {
   void SetJustifyContent(JustifyContent justify);
   void SetAlignItems(AlignItems align);
   void SetAlignSelf(AlignItems align);
+  // Restores Taitank's default "auto" align-self (inherits the parent's
+  // AlignItems). Used by widget reconciliation when a rebuilt widget no longer
+  // sets AlignSelf; Lume's AlignItems has no kAuto value of its own.
+  void ResetAlignSelf();
   void SetVisible(bool visible);
   void SetPadding(float padding);
   void SetMargin(float margin);

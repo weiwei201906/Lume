@@ -23,6 +23,9 @@ class Button : public Widget {
   [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Button>;
 
  protected:
+  // Copies label, colors, font size, and base options onto a retained Button
+  // when a parent rebuild reuses it.
+  void UpdateFrom(const Widget& next) override;
   // A Button without an on_click callback is disabled: it does not participate
   // in hit testing, so pointer events fall through to a clickable ancestor or
   // earlier sibling. Setting a callback re-enables hit testing dynamically.

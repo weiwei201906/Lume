@@ -13,32 +13,61 @@ import lume.render;
 namespace lume {
 namespace {
 
-auto FocusSlot() -> std::weak_ptr<Widget>& {
-  static std::weak_ptr<Widget> focused;
+// Focus fallback for unmounted widgets. Thread-local so detached focus never
+// leaks between threads; mounted widgets use their owning WidgetTree.
+auto DetachedFocusSlot() -> std::weak_ptr<Widget>& {
+  thread_local std::weak_ptr<Widget> focused;
   return focused;
 }
 
-auto FocusRawSlot() -> Widget*& {
-  static Widget* focused = nullptr;
+auto DetachedFocusRawSlot() -> Widget*& {
+  thread_local Widget* focused = nullptr;
   return focused;
 }
 
-auto ClickTargetSlot() -> Widget*& {
-  static Widget* target = nullptr;
+auto DetachedClickTargetSlot() -> Widget*& {
+  thread_local Widget* target = nullptr;
   return target;
 }
 
+// Compatibility paint epoch for the current thread. Mounted widgets bump their
+// tree's own SceneGeneration as well; see WidgetTree::Generation().
 auto SceneGenerationSlot() -> SceneGeneration& {
-  static SceneGeneration generation;
+  thread_local SceneGeneration generation;
   return generation;
 }
 
-// Mounted trees in creation order. The compatibility static focus/click
-// helpers search it; WidgetTree removes itself in its destructor.
-auto TreeRegistry() -> std::vector<WidgetTree*>& {
-  static std::vector<WidgetTree*> trees;
+// One compatibility-registry entry per tree created on this thread. `alive`
+// expires when the tree is destroyed (including a contract-violating
+// destruction on another thread), so the static helpers never dereference a
+// dead tree even if its owner thread's registry could not be edited.
+struct TreeRegistration {
+  std::weak_ptr<int> alive;
+  WidgetTree* tree = nullptr;
+};
+
+// Trees created on the current thread, in creation order. The compatibility
+// static focus/click helpers search only this thread's trees; WidgetTree adds
+// itself in its constructor and removes itself in its destructor. A tree
+// belongs to the thread that constructs it, so there is no process-wide
+// mutable registry shared between UI threads or tests.
+auto TreeRegistry() -> std::vector<TreeRegistration>& {
+  thread_local std::vector<TreeRegistration> trees;
   return trees;
 }
+
+// Drops registrations whose tree has been destroyed.
+void PruneDeadTrees() {
+  std::erase_if(TreeRegistry(),
+                [](const TreeRegistration& entry) { return entry.alive.expired(); });
+}
+
+// Hash functor for Key-keyed sibling maps.
+struct KeyHash {
+  auto operator()(const Key& key) const noexcept -> std::size_t {
+    return key.Hash();
+  }
+};
 
 // True when widget is subtree or one of its descendants. Used by the tree
 // lifecycle hooks, which run before parent links are cleared.
@@ -90,6 +119,36 @@ void MarkPaintDirty() noexcept {
   SceneGenerationSlot().MarkDirty();
 }
 
+auto Key::Hash() const noexcept -> std::size_t {
+  return std::visit(
+      [](const auto& value) -> std::size_t {
+        using ValueType = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<ValueType, std::monostate>) {
+          return 0;
+        } else if constexpr (std::is_same_v<ValueType, std::int64_t>) {
+          return std::hash<std::int64_t>{}(value);
+        } else {
+          return std::hash<std::string>{}(value);
+        }
+      },
+      value_);
+}
+
+auto Key::ToString() const -> std::string {
+  return std::visit(
+      [](const auto& value) -> std::string {
+        using ValueType = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<ValueType, std::monostate>) {
+          return "Key()";
+        } else if constexpr (std::is_same_v<ValueType, std::int64_t>) {
+          return "Key(" + std::to_string(value) + ")";
+        } else {
+          return "Key(\"" + value + "\")";
+        }
+      },
+      value_);
+}
+
 Widget::Widget() : layout_(std::make_shared<LayoutNode>()) {}
 
 Widget::~Widget() {
@@ -99,15 +158,15 @@ Widget::~Widget() {
   if (tree_ != nullptr) {
     tree_->OnSubtreeDestroyed(this);
   }
-  // Drop raw detached-slot registrations before the object goes away; a stale
-  // pointer would make later identity comparisons ambiguous.
-  if (FocusRawSlot() == this) {
+  // Drop thread-local detached-slot registrations before the object goes away;
+  // a stale pointer would make later identity comparisons ambiguous.
+  if (DetachedFocusRawSlot() == this) {
     MarkPaintDirty();
-    FocusSlot().reset();
-    FocusRawSlot() = nullptr;
+    DetachedFocusSlot().reset();
+    DetachedFocusRawSlot() = nullptr;
   }
-  if (ClickTargetSlot() == this) {
-    ClickTargetSlot() = nullptr;
+  if (DetachedClickTargetSlot() == this) {
+    DetachedClickTargetSlot() = nullptr;
   }
   // Destroy child layout nodes before this widget's node. Taitank keeps raw
   // child pointers, but it does not touch them during node destruction.
@@ -139,6 +198,18 @@ auto Widget::AddChild(std::shared_ptr<Widget> child) -> Widget& {
   // child entry; callers that want to reorder remove the child first.
   if (child->parent_raw_ == this) {
     return *this;
+  }
+  // Sibling keys are identities and must be unique. Reject a duplicate before
+  // any layout or parent link is touched, so a failed attach leaves the tree
+  // exactly as it was. (ReconcileChildren repeats this check for declarative
+  // lists and for keys changed after attach.)
+  if (child->key_.IsSet()) {
+    for (const auto& sibling : children_) {
+      if (sibling->key_ == child->key_) {
+        throw std::invalid_argument("Duplicate key among sibling children: " +
+                                    child->key_.ToString());
+      }
+    }
   }
   if (layout_ == nullptr || child->layout_ == nullptr) {
     return *this;
@@ -187,6 +258,288 @@ auto Widget::RemoveChild(const std::shared_ptr<Widget>& child) -> Widget& {
   children_.erase(iterator);
   MarkNeedsLayout();
   return *this;
+}
+
+auto Widget::SetKey(Key key) -> Widget& {
+  if (parent_raw_ != nullptr && key.IsSet()) {
+    for (const auto& sibling : parent_raw_->children_) {
+      if (sibling.get() != this && sibling->key_ == key) {
+        throw std::invalid_argument("Duplicate key among sibling children: " + key.ToString());
+      }
+    }
+  }
+  key_ = std::move(key);
+  return *this;
+}
+
+auto Widget::SetKey(std::string_view key) -> Widget& {
+  return SetKey(Key{std::string{key}});
+}
+
+auto Widget::SetKey(std::int64_t key) -> Widget& {
+  return SetKey(Key{key});
+}
+
+void Widget::UpdateFrom(const Widget& next) {
+  // Copy every base configuration value through the normal setters so equal
+  // values stay clean and changed ones raise the usual dirty flags. Derived
+  // widgets call this first and then copy their own fields.
+  SetWidth(next.style_width_);
+  SetHeight(next.style_height_);
+  SetMinWidth(next.style_min_width_);
+  SetMaxWidth(next.style_max_width_);
+  SetMinHeight(next.style_min_height_);
+  SetMaxHeight(next.style_max_height_);
+  SetFlexGrow(next.style_flex_grow_);
+  SetFlexShrink(next.style_flex_shrink_);
+  SetFlexBasis(next.style_flex_basis_);
+  SetPadding(next.style_padding_);
+  SetMargin(next.style_margin_);
+  SetFlexDirection(next.style_flex_direction_);
+  SetFlexWrap(next.style_flex_wrap_);
+  SetJustifyContent(next.style_justify_content_);
+  SetAlignItems(next.style_align_items_);
+  if (next.style_align_self_.has_value()) {
+    SetAlignSelf(*next.style_align_self_);
+  } else if (style_align_self_.has_value()) {
+    // Restore Taitank's "auto" align-self: the new configuration does not set
+    // one, so a value from the previous build must not stick.
+    style_align_self_.reset();
+    layout_->ResetAlignSelf();
+    MarkNeedsLayout();
+  }
+  SetVisible(next.visible_);
+  SetFocusable(next.focusable_);
+  SetClipToBounds(next.clip_to_bounds_);
+  SetBackground(next.background_);
+  SetOpacity(next.opacity_);
+  SetOnClick(next.on_click_);
+}
+
+void Widget::TakeShellChildren(Widget& shell, std::vector<std::shared_ptr<Widget>>* out) {
+  out->reserve(out->size() + shell.children_.size());
+  for (auto& child : shell.children_) {
+    // The shell is unmounted and about to be destroyed. Detach each child from
+    // its layout node (so the dying node cannot clear a parent link that has
+    // since been installed in the retained tree) and clear the back-pointer.
+    shell.layout_->RemoveChild(child->layout_);
+    if (child->parent_raw_ == &shell) {
+      child->parent_.reset();
+      child->parent_raw_ = nullptr;
+    }
+    out->push_back(std::move(child));
+  }
+  shell.children_.clear();
+  shell.children_adopted_ = true;
+}
+
+auto Widget::ReconcileChildren(std::vector<std::shared_ptr<Widget>> desired) -> Widget& {
+  // --- 1. Sanitise the desired list ---------------------------------------
+  // Invalid entries are ignored (the same policy SetBuiltChild has always
+  // used): null, self, an ancestor, a widget owned by another parent, and
+  // duplicate pointers. "Already mine" entries are retained nodes returned by
+  // the caller for reordering.
+  std::vector<std::shared_ptr<Widget>> incoming;
+  incoming.reserve(desired.size());
+  for (auto& candidate : desired) {
+    if (candidate == nullptr || candidate.get() == this) {
+      continue;
+    }
+    bool is_ancestor = false;
+    for (Widget* walk = this; walk != nullptr; walk = walk->ParentRaw()) {
+      if (walk == candidate.get()) {
+        is_ancestor = true;
+        break;
+      }
+    }
+    if (is_ancestor) {
+      continue;
+    }
+    if (candidate->ParentRaw() != nullptr && candidate->ParentRaw() != this) {
+      continue;
+    }
+    if (std::ranges::find(incoming, candidate) != incoming.end()) {
+      continue;
+    }
+    incoming.push_back(std::move(candidate));
+  }
+
+  // --- 2. Validate keys before touching anything ---------------------------
+  // Duplicate sibling keys are a programming error. Rejecting them up front
+  // makes the failure deterministic, leaves the tree exactly as it was, and
+  // rules out ambiguous matching.
+  {
+    std::unordered_set<Key, KeyHash> desired_keys;
+    for (const auto& candidate : incoming) {
+      const Key& key = candidate->GetKey();
+      if (!key.IsSet()) {
+        continue;
+      }
+      if (!desired_keys.insert(key).second) {
+        throw std::invalid_argument("Duplicate key among sibling children: " + key.ToString());
+      }
+    }
+  }
+
+  struct OldEntry {
+    std::shared_ptr<Widget> widget;
+    bool matched = false;
+  };
+
+  std::vector<OldEntry> old;
+  old.reserve(children_.size());
+  std::unordered_map<Key, std::size_t, KeyHash> keyed_old;
+  for (const auto& child : children_) {
+    const std::size_t index = old.size();
+    old.push_back(OldEntry{child, false});
+    const Key& key = child->GetKey();
+    if (!key.IsSet()) {
+      continue;
+    }
+    if (!keyed_old.emplace(key, index).second) {
+      throw std::invalid_argument("Duplicate key among sibling children: " + key.ToString());
+    }
+  }
+
+  // --- 3. Match each desired entry to a retained child -----------------------
+  std::vector<std::shared_ptr<Widget>> resolved;
+  std::vector<std::shared_ptr<Widget>> added;
+  resolved.reserve(incoming.size());
+  for (std::size_t index = 0; index < incoming.size(); ++index) {
+    std::shared_ptr<Widget> candidate = std::move(incoming[index]);
+    if (candidate->ParentRaw() == this) {
+      // An existing child returned for reordering: no configuration refresh,
+      // no remount. It matches itself.
+      const auto entry = std::ranges::find(old, candidate.get(),
+                                           [](const OldEntry& item) { return item.widget.get(); });
+      if (entry != old.end()) {
+        entry->matched = true;
+      }
+      resolved.push_back(std::move(candidate));
+      continue;
+    }
+    // Fresh shell: ParentRaw() is nullptr (foreign parents were filtered out).
+    std::size_t matched_index = old.size();
+    if (candidate->GetKey().IsSet()) {
+      const auto found = keyed_old.find(candidate->GetKey());
+      if (found != keyed_old.end() && !old[found->second].matched &&
+          typeid(*old[found->second].widget) == typeid(*candidate)) {
+        matched_index = found->second;
+      }
+    } else {
+      // Unkeyed: prefer the same position, then the first unmatched unkeyed
+      // child of the same runtime type. This keeps a stateful child alive when
+      // siblings are inserted before or removed around it, while a type change
+      // at a position still remounts that position.
+      const auto eligible = [&old, &candidate](std::size_t position) {
+        return !old[position].matched && !old[position].widget->GetKey().IsSet() &&
+               typeid(*old[position].widget) == typeid(*candidate);
+      };
+      if (index < old.size() && eligible(index)) {
+        matched_index = index;
+      } else {
+        for (std::size_t position = 0; position < old.size(); ++position) {
+          if (eligible(position)) {
+            matched_index = position;
+            break;
+          }
+        }
+      }
+    }
+    if (matched_index == old.size()) {
+      // No retained counterpart: mount the fresh subtree below.
+      added.push_back(candidate);
+      resolved.push_back(std::move(candidate));
+      continue;
+    }
+    // Reuse the retained widget: refresh its configuration and, for plain
+    // container widgets, adopt the shell's children declaratively. A
+    // BuildableWidget keeps the children of its own last build; the shell's
+    // children (normally none) are simply discarded with the shell.
+    old[matched_index].matched = true;
+    std::shared_ptr<Widget> retained = old[matched_index].widget;
+    if (dynamic_cast<BuildableWidget*>(retained.get()) == nullptr) {
+      std::vector<std::shared_ptr<Widget>> shell_children;
+      shell_children.reserve(candidate->children_.size());
+      TakeShellChildren(*candidate, &shell_children);
+      retained->UpdateFrom(*candidate);
+      retained->ReconcileChildren(std::move(shell_children));
+    } else {
+      retained->UpdateFrom(*candidate);
+    }
+    resolved.push_back(std::move(retained));
+  }
+
+  // Fast path: exact same retained objects in the same order and nothing new.
+  // UpdateFrom may already have marked dirty flags through its setters.
+  if (added.empty() && resolved.size() == children_.size() &&
+      std::ranges::equal(resolved, children_)) {
+    return *this;
+  }
+
+  // --- 4. Reorder the layout tree first; roll back if any insert is refused --
+  for (const auto& child : children_) {
+    layout_->RemoveChild(child->layout_);
+  }
+  bool layout_ok = true;
+  for (std::size_t index = 0; index < resolved.size(); ++index) {
+    if (!layout_->InsertChild(resolved[index]->layout_, static_cast<std::uint32_t>(index))) {
+      layout_ok = false;
+      break;
+    }
+  }
+  if (!layout_ok) {
+    // Cannot happen for a well-formed non-measured parent (for example
+    // ReconcileChildren on a measured Text leaf); restore the old child order
+    // and leave the widget tree untouched.
+    for (const auto& child : resolved) {
+      layout_->RemoveChild(child->layout_);
+    }
+    for (std::size_t index = 0; index < children_.size(); ++index) {
+      (void)layout_->InsertChild(children_[index]->layout_, static_cast<std::uint32_t>(index));
+    }
+    return *this;
+  }
+
+  // --- 5. Commit the widget-level order --------------------------------------
+  children_ = resolved;
+  for (const auto& entry : old) {
+    if (entry.matched) {
+      continue;
+    }
+    // Notify while the parent chain is still intact so focus, click target,
+    // capture, and queued builds inside the removed subtree are cleared.
+    if (tree_ != nullptr) {
+      tree_->OnSubtreeDetached(entry.widget.get());
+    }
+  }
+  for (const auto& entry : old) {
+    if (entry.matched) {
+      continue;
+    }
+    entry.widget->parent_.reset();
+    entry.widget->parent_raw_ = nullptr;
+    entry.widget->AdoptTree(nullptr);
+  }
+  for (const auto& child : added) {
+    child->parent_ = weak_from_this();
+    child->parent_raw_ = this;
+    child->AdoptChildren();
+    child->AdoptTree(tree_);
+    if (tree_ != nullptr) {
+      tree_->OnSubtreeAttached(child.get());
+    }
+  }
+  MarkNeedsLayout();
+  return *this;
+}
+
+void Widget::MarkPaintDirty() noexcept {
+  if (tree_ != nullptr) {
+    tree_->MarkPaintDirty();
+  } else {
+    lume::MarkPaintDirty();
+  }
 }
 
 auto Widget::SetBackground(const Color& color) -> Widget& {
@@ -416,12 +769,12 @@ void Widget::RequestFocus() {
     tree_->RequestFocus(this);
     return;
   }
-  if (FocusRawSlot() == this) {
+  if (DetachedFocusRawSlot() == this) {
     return;
   }
   MarkPaintDirty();
-  FocusSlot() = weak_from_this();
-  FocusRawSlot() = this;
+  DetachedFocusSlot() = weak_from_this();
+  DetachedFocusRawSlot() = this;
 }
 
 void Widget::ReleaseFocus() {
@@ -431,35 +784,40 @@ void Widget::ReleaseFocus() {
     }
     return;
   }
-  if (FocusRawSlot() != this) {
+  if (DetachedFocusRawSlot() != this) {
     return;
   }
   MarkPaintDirty();
-  FocusSlot().reset();
-  FocusRawSlot() = nullptr;
+  DetachedFocusSlot().reset();
+  DetachedFocusRawSlot() = nullptr;
 }
 
 void Widget::ClearFocus() {
-  // Compatibility entry point: clear focus in every mounted tree and in the
-  // process-wide detached slot. Mounted callers should use their tree.
-  for (WidgetTree* tree : TreeRegistry()) {
-    tree->ClearFocus();
+  // Compatibility entry point: clear focus in every tree on this thread and in
+  // the thread-local detached slot. Mounted callers should use their tree.
+  PruneDeadTrees();
+  for (const auto& entry : TreeRegistry()) {
+    entry.tree->ClearFocus();
   }
-  if (FocusRawSlot() == nullptr) {
+  if (DetachedFocusRawSlot() == nullptr) {
     return;
   }
-  MarkPaintDirty();
-  FocusSlot().reset();
-  FocusRawSlot() = nullptr;
+  // Static context: bump the thread-local compatibility epoch directly.
+  lume::MarkPaintDirty();
+  DetachedFocusSlot().reset();
+  DetachedFocusRawSlot() = nullptr;
 }
 
 auto Widget::Focused() -> std::shared_ptr<Widget> {
-  for (WidgetTree* tree : TreeRegistry()) {
-    if (auto focused = tree->Focused(); focused != nullptr) {
+  // Compatibility entry point: search trees created on this thread, then the
+  // thread-local detached slot. New code should use WidgetTree::Focused().
+  PruneDeadTrees();
+  for (const auto& entry : TreeRegistry()) {
+    if (auto focused = entry.tree->Focused(); focused != nullptr) {
       return focused;
     }
   }
-  return FocusSlot().lock();
+  return DetachedFocusSlot().lock();
 }
 
 auto Widget::IsFocused(const Widget* widget) noexcept -> bool {
@@ -469,33 +827,35 @@ auto Widget::IsFocused(const Widget* widget) noexcept -> bool {
   if (widget->tree_ != nullptr) {
     return widget->tree_->IsFocused(widget);
   }
-  return FocusRawSlot() == widget;
+  return DetachedFocusRawSlot() == widget;
 }
 
 void Widget::SetClickTarget(Widget* widget) noexcept {
+  PruneDeadTrees();
   if (widget == nullptr) {
-    ClickTargetSlot() = nullptr;
-    for (WidgetTree* tree : TreeRegistry()) {
-      tree->SetClickTarget(nullptr);
+    DetachedClickTargetSlot() = nullptr;
+    for (const auto& entry : TreeRegistry()) {
+      entry.tree->SetClickTarget(nullptr);
     }
     return;
   }
   if (widget->tree_ != nullptr) {
     // Keep the detached slot from shadowing a tree-owned target.
-    ClickTargetSlot() = nullptr;
+    DetachedClickTargetSlot() = nullptr;
     widget->tree_->SetClickTarget(widget);
     return;
   }
-  ClickTargetSlot() = widget;
+  DetachedClickTargetSlot() = widget;
 }
 
 auto Widget::ClickTarget() noexcept -> Widget* {
-  for (WidgetTree* tree : TreeRegistry()) {
-    if (Widget* target = tree->ClickTarget(); target != nullptr) {
+  PruneDeadTrees();
+  for (const auto& entry : TreeRegistry()) {
+    if (Widget* target = entry.tree->ClickTarget(); target != nullptr) {
       return target;
     }
   }
-  return ClickTargetSlot();
+  return DetachedClickTargetSlot();
 }
 
 auto Widget::OnKeyEvent(const KeyEvent& /*event*/) -> bool {
@@ -545,7 +905,7 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
       return false;
     }
     const bool is_click_target =
-        tree_ != nullptr ? tree_->ClickTarget() == this : ClickTargetSlot() == this;
+        tree_ != nullptr ? tree_->ClickTarget() == this : DetachedClickTargetSlot() == this;
     // Snapshot the callback before invoking it so it may replace on_click_ or
     // destroy this widget. No member is touched after the callback returns.
     auto callback = on_click_;
@@ -591,22 +951,50 @@ void Widget::Layout(float width, float height) {
   // layout calls below are O(1) when nothing is dirty.
   AdoptChildren();
   if (!layout_dirty_ && width == layout_width_ && height == layout_height_) {
+    last_layout_stats_ = {};
     return;
   }
+  // A changed root constraint or the first layout invalidates every cached
+  // bound: Taitank may reflow descendants without marking them dirty at the
+  // widget level, so the full pass covers root resizes.
+  const bool force_full = !bounds_valid_ || width != layout_width_ || height != layout_height_;
   layout_->Layout(width, height);
   layout_width_ = width;
   layout_height_ = height;
   layout_dirty_ = false;
-  UpdateBounds(0.0F, 0.0F);
+  LayoutStats stats;
+  UpdateBounds(0.0F, 0.0F, force_full, &stats);
+  bounds_valid_ = true;
+  last_layout_stats_ = stats;
 }
 
-void Widget::UpdateBounds(float parent_left, float parent_top) {
+void Widget::UpdateBounds(float parent_left, float parent_top, bool force_full,
+                          LayoutStats* stats) {
   const float left = parent_left + layout_->Left();
   const float top = parent_top + layout_->Top();
   bounds_ = Rect::FromOriginSize({left, top}, {layout_->Width(), layout_->Height()});
   layout_dirty_ = false;
+  if (stats != nullptr) {
+    ++stats->visited;
+  }
   for (const auto& child : children_) {
-    child->UpdateBounds(left, top);
+    if (!force_full) {
+      // Skip clean subtrees whose parent-relative position did not move: their
+      // absolute bounds are unchanged, and nothing below them dirtied layout.
+      // This is what makes a leaf-dirty pass proportional to the dirty path
+      // rather than to the number of clean descendants.
+      const float child_left = left + child->layout_->Left();
+      const float child_top = top + child->layout_->Top();
+      const Rect child_bounds = Rect::FromOriginSize(
+          {child_left, child_top}, {child->layout_->Width(), child->layout_->Height()});
+      if (!child->layout_dirty_ && child->bounds_ == child_bounds) {
+        if (stats != nullptr) {
+          ++stats->skipped_subtrees;
+        }
+        continue;
+      }
+    }
+    child->UpdateBounds(left, top, force_full, stats);
   }
 }
 
@@ -695,17 +1083,63 @@ void Widget::Paint(PaintContext& context) const {
 }
 
 WidgetTree::WidgetTree() {
-  TreeRegistry().push_back(this);
+  owner_thread_ = std::this_thread::get_id();
+  alive_ = std::make_shared<int>(0);
+  TreeRegistry().push_back(TreeRegistration{alive_, this});
 }
 
 WidgetTree::~WidgetTree() {
-  Unmount();
-  auto& trees = TreeRegistry();
-  trees.erase(std::remove(trees.begin(), trees.end(), this), trees.end());
+  if (!IsOwnerThread()) {
+    // Contract violation: count it, but still tear the tree down safely.
+    thread_violations_.fetch_add(1, std::memory_order_relaxed);
+  }
+  UnmountInternal();
+  // Expire the liveness token first so any foreign-thread registry entry is
+  // recognised as dead even though it cannot be erased from this thread.
+  alive_.reset();
+  if (IsOwnerThread()) {
+    std::erase_if(TreeRegistry(),
+                  [this](const TreeRegistration& entry) { return entry.tree == this; });
+  }
+}
+
+auto WidgetTree::CheckThread() const noexcept -> bool {
+  if (std::this_thread::get_id() == owner_thread_) {
+    return true;
+  }
+  thread_violations_.fetch_add(1, std::memory_order_relaxed);
+  return false;
+}
+
+void WidgetTree::MarkPaintDirty() noexcept {
+  if (!CheckThread()) {
+    return;
+  }
+  generation_.MarkDirty();
+  // Keep the thread-local compatibility epoch (and therefore the application
+  // frame loop) observing every tree paint change.
+  lume::MarkPaintDirty();
+}
+
+auto WidgetTree::Generation() const noexcept -> std::uint64_t {
+  if (!CheckThread()) {
+    return 0;
+  }
+  return generation_.Value();
+}
+
+auto WidgetTree::PendingBuilds() const noexcept -> std::size_t {
+  if (!CheckThread()) {
+    return 0;
+  }
+  return dirty_.size();
 }
 
 void WidgetTree::Mount(std::shared_ptr<Widget> root) {
-  Unmount();
+  if (!CheckThread()) {
+    return;
+  }
+  UnmountInternal();
   if (root == nullptr) {
     return;
   }
@@ -717,10 +1151,17 @@ void WidgetTree::Mount(std::shared_ptr<Widget> root) {
 }
 
 void WidgetTree::Unmount() {
+  if (!CheckThread()) {
+    return;
+  }
+  UnmountInternal();
+}
+
+void WidgetTree::UnmountInternal() {
   CancelPointer();
   click_target_ = nullptr;
   if (focused_raw_ != nullptr) {
-    ClearFocus();
+    ClearFocusInternal();
   }
   for (Widget* widget : dirty_) {
     if (widget != nullptr) {
@@ -736,6 +1177,9 @@ void WidgetTree::Unmount() {
 }
 
 auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
+  if (!CheckThread()) {
+    return false;
+  }
   if (event.action == PointerAction::kDown) {
     // A new down starts a fresh gesture; cancel any gesture still in flight.
     CancelPointer();
@@ -798,6 +1242,9 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
 }
 
 auto WidgetTree::DispatchKey(const KeyEvent& event) -> bool {
+  if (!CheckThread()) {
+    return false;
+  }
   // Pin the focused widget: a key callback may clear focus, remove the widget,
   // or replace it in the tree. No tree member is touched after the callback.
   auto target = focused_.lock();
@@ -808,6 +1255,9 @@ auto WidgetTree::DispatchKey(const KeyEvent& event) -> bool {
 }
 
 void WidgetTree::RequestFocus(Widget* widget) {
+  if (!CheckThread()) {
+    return;
+  }
   if (widget == nullptr || !widget->focusable_ || widget->tree_ != this) {
     return;
   }
@@ -820,6 +1270,13 @@ void WidgetTree::RequestFocus(Widget* widget) {
 }
 
 void WidgetTree::ClearFocus() {
+  if (!CheckThread()) {
+    return;
+  }
+  ClearFocusInternal();
+}
+
+void WidgetTree::ClearFocusInternal() noexcept {
   if (focused_raw_ == nullptr) {
     return;
   }
@@ -829,6 +1286,9 @@ void WidgetTree::ClearFocus() {
 }
 
 auto WidgetTree::Focused() const noexcept -> std::shared_ptr<Widget> {
+  if (!CheckThread()) {
+    return nullptr;
+  }
   if (focused_raw_ == nullptr) {
     return nullptr;
   }
@@ -836,23 +1296,35 @@ auto WidgetTree::Focused() const noexcept -> std::shared_ptr<Widget> {
 }
 
 auto WidgetTree::IsFocused(const Widget* widget) const noexcept -> bool {
+  if (!CheckThread()) {
+    return false;
+  }
   return widget != nullptr && focused_raw_ == widget;
 }
 
 void WidgetTree::SetClickTarget(Widget* widget) noexcept {
+  if (!CheckThread()) {
+    return;
+  }
   click_target_ = widget;
 }
 
 auto WidgetTree::ClickTarget() const noexcept -> Widget* {
+  if (!CheckThread()) {
+    return nullptr;
+  }
   return click_target_;
 }
 
 auto WidgetTree::PointerCapture() const noexcept -> std::shared_ptr<Widget> {
+  if (!CheckThread()) {
+    return nullptr;
+  }
   return capture_;
 }
 
 void WidgetTree::OnSubtreeDetached(Widget* subtree) {
-  if (subtree == nullptr) {
+  if (subtree == nullptr || !CheckThread()) {
     return;
   }
   if (IsInSubtree(focused_raw_, subtree)) {
@@ -876,7 +1348,7 @@ void WidgetTree::OnSubtreeDetached(Widget* subtree) {
 }
 
 void WidgetTree::OnSubtreeDestroyed(Widget* subtree) {
-  if (subtree == nullptr) {
+  if (subtree == nullptr || !CheckThread()) {
     return;
   }
   if (IsInSubtree(focused_raw_, subtree)) {
@@ -894,7 +1366,7 @@ void WidgetTree::OnSubtreeDestroyed(Widget* subtree) {
 }
 
 void WidgetTree::OnSubtreeHidden(Widget* subtree) {
-  if (subtree == nullptr) {
+  if (subtree == nullptr || !CheckThread()) {
     return;
   }
   if (IsInSubtree(focused_raw_, subtree)) {
@@ -914,7 +1386,7 @@ void WidgetTree::OnSubtreeHidden(Widget* subtree) {
 }
 
 void WidgetTree::OnSubtreeAttached(Widget* subtree) {
-  if (subtree == nullptr || subtree->tree_ != this) {
+  if (subtree == nullptr || subtree->tree_ != this || !CheckThread()) {
     return;
   }
   MountSubtree(subtree);
@@ -944,6 +1416,9 @@ void WidgetTree::UnmountSubtree(Widget* widget) {
 }
 
 auto WidgetTree::Build() -> std::size_t {
+  if (!CheckThread()) {
+    return 0;
+  }
   // Snapshot the pass: nodes marked while this pass runs (for example SetState
   // from inside Build) wait for the next call. The cap keeps a pathological
   // Build loop from stalling the UI thread; deferred nodes stay queued.
@@ -969,7 +1444,7 @@ auto WidgetTree::Build() -> std::size_t {
 }
 
 void WidgetTree::MarkNeedsBuild(Widget* widget) {
-  if (widget == nullptr || widget->tree_ != this) {
+  if (widget == nullptr || widget->tree_ != this || !CheckThread()) {
     return;
   }
   // The per-widget marker makes duplicate detection O(1) and keeps repeated
@@ -1056,6 +1531,9 @@ auto Widget::IsBuildDirty() const noexcept -> bool {
 }
 
 auto Widget::Apply(const Options& options) -> Widget& {
+  if (options.key.has_value()) {
+    SetKey(*options.key);
+  }
   if (options.width.has_value()) {
     SetWidth(*options.width);
   }
@@ -1137,34 +1615,33 @@ auto Widget::Options::Build() const -> std::shared_ptr<Widget> {
 BuildableWidget::~BuildableWidget() = default;
 
 auto BuildableWidget::SetBuiltChild(std::shared_ptr<Widget> child) -> BuildableWidget& {
-  if (child == built_) {
-    return *this;
-  }
+  std::vector<std::shared_ptr<Widget>> children;
   if (child != nullptr) {
-    if (child.get() == this) {
-      return *this;
-    }
-    // Never steal a node from another live parent or close an ancestor cycle.
-    for (Widget* ancestor = this; ancestor != nullptr; ancestor = ancestor->ParentRaw()) {
-      if (ancestor == child.get()) {
-        return *this;
-      }
-    }
-    if (child->ParentRaw() != nullptr && child->ParentRaw() != this) {
-      return *this;
-    }
+    children.push_back(std::move(child));
   }
-  if (built_ != nullptr) {
-    RemoveChild(built_);
-    built_.reset();
-  }
-  if (child != nullptr) {
-    AddChild(child);
-    if (child->ParentRaw() == this) {
-      built_ = std::move(child);
-    }
-  }
+  return SetBuiltChildren(std::move(children));
+}
+
+auto BuildableWidget::SetBuiltChildren(std::vector<std::shared_ptr<Widget>> children)
+    -> BuildableWidget& {
+  // ReconcileChildren ignores invalid entries (null, self, ancestors, widgets
+  // owned by another parent, duplicate pointers) and rejects duplicate sibling
+  // keys before mutating anything.
+  ReconcileChildren(std::move(children));
+  built_ = children_.empty() ? nullptr : children_.front();
   return *this;
+}
+
+auto BuildableWidget::BuildWidget() -> std::shared_ptr<Widget> {
+  return nullptr;
+}
+
+auto BuildableWidget::BuildWidgets() -> std::vector<std::shared_ptr<Widget>> {
+  auto child = BuildWidget();
+  if (child == nullptr) {
+    return {};
+  }
+  return {std::move(child)};
 }
 
 void BuildableWidget::MarkNeedsBuild() {
@@ -1195,8 +1672,10 @@ void BuildableWidget::OnUnmount() {
   mounted_ = false;
   dirty_ = false;
   rebuild_requested_ = false;
-  if (built_ != nullptr) {
-    SetBuiltChild(nullptr);
+  if (!children_.empty()) {
+    // Detach every built child (single- or multi-child build) through the same
+    // reconciliation path; OnUnmount hooks for children are idempotent.
+    SetBuiltChildren({});
   }
 }
 
@@ -1214,8 +1693,25 @@ void BuildableWidget::BuildNow() {
   building_ = true;
   dirty_ = false;
   rebuild_requested_ = false;
-  auto child = BuildWidget();
-  SetBuiltChild(std::move(child));
+  try {
+    std::vector<std::shared_ptr<Widget>> desired = BuildWidgets();
+    // Keep building_ set while the result is reconciled: unmounting a removed
+    // child runs Dispose, and a SetState aimed at this widget from there must
+    // defer to the next pass instead of recursing.
+    SetBuiltChildren(std::move(desired));
+  } catch (...) {
+    // A throwing Build (or a duplicate-key rejection) propagates out of
+    // WidgetTree::Build. Leave the widget dirty and queued so a later pass can
+    // retry, and reset the reentrancy guard.
+    building_ = false;
+    dirty_ = true;
+    if (tree_ != nullptr) {
+      tree_->MarkNeedsBuild(this);
+    } else {
+      MarkPaintDirty();
+    }
+    throw;
+  }
   building_ = false;
   if (rebuild_requested_) {
     rebuild_requested_ = false;
@@ -1276,6 +1772,13 @@ auto StatefulWidget::BuildWidget() -> std::shared_ptr<Widget> {
     return nullptr;
   }
   return state_->BuildWidget();
+}
+
+auto StatefulWidget::BuildWidgets() -> std::vector<std::shared_ptr<Widget>> {
+  if (state_ == nullptr) {
+    return {};
+  }
+  return state_->BuildWidgets();
 }
 
 void StatefulWidget::RequestBuild() {

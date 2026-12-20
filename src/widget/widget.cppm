@@ -37,18 +37,75 @@ class SceneGeneration {
   std::uint64_t generation_ = 0;
 };
 
-// Process-wide scene generation used by widgets and the application loop.
-// UI-thread only, like the widget tree itself.
+// Compatibility paint epoch for the current UI thread. Widget trees bump this
+// epoch alongside their own per-tree WidgetTree::Generation(), so the
+// application frame loop and legacy callers still observe every paint change.
+// It is thread-local: two threads (and their trees) never share it. New code
+// that needs per-tree paint tracking should use WidgetTree::Generation().
 [[nodiscard]] auto GlobalSceneGeneration() -> SceneGeneration&;
 
-// Marks the painted scene dirty. Equivalent to
-// GlobalSceneGeneration().MarkDirty().
+// Marks the compatibility paint epoch dirty. Equivalent to
+// GlobalSceneGeneration().MarkDirty(). Mounted widgets call their tree, which
+// bumps both the tree generation and this epoch.
 void MarkPaintDirty() noexcept;
 
 class WidgetTree;
 class BuildableWidget;
 class StatefulWidget;
 class StateBase;
+
+// Optional sibling identity for declarative child reconciliation.
+//
+// Lume widgets are the retained elements: a mounted widget keeps its object
+// identity across parent rebuilds. Without help, a parent that builds fresh
+// child objects would have to replace them, losing child State, TextField
+// text/cursor, focus, and animations. ReconcileChildren (and BuildableWidget's
+// build pass, which uses it) reuses a retained child when the new widget has
+// the same runtime type and the same key. Unkeyed children are matched by
+// position and runtime type.
+//
+// Keys are compared by value and only need to be unique among the children of
+// one parent. An unset (default-constructed) key means "unkeyed". Integer and
+// string keys live in separate domains, so Key::FromIndex(3) does not equal
+// Key("3").
+//
+//   Counter::Build(Options().WithKey(Key("row-3")))
+//   Counter::Build(Options().WithKey(Key::FromIndex(index)))
+//
+// SetKey changes the identity used by the next reconciliation; it does not
+// dirty layout or paint by itself. Duplicate keys among siblings are rejected
+// with std::invalid_argument before the tree is modified.
+class Key {
+ public:
+  Key() = default;
+
+  explicit Key(std::string value) : value_(std::move(value)) {}
+
+  explicit Key(std::int64_t value) : value_(value) {}
+
+  // Builds an integer key from a list index without a narrowing warning.
+  [[nodiscard]] static auto FromIndex(std::size_t index) -> Key {
+    return Key{static_cast<std::int64_t>(index)};
+  }
+
+  [[nodiscard]] auto IsSet() const noexcept -> bool {
+    return value_.index() != 0;
+  }
+
+  [[nodiscard]] auto Hash() const noexcept -> std::size_t;
+  [[nodiscard]] auto ToString() const -> std::string;
+
+  friend auto operator==(const Key& left, const Key& right) noexcept -> bool {
+    return left.value_ == right.value_;
+  }
+
+  friend auto operator<=>(const Key& left, const Key& right) noexcept -> std::strong_ordering {
+    return left.value_ <=> right.value_;
+  }
+
+ private:
+  std::variant<std::monostate, std::int64_t, std::string> value_;
+};
 
 class Widget : public std::enable_shared_from_this<Widget> {
  public:
@@ -57,6 +114,9 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // Base fields are applied by Apply(); the static Build() factories in the
   // concrete widget modules apply widget-specific fields and attach children.
   struct Options {
+    // Sibling identity used when a parent reconciles its children. Unset keeps
+    // the child unkeyed (matched by position and runtime type).
+    std::optional<Key> key;
     std::optional<float> width;
     std::optional<float> height;
     std::optional<float> min_width;
@@ -93,6 +153,22 @@ class Widget : public std::enable_shared_from_this<Widget> {
     std::optional<std::function<void(std::string_view)>> on_submit;
 
     std::vector<std::shared_ptr<Widget>> children;
+
+    auto WithKey(Key value) const -> Options {
+      auto next = *this;
+      next.key = std::move(value);
+      return next;
+    }
+
+    // Convenience overloads so WithKey("row-3") and WithKey(index) work
+    // without spelling an explicit Key.
+    auto WithKey(std::string_view value) const -> Options {
+      return WithKey(Key{std::string{value}});
+    }
+
+    auto WithKey(std::int64_t value) const -> Options {
+      return WithKey(Key{value});
+    }
 
     auto WithWidth(float value) const -> Options {
       auto next = *this;
@@ -360,9 +436,37 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetClipToBounds(bool clip_to_bounds) -> Widget&;
   auto SetOnClick(std::function<void()> callback) -> Widget&;
 
+  // Declarative sibling identity; see Key. Setting a key never marks layout or
+  // paint dirty. Keys are read when the parent (or a BuildableWidget) next
+  // reconciles its children; duplicate keys among siblings throw
+  // std::invalid_argument before the tree is modified.
+  auto SetKey(Key key) -> Widget&;
+  auto SetKey(std::string_view key) -> Widget&;
+  auto SetKey(std::int64_t key) -> Widget&;
+
+  [[nodiscard]] auto GetKey() const noexcept -> const Key& {
+    return key_;
+  }
+
   // Applies every base option that is set. Widget-specific options and
   // children are ignored; factories handle those.
   auto Apply(const Options& options) -> Widget&;
+
+  // Reconciles this widget's children against a declarative list. Every entry
+  // must be either a fresh widget (no parent) or an existing child of this
+  // widget; null, self, ancestor, duplicate, and foreign-parent entries are
+  // ignored. A fresh entry reuses an existing child when its runtime type and
+  // key match: the retained widget is kept (so its State, TextField text and
+  // cursor, focus, and animations survive), its configuration is refreshed
+  // through UpdateFrom(), and its children are reconciled in turn. Entries that
+  // match nothing are mounted; old children that match no entry are unmounted.
+  // Keyed children may move to any position; unkeyed children are matched by
+  // position and runtime type. Duplicate keys among desired or existing
+  // children throw std::invalid_argument before anything is changed.
+  //
+  // BuildableWidget uses this on every build; it is also available to plain
+  // container widgets that want retained reconciliation outside Build().
+  auto ReconcileChildren(std::vector<std::shared_ptr<Widget>> desired) -> Widget&;
 
   [[nodiscard]] auto HasOnClick() const noexcept -> bool {
     return static_cast<bool>(on_click_);
@@ -408,6 +512,19 @@ class Widget : public std::enable_shared_from_this<Widget> {
     return bounds_;
   }
 
+  // Counters for the most recent Layout() call on this widget. `visited` is
+  // the number of widgets whose bounds were recomputed; `skipped_subtrees` is
+  // the number of clean child subtrees whose cached bounds were unchanged and
+  // were therefore not walked. An unchanged-tree Layout() resets both to zero.
+  struct LayoutStats {
+    std::size_t visited = 0;
+    std::size_t skipped_subtrees = 0;
+  };
+
+  [[nodiscard]] auto LastLayoutStats() const noexcept -> const LayoutStats& {
+    return last_layout_stats_;
+  }
+
  protected:
   [[nodiscard]] auto LayoutNodeRef() const noexcept -> const std::shared_ptr<LayoutNode>& {
     return layout_;
@@ -422,6 +539,19 @@ class Widget : public std::enable_shared_from_this<Widget> {
   }
 
   void MarkNeedsLayout();
+
+  // Advances the owning tree's paint generation (or the thread-local
+  // compatibility epoch for an unmounted widget). Derived widgets call this
+  // for paint-only changes; layout changes go through MarkNeedsLayout().
+  void MarkPaintDirty() noexcept;
+
+  // Copies the configuration of a freshly built same-type widget onto this
+  // retained widget during reconciliation. Base Widget copies every base
+  // option through the normal setters, so unchanged values stay clean. Derived
+  // widgets with configuration fields override this, call
+  // Widget::UpdateFrom(next), then copy their own fields. Implementations must
+  // copy configuration only; children are reconciled by ReconcileChildren().
+  virtual void UpdateFrom(const Widget& next);
 
   // Hit-test participation hook for a point already known to be inside
   // Bounds(). Returning false makes this widget itself transparent to hit
@@ -445,8 +575,11 @@ class Widget : public std::enable_shared_from_this<Widget> {
   [[nodiscard]] virtual auto IsBuildDirty() const noexcept -> bool;
 
  private:
-  void UpdateBounds(float parent_left, float parent_top);
+  void UpdateBounds(float parent_left, float parent_top, bool force_full, LayoutStats* stats);
   void AdoptChildren();
+  // Empties a freshly built (unmounted) shell widget: removes its layout
+  // children and clears the back-pointers of the children moved out of it.
+  void TakeShellChildren(Widget& shell, std::vector<std::shared_ptr<Widget>>* out);
   // PaintTree implementation carrying the clip rectangle inherited from the
   // nearest clipped ancestor (nullptr when no ancestor clips).
   void PaintTreeClipped(PaintContext& context, const Rect* inherited_clip) const;
@@ -465,6 +598,7 @@ class Widget : public std::enable_shared_from_this<Widget> {
   Widget* parent_raw_ = nullptr;
   WidgetTree* tree_ = nullptr;
   std::vector<std::shared_ptr<Widget>> children_;
+  Key key_;
   bool children_adopted_ = false;
   std::shared_ptr<LayoutNode> layout_;
   Color background_ = Color::Transparent();
@@ -495,6 +629,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
   float layout_width_ = -1.0F;
   float layout_height_ = -1.0F;
   bool layout_dirty_ = true;
+  // False until the first layout computes Bounds(); the first pass is always a
+  // full bounds refresh regardless of per-child dirty flags.
+  bool bounds_valid_ = false;
+  LayoutStats last_layout_stats_;
   // True while this widget is in its tree's pending-build queue. Owned by the
   // tree: set by MarkNeedsBuild, cleared when popped, detached, or discarded.
   bool build_queued_ = false;
@@ -519,6 +657,14 @@ class Widget : public std::enable_shared_from_this<Widget> {
 // Widgets notify their tree when a subtree is detached, hidden, or destroyed;
 // the tree then clears any focus, click-target, or capture state inside that
 // subtree and cancels an in-flight gesture.
+//
+// Ownership and threading: a tree owns its paint generation, focus, click
+// target, and pointer capture. It belongs to the thread that constructs it
+// (the UI thread) for its whole lifetime. Public entry points called from any
+// other thread are rejected and counted in ThreadViolations() instead of
+// touching tree state. The process has no mutable global focus/click/tree
+// registry: the legacy static Widget focus/click helpers only see trees on the
+// calling thread, and the detached-widget fallback slots are thread-local.
 class WidgetTree {
  public:
   WidgetTree();
@@ -543,6 +689,28 @@ class WidgetTree {
     return root_ != nullptr;
   }
 
+  // Monotonic paint generation for this tree alone. Every widget mutation that
+  // can change painted output bumps it (and the thread-local compatibility
+  // epoch read by GlobalSceneGeneration()). A change in another tree never
+  // bumps this value.
+  [[nodiscard]] auto Generation() const noexcept -> std::uint64_t;
+
+  // Thread that created (and owns) this tree. UI-thread only.
+  [[nodiscard]] auto OwnerThread() const noexcept -> std::thread::id {
+    return owner_thread_;
+  }
+
+  [[nodiscard]] auto IsOwnerThread() const noexcept -> bool {
+    return std::this_thread::get_id() == owner_thread_;
+  }
+
+  // Number of public tree calls made from a thread other than OwnerThread().
+  // Such calls are rejected (no-op / false / nullptr) rather than mutating
+  // state. Counts are cumulative for the tree's lifetime and are read atomically.
+  [[nodiscard]] auto ThreadViolations() const noexcept -> std::size_t {
+    return thread_violations_.load(std::memory_order_relaxed);
+  }
+
   // Production dispatch. Returns true when a widget handled the event.
   auto DispatchPointer(const PointerEvent& event) -> bool;
   auto DispatchKey(const KeyEvent& event) -> bool;
@@ -556,9 +724,7 @@ class WidgetTree {
   void MarkNeedsBuild(Widget* widget);
 
   // Widgets waiting for the next Build() call.
-  [[nodiscard]] auto PendingBuilds() const noexcept -> std::size_t {
-    return dirty_.size();
-  }
+  [[nodiscard]] auto PendingBuilds() const noexcept -> std::size_t;
 
   // Focus: at most one widget in the tree is focused. RequestFocus ignores
   // null, non-focusable, and foreign widgets.
@@ -588,6 +754,13 @@ class WidgetTree {
   void UnmountSubtree(Widget* widget);
   void CancelPointer();
   void DiscardQueuedSubtree(Widget* subtree);
+  // Returns false (and increments ThreadViolations()) when called off the
+  // owning thread. Every public state-touching entry point checks this first.
+  [[nodiscard]] auto CheckThread() const noexcept -> bool;
+  // Bumps this tree's generation and the thread-local compatibility epoch.
+  void MarkPaintDirty() noexcept;
+  void ClearFocusInternal() noexcept;
+  void UnmountInternal();
 
   // Pins a target and its ancestors with shared_ptr for the duration of a
   // dispatch. Shallow chains stay in an inline buffer so a captured drag does
@@ -609,6 +782,16 @@ class WidgetTree {
   [[nodiscard]] auto BuildChain(const std::shared_ptr<Widget>& target) const -> PinnedChain;
 
   std::shared_ptr<Widget> root_;
+  // Per-tree paint generation; see Generation().
+  SceneGeneration generation_;
+  // Thread that owns this tree for its whole lifetime.
+  std::thread::id owner_thread_;
+  // Atomic so a wrong-thread call can be counted safely; only the owner thread
+  // mutates the rest of the tree.
+  mutable std::atomic<std::size_t> thread_violations_{0};
+  // Liveness token shared with the compatibility registry entry, so a tree
+  // destroyed on a foreign thread can never leave a dangling registry pointer.
+  std::shared_ptr<int> alive_;
   std::weak_ptr<Widget> focused_;
   Widget* focused_raw_ = nullptr;
   Widget* click_target_ = nullptr;
@@ -629,19 +812,37 @@ template <typename... Widgets>
   return children;
 }
 
-// Base for widgets that produce exactly one child from Build(). The built
-// child is owned like any other child and replaced when a rebuild produces a
-// different node. SetBuiltChild never steals a widget that already has another
-// parent; callers that rebuild must create fresh nodes or retain the same node.
+// Base for widgets that build their children from State or configuration.
+//
+// A build may return one widget (BuildWidget(), the v0.1 single-child entry
+// point) or a list (BuildWidgets(), used by multi-child builds). The result is
+// reconciled against the children produced by the previous build: retained
+// children are reused when their runtime type and Key match, so State,
+// TextField text/cursor, focus, and animations survive ancestor rebuilds.
+// BuildableWidget keeps the children produced by its own last build; a shell
+// built by a parent is only its configuration and never overrides them.
+//
+// SetBuiltChild/SetBuiltChildren remain the imperative entry points; they use
+// the same reconciliation, so setting the same node again keeps it mounted.
+// Invalid output (null, self, ancestor, a widget owned by another parent) is
+// ignored; duplicate sibling keys throw std::invalid_argument.
 class BuildableWidget : public Widget {
  public:
   BuildableWidget() = default;
   ~BuildableWidget() override;
 
   auto SetBuiltChild(std::shared_ptr<Widget> child) -> BuildableWidget&;
+  auto SetBuiltChildren(std::vector<std::shared_ptr<Widget>> children) -> BuildableWidget&;
 
+  // First child produced by the most recent build, or nullptr when the build
+  // produced none. For a multi-child build this is BuiltChildren().front().
   [[nodiscard]] auto BuiltChild() const noexcept -> const std::shared_ptr<Widget>& {
     return built_;
+  }
+
+  // Every child produced by the most recent build, in order.
+  [[nodiscard]] auto BuiltChildren() const noexcept -> const std::vector<std::shared_ptr<Widget>>& {
+    return children_;
   }
 
   // Schedules one rebuild. Safe before mount: the first mount always builds.
@@ -655,7 +856,13 @@ class BuildableWidget : public Widget {
   void OnMount() override;
   void OnUnmount() override;
   void BuildDirty() override;
-  virtual auto BuildWidget() -> std::shared_ptr<Widget> = 0;
+
+  // Single-child build entry point. Override either BuildWidget() or
+  // BuildWidgets(); when BuildWidgets() is overridden it takes precedence.
+  virtual auto BuildWidget() -> std::shared_ptr<Widget>;
+  // Multi-child build entry point. The default wraps BuildWidget(), so every
+  // existing single-child subclass keeps working unchanged.
+  virtual auto BuildWidgets() -> std::vector<std::shared_ptr<Widget>>;
 
   // Runs BuildWidget and installs its result. Bounded reentrancy: SetState
   // during a build defers to the next Build() pass rather than recursing.
@@ -678,6 +885,9 @@ class BuildableWidget : public Widget {
 // The widget (not the State) owns the widget tree node, so State holds only a
 // non-owning owner pointer. Calling SetState before mount or after unmount is a
 // no-op. State is destroyed on unmount; reattaching creates a fresh State.
+//
+// Override Build() for a single root child (the v0.1 API) or BuildChildren()
+// for a list of siblings. BuildChildren() takes precedence when overridden.
 class StateBase {
  public:
   StateBase() = default;
@@ -698,7 +908,17 @@ class StateBase {
 
   virtual void InitState() {}
 
-  virtual auto Build() -> std::shared_ptr<Widget> = 0;
+  virtual auto Build() -> std::shared_ptr<Widget> {
+    return nullptr;
+  }
+
+  virtual auto BuildChildren() -> std::vector<std::shared_ptr<Widget>> {
+    auto child = Build();
+    if (child == nullptr) {
+      return {};
+    }
+    return {std::move(child)};
+  }
 
   virtual void Dispose() {}
 
@@ -707,6 +927,10 @@ class StateBase {
   // State<W> class template.
   auto BuildWidget() -> std::shared_ptr<Widget> {
     return Build();
+  }
+
+  auto BuildWidgets() -> std::vector<std::shared_ptr<Widget>> {
+    return BuildChildren();
   }
 
   [[nodiscard]] auto Owner() const noexcept -> StatefulWidget* {
@@ -737,6 +961,7 @@ class StatefulWidget : public BuildableWidget {
   void OnMount() override;
   void OnUnmount() override;
   auto BuildWidget() -> std::shared_ptr<Widget> override;
+  auto BuildWidgets() -> std::vector<std::shared_ptr<Widget>> override;
 
   // State access for subclasses that expose imperative commands (for example
   // a controller method calling SetState). Returns null before mount.
@@ -757,10 +982,24 @@ class StatefulWidget : public BuildableWidget {
 // on mount and again after MarkNeedsBuild; there is no State object.
 class StatelessWidget : public BuildableWidget {
  protected:
-  virtual auto Build() -> std::shared_ptr<Widget> = 0;
+  virtual auto Build() -> std::shared_ptr<Widget> {
+    return nullptr;
+  }
+
+  virtual auto BuildChildren() -> std::vector<std::shared_ptr<Widget>> {
+    auto child = Build();
+    if (child == nullptr) {
+      return {};
+    }
+    return {std::move(child)};
+  }
 
   auto BuildWidget() -> std::shared_ptr<Widget> final {
     return Build();
+  }
+
+  auto BuildWidgets() -> std::vector<std::shared_ptr<Widget>> final {
+    return BuildChildren();
   }
 };
 

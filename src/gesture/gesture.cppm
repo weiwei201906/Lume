@@ -22,6 +22,11 @@ class GestureDetector : public Widget {
 
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
 
+ protected:
+  // Copies callbacks and drag threshold onto a retained detector when a parent
+  // rebuild reuses it; the child is reconciled declaratively.
+  void UpdateFrom(const Widget& next) override;
+
  private:
   std::function<void()> on_tap_;
   std::function<void()> on_drag_start_;

@@ -223,7 +223,9 @@ LUME_TEST(set_state_coalesces_and_rebuilds) {
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
   LUME_CHECK_EQ(counters.build, 2);
   LUME_CHECK_EQ(root->Value(), 6);
-  LUME_CHECK(root->BuiltChild() != first_child);
+  // Retained reconciliation: the built Text keeps its identity and is updated
+  // in place instead of being unmounted and replaced.
+  LUME_CHECK(root->BuiltChild() == first_child);
   LUME_CHECK_EQ(tree.PendingBuilds(), std::size_t{0});
   auto text = std::dynamic_pointer_cast<lume::Text>(root->BuiltChild());
   LUME_CHECK(text != nullptr);

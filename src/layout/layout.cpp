@@ -192,6 +192,10 @@ void LayoutNode::SetAlignSelf(AlignItems align) {
   taitank::SetAlignSelf(impl_->node, ToTaitankAlign(align));
 }
 
+void LayoutNode::ResetAlignSelf() {
+  taitank::SetAlignSelf(impl_->node, taitank::FLEX_ALIGN_AUTO);
+}
+
 void LayoutNode::SetVisible(bool visible) {
   taitank::SetDisplay(impl_->node,
                       visible ? taitank::DISPLAY_TYPE_FLEX : taitank::DISPLAY_TYPE_NONE);

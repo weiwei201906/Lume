@@ -28,6 +28,11 @@ class TextField : public Widget {
   }
 
  protected:
+  // Copies placeholder, font size, callbacks, and base options onto a retained
+  // field. Text and cursor are treated as retained state: they are only
+  // replaced when the rebuilt configuration asks for a different initial text
+  // (see configured_text_).
+  void UpdateFrom(const Widget& next) override;
   void Paint(PaintContext& context) const override;
 
  private:
@@ -36,6 +41,11 @@ class TextField : public Widget {
 
   std::string text_;
   std::string placeholder_;
+  // Text requested by the constructor/Build options that created this field, as
+  // opposed to imperative SetText calls or user typing. Reconciliation compares
+  // this against the rebuilt widget's value: equal means "keep the field's
+  // current text and cursor", different means "apply the new configured text".
+  std::string configured_text_;
   float font_size_;
   std::size_t cursor_ = 0;
   mutable std::size_t cached_cursor_ = std::numeric_limits<std::size_t>::max();

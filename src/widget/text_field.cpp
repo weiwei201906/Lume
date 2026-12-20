@@ -106,6 +106,19 @@ auto TextField::SetFontSize(float font_size) -> TextField& {
   return *this;
 }
 
+void TextField::UpdateFrom(const Widget& next) {
+  const auto& source = static_cast<const TextField&>(next);
+  Widget::UpdateFrom(source);
+  SetPlaceholder(source.placeholder_);
+  SetFontSize(source.font_size_);
+  SetOnChanged(source.on_changed_);
+  SetOnSubmit(source.on_submit_);
+  if (source.configured_text_ != configured_text_) {
+    configured_text_ = source.configured_text_;
+    SetText(source.configured_text_);
+  }
+}
+
 auto TextField::SetOnChanged(std::function<void(std::string_view)> callback) -> TextField& {
   on_changed_ = std::move(callback);
   return *this;
@@ -266,6 +279,7 @@ auto TextField::Build(Widget::Options options) -> std::shared_ptr<TextField> {
                                             options.font_size.value_or(16.0F));
   widget->Apply(options);
   if (options.text.has_value()) {
+    widget->configured_text_ = *options.text;
     widget->SetText(*options.text);
   }
   if (options.on_changed.has_value()) {

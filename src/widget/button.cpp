@@ -60,6 +60,15 @@ auto Button::SetFontSize(float font_size) -> Button& {
   return *this;
 }
 
+void Button::UpdateFrom(const Widget& next) {
+  const auto& source = static_cast<const Button&>(next);
+  Widget::UpdateFrom(source);
+  SetLabel(source.label_);
+  SetTextColor(source.text_color_);
+  SetCornerRadius(source.corner_radius_);
+  SetFontSize(source.font_size_);
+}
+
 auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
   const Point point{event.x, event.y};
   const bool inside = Bounds().Contains(point);
