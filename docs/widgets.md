@@ -101,9 +101,10 @@ Rules:
 - `lume.widget.text`: `Text`; `SetText`, `SetColor`, `SetFontPath`,
   `SetFontSize`, `Value`, `Build`.
 - `lume.widget.button`: `Button`; `SetLabel`, `SetTextColor`, `SetCornerRadius`,
-  `SetFontSize`, `Build`.
+  `SetFontSize`, `SetOnHover`, `IsHovered`, `Build`.
 - `lume.widget.text_field`: `TextField`; `SetText`, `SetPlaceholder`,
-  `SetFontSize`, `SetOnChanged`, `SetOnSubmit`, `Text`, `Build`.
+  `SetFontSize`, `SetOnChanged`, `SetOnSubmit`, selection/preedit/scroll APIs,
+  `Text`, `Build`.
 - `lume.widget.spacer`: `Spacer`; `Build(Options)`; constructor sets
   `flex-grow: 1`.
 - `lume.gesture`: `GestureDetector`; `SetChild`, `SetDragThreshold`, `SetOnTap`,
@@ -133,7 +134,9 @@ Widget-specific setters:
   and fires its callback. A callback-less `Button` is disabled: hit testing
   skips it so a clickable ancestor or earlier sibling receives the gesture; it
   never captures the pointer or consumes down/up. Setting a callback re-enables
-  it and clearing it disables it again. `Button` clips its paint and children to
+  it and clearing it disables it again. An enabled Button paints a hover lift
+  and reports `IsHovered()`; `SetOnHover(callback)` receives enter/leave without
+  affecting hit testing. `Button` clips its paint and children to
   its bounds by default (`SetClipToBounds(false)` opts out).
 - `TextField`: `SetText`, `SetPlaceholder`, `SetFontSize`, `SetOnChanged`,
   `SetOnSubmit`. `SetPlaceholder` invalidates layout; `SetFontSize` invalidates
@@ -265,23 +268,39 @@ Main methods:
 
 Pointer routing:
 
-1. **Down:** any gesture still in flight is cancelled. The root hit-tests the
-   event position (invisible widgets and positions outside bounds are skipped;
-   widgets whose `HitTestSelf()` returns false, such as a callback-less `Button`,
-   are skipped too while their children remain eligible).
+1. **Down:** any gesture still in flight for the same pointer id is cancelled. The
+   root hit-tests the event position (invisible widgets and positions outside
+   bounds are skipped; widgets whose `HitTestSelf()` returns false, such as a
+   callback-less `Button`, are skipped too while their children remain eligible).
    If nothing is hit, the event is unhandled. Otherwise the hit widget becomes
-   the captured pointer target. The tree builds the ancestor chain from the hit
-   target to the root and selects the nearest widget in that chain (starting at
-   the hit target) with a click callback as the click target. The event bubbles
-   from the hit target upward until a widget returns `true`.
-2. **Move/up:** delivered to the captured target and bubbled through its pinned
-   ancestor chain. On up, the click target and capture are cleared and
-   `OnPointerCancel` is called on the chain after the up handlers run. If a
-   callback already removed or hid the subtree, the gesture is aborted and the
-   up is not delivered to stale state.
+   that pointer's captured target. The tree builds the ancestor chain from the
+   hit target to the root and selects the nearest widget in that chain (starting
+   at the hit target) with a click callback as the click target. The event
+   bubbles from the hit target upward until a widget returns `true`.
+2. **Move/up:** delivered to the pointer's captured target and bubbled through
+   its pinned ancestor chain. On up, that pointer's click target and capture are
+   cleared and `OnPointerCancel(const PointerEvent&)` is called on the chain
+   after the up handlers run. If a callback already removed or hid the subtree,
+   the gesture is aborted and the up is not delivered to stale state.
 3. The full chain is pinned with `shared_ptr` before callbacks run, so a
    callback may remove the target or an ancestor and bubbling still completes
    safely.
+
+`PointerEvent::pointer_id` identifies the pointer (`0` is the mouse; platform
+adapters currently emit 0 only). `WidgetTree` keeps capture and click target per
+id: `PointerCapture(id)` / `ClickTarget(id)`, while the no-argument forms are the
+legacy mouse views. A pointer-aware `OnPointerCancel(const PointerEvent&)` hook
+defaults to forwarding to the legacy no-argument form.
+
+Hover: an uncaptured mouse move hit-tests the root and updates
+`WidgetTree::Hovered()`. On a hit-target change, the old target receives
+`OnHoverEvent(false)` and the new target `OnHoverEvent(true)` (hit target only).
+Hiding/detaching/destroying/unmounting the hovered subtree clears hover. A
+`Button` with `on_click` reports `IsHovered()` and paints a small hover lift
+(`SetOnHover` receives the transitions); a callback-less Button never hovers and
+remains hit-test transparent. A hover change reports the move as handled only
+when a hover handler advanced the scene generation, so a static tree still
+skips the frame.
 
 `Widget::OnPointerEvent` sets pressed state on down and requests focus when the
 widget is focusable. On up it invokes `on_click` only when the widget is the
@@ -300,9 +319,49 @@ mounted when a subtree is only hidden (`SetVisible(false)`); it is disposed when
 the subtree is detached or the tree is unmounted.
 
 `WidgetTree` state is per tree. Multiple trees in one process do not share
-focus or capture. Pointer capture ends when the gesture completes, when a new
-down starts, when the captured subtree is detached, hidden, or destroyed, or
-when the tree is unmounted.
+focus, hover, or capture. Pointer capture ends when the gesture completes, when
+a new down for that pointer starts, when the captured subtree is detached,
+hidden, or destroyed, or when the tree is unmounted.
+
+### TextField selection, IME preedit, and scrolling
+
+`TextField` is single-line and uses UTF-8 byte offsets at code-point boundaries.
+`GetSelection()` returns an ordered `TextSelection{start,end}`; `Cursor()` is the
+moving end and `SelectionAnchor()` the fixed end. `SelectAll()`,
+`ClearSelection()`, and `SetSelection(start,end)` (clamps, snaps down, normalizes)
+are programmatic entry points. Shift+Left/Right extends from the anchor,
+Ctrl+A selects all, typing or IME commit replaces a selection, and
+Backspace/Delete remove it. A mouse press places the caret at the nearest
+boundary; a captured drag moves the focus end from that anchor.
+
+**Preedit:** `SetPreedit(text)` paints an in-progress composition inline at the
+caret without changing `Text()`; `CommitPreedit()` inserts it (replacing a
+selection), advances the caret, clears preedit, and fires `on_changed` once;
+`ClearPreedit()` cancels without notifying. `KeyEvent` actions `kPreedit` /
+`kCommit` with `KeyEvent::text` drive the same state; Win32 maps
+`WM_IME_COMPOSITION` (GCS_COMPSTR/GCS_RESULTSTR) and `WM_IME_ENDCOMPOSITION`.
+X11 XIM and macOS marked text are not wired yet.
+
+**Horizontal scrolling:** selection, text, preedit, and caret paint inside
+`Save` / `ClipRect(ContentBounds())` / `Restore` and shift by `-ScrollOffset()`.
+The offset follows the caret and is clamped to the text width; `CaretX()`,
+`CursorAtX(x)`, `ContentBounds()`, and `ScrollOffset()` are exposed. There is no
+multi-line paint, Home/End, word motion, clipboard, or undo/redo yet.
+
+### Accessibility semantics (foundations)
+
+`lume.widget` exports `SemanticRole` (`kNone`, `kGeneric`, `kButton`, `kText`,
+`kTextField`, `kGroup`), `SemanticAction` (`kTap`, `kFocus`, `kSetText`, `kHover`,
+`kDrag`), `SemanticFlag` (`kFocusable`, `kFocused`, `kDisabled`, `kSelected`,
+`kChecked`, `kHovered`), `SemanticNode`, and `SemanticSnapshot`. Configure with
+`SetSemanticLabel/Role/Actions/Flags` or the matching `Options` fields; semantics
+never affects layout, hit testing, or paint. Stock widgets provide defaults
+(Text content, Button label/tap/disabled, TextField placeholder/value/actions,
+GestureDetector tap/drag). `WidgetTree::Semantics()` returns a flat pre-order
+snapshot of the mounted visible tree with role, label, value, hint, bounds,
+actions, flags, widget identity, and child indices. The OS screen-reader bridge
+(UIA/AT-SPI/NSAccessibility), action dispatch, and native tree sync are not
+implemented yet.
 
 ## State layer
 

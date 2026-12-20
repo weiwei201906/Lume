@@ -9,7 +9,7 @@ import std;
 
 export namespace lume {
 
-inline constexpr std::string_view kLumeVersion = "0.1.9";
+inline constexpr std::string_view kLumeVersion = "0.2.0";
 
 struct Config {
   // Default per-frame render command budget. This is the single source of

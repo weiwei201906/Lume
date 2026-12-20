@@ -28,9 +28,10 @@ Hard constraints:
 - Key performance paths have benchmarks with explicit budgets.
 
 Non-goals for the v0.1 line: multiple windows per process, multi-view rendering,
-keyed reconciliation of a multi-child declarative tree, a hot-reload runtime,
-accessibility trees, IME composition, and a full Unicode shaping stack. The
-architecture leaves room for them.
+a hot-reload runtime, native screen-reader bridges, full IME composition on all
+platforms, and a full Unicode shaping stack. Keyed multi-child reconciliation,
+the semantics snapshot, pointer identities/per-pointer capture, hover, selection,
+and Win32 IME preedit exist (v0.2). The architecture leaves room for the rest.
 
 ## 2. Design principles
 
@@ -253,11 +254,11 @@ Widget
 ### 6.2 WidgetTree, build layer, and State
 
 `WidgetTree` is the per-root input-routing and lifecycle owner. It owns the root
-`shared_ptr`, focus, click target, pointer capture, the dirty-build queue, its
-paint `Generation()`, and UI-thread ownership. `Application` owns one
-`WidgetTree` for the root passed to `Run`. Public state-touching methods check
-`IsOwnerThread()`; calls from another thread are rejected and counted in
-`ThreadViolations()` without mutating the tree.
+`shared_ptr`, focus, click target, pointer capture per pointer id, the hovered
+widget, the dirty-build queue, its paint `Generation()`, and UI-thread ownership.
+`Application` owns one `WidgetTree` for the root passed to `Run`. Public
+state-touching methods check `IsOwnerThread()`; calls from another thread are
+rejected and counted in `ThreadViolations()` without mutating the tree.
 
 `BuildableWidget` builds either one child (`BuildWidget()`/`Build()`) or a list
 (`BuildWidgets()`/`BuildChildren()`). `StatelessWidget` and `StatefulWidget`
@@ -332,8 +333,13 @@ render thread.
    events. Coalesce consecutive pointer moves so at most one move per pointer is
    applied per drain; flush a pending move before down/up so ordering is kept.
    Down/up and resize request a frame; a move requests one only when a handler
-   consumed it or the scene generation changed, so hovering over a static tree
-   does not force a full frame. `kError` is logged and stops the loop
+   consumed it or the scene generation changed, so hovering over a static
+   non-hoverable tree does not force a full frame; a stock Button's hover
+   enter/leave does. Hover applies only to uncaptured mouse (pointer id 0)
+   moves: the previous hit target receives `OnHoverEvent(false)` and the new
+   one `OnHoverEvent(true)`. Pointer identity (`PointerEvent::pointer_id`) and
+   per-pointer capture/click targets let multiple pointers act independently.
+   `kError` is logged and stops the loop
    (exit code 1); `kStopped` stops the loop.
 2. **Tick animations** - `AnimationScheduler::Tick(delta)` advances running
    controllers and reports whether any advanced.
@@ -1206,8 +1212,18 @@ v0.1.8 contract and the current code does not contain them.
 - **Render command expansion.** Transforms, opacity state, images, paths,
   lines, and resource handles (`FontId`, `ImageId`, `PathId`) are not present.
   The current command enum has the six commands listed in section 10.
-- **Gesture arena and multi-pointer gestures.** Not implemented; the current
-  `GestureDetector` handles single-pointer tap and drag.
+- **Gesture arena and full multi-touch.** `PointerEvent::pointer_id`,
+  per-pointer capture/click targets, pointer-aware cancel, and
+  `GestureDetector` single-pointer tracking allow two detectors to drag
+  simultaneously. One detector tracks one pointer; there is no gesture arena or
+  pinch/rotation recognizer, and platform adapters emit pointer id 0 only (touch
+  and pen contact ids are not wired).
+- **Screen-reader and native IME bridges.** Accessibility semantics foundations
+  exist (`SemanticRole`/`SemanticAction`/`SemanticFlag`, widget labels/roles, and
+  `WidgetTree::Semantics()` snapshot); OS bridges (UIA/AT-SPI/NSAccessibility),
+  action dispatch, and native tree sync are not wired. TextField IME preedit and
+  Win32 `WM_IME_COMPOSITION` wiring exist; X11 XIM preedit, macOS marked text,
+  candidate-window placement, and multi-line paint are not implemented.
 - **Signal waiters, `WhenAll`/`WhenAny`, and gesture awaiters.** Suggested in
   [coroutines.md](coroutines.md) but not implemented; the runtime provides
   `NextFrame`, `Sleep`, and `AnimationController::Wait`.
@@ -1237,6 +1253,16 @@ Completed through v0.1.8:
    CI/CD.
 7. Packaging: dual Linux and Windows MinGW OpenGL payloads in the release
    archive, built by separate Linux preflight and Windows payload CD jobs.
+
+Completed through v0.2.0:
+
+8. Keyed retained reconciliation and multi-child Build, per-tree ownership and
+   thread checks, incremental bounds refresh, Windows logical-DIP scaling.
+9. Input/accessibility foundations: hover, selection, IME preedit (Win32 wired),
+   per-pointer capture/cancel, TextField horizontal scrolling, semantics
+   snapshot.
+10. Toolchain: mcpp 2026.12.18.1 with `mcpplibs.os` in build.mcpp, rolling native
+    payload assets, differential PR tidy.
 
 Remaining work is tracked as the planned items in section 19 and the open
 decisions in section 21.

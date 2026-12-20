@@ -4,6 +4,41 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-20
+
+### Added
+
+- Keyed retained reconciliation: `Key`, `SetKey`/`Options::WithKey`,
+  `BuildWidgets`/`BuildChildren`, `UpdateFrom`, multi-child Build; reused
+  children keep State, TextField text/cursor, focus, and animations.
+- Hover (`OnHoverEvent`, `WidgetTree::Hovered`, Button hover),
+  per-pointer capture/cancel (`pointer_id`), `TextSelection` and mouse/keyboard
+  selection, TextField horizontal scrolling, IME preedit (Win32 wired), and
+  accessibility semantics snapshot (`SemanticRole/Action/Flag`,
+  `WidgetTree::Semantics()`).
+- Windows logical-DIP scaling: `GetDpiForWindow`, `WM_DPICHANGED`, physical
+  pointer conversion, canvas scale, logical viewport events.
+- mcpp 2026.12.18.1 with `mcpplibs.os` in build.mcpp; `tools/mcpp-os-link`
+  Windows link-flag helper for the upstream cfg-env bug.
+
+### Changed
+
+- `WidgetTree` owns generation, focus/click/capture/hover and thread ownership;
+  off-thread calls are rejected and counted; legacy statics are thread-scoped.
+- Incremental bounds refresh with `LayoutStats{visited, skipped_subtrees}`.
+- `build.mcpp` uses `mcpplibs.os` platform constants/env access.
+
+### Fixed
+
+- Sandbox gate trusts `mcpp self doctor` for the selected toolchain instead of
+  stale `self env`.
+
+### Known limitations
+
+- Gesture arena/multi-touch recognizers, platform touch ids, OS screen-reader
+  bridges, non-Win32 IME preedit, Taitank incremental `ConvertLayoutResult`,
+  macOS Retina logical scaling, and TextField editing extras remain future work.
+
 ## [0.1.9] - 2026-12-19
 
 ### Fixed

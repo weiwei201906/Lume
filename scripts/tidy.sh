@@ -32,6 +32,9 @@
 #     lint it there; CI installs libx11-dev and libegl1-mesa-dev.
 #   - thirdparty/** is vendored or checked out as submodules; each project owns
 #     its own lint configuration.
+#   - tools/** holds build-time helper packages (for example the Windows
+#     mcpplibs.os link-flag workaround). mcpp compiles them as build programs;
+#     they are not part of the Lume runtime library and are not tidy TUs.
 #
 # A tracked *.cpp/*.cppm that is neither linted nor matched by one of these
 # documented exclusions fails the gate, so a new source must be classified.
@@ -322,6 +325,7 @@ for file in "${SOURCE_FILES[@]}"; do
   case "${file}" in
     platform/*.cpp) EXCLUDED_SOURCES+=("${file}") ;;
     thirdparty/*) EXCLUDED_SOURCES+=("${file}") ;;
+    tools/*) EXCLUDED_SOURCES+=("${file}") ;;
     *) UNCOVERED_SOURCES+=("${file}") ;;
   esac
 done
