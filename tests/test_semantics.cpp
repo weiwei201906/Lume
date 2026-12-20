@@ -172,7 +172,7 @@ LUME_TEST(snapshot_exposes_roles_labels_bounds_focus_and_actions) {
   // Unmounting yields an empty snapshot.
   tree.Unmount();
   LUME_CHECK(tree.Semantics().Empty());
-  lume::WidgetTree empty_tree;
+  const lume::WidgetTree empty_tree;
   LUME_CHECK(empty_tree.Semantics().Empty());
 }
 

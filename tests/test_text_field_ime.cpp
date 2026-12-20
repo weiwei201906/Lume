@@ -86,8 +86,8 @@ auto MakeCountingCallback(int& calls, std::string& last) -> std::function<void(s
 }
 
 LUME_TEST(preedit_paints_inline_at_caret_with_distinct_style_and_underline) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(300.0F, 44.0F);
@@ -166,8 +166,8 @@ LUME_TEST(preedit_paints_inline_at_caret_with_distinct_style_and_underline) {
 }
 
 LUME_TEST(commit_preedit_inserts_at_caret_and_notifies_once) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(300.0F, 44.0F);
@@ -226,8 +226,8 @@ LUME_TEST(commit_preedit_inserts_at_caret_and_notifies_once) {
 }
 
 LUME_TEST(commit_preedit_replaces_the_selection) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(300.0F, 44.0F);
@@ -264,8 +264,8 @@ LUME_TEST(commit_preedit_replaces_the_selection) {
 }
 
 LUME_TEST(preedit_key_events_drive_composition) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(300.0F, 44.0F);
@@ -329,8 +329,8 @@ LUME_TEST(preedit_key_events_drive_composition) {
 }
 
 LUME_TEST(preedit_is_included_in_horizontal_scroll) {
-  FieldFixture fixture = MakeField(200.0F, 44.0F);
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField(200.0F, 44.0F);
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(200.0F, 44.0F);

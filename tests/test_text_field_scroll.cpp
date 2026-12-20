@@ -59,8 +59,8 @@ auto FindText(const lume::Frame& frame, std::string_view text) -> const lume::Re
 }
 
 LUME_TEST(long_text_scrolls_to_keep_the_caret_visible_at_the_end) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(200.0F, 44.0F);
@@ -118,8 +118,8 @@ LUME_TEST(long_text_scrolls_to_keep_the_caret_visible_at_the_end) {
 }
 
 LUME_TEST(backspace_and_caret_moves_adjust_and_reclamp_scroll) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(200.0F, 44.0F);
@@ -185,8 +185,8 @@ LUME_TEST(backspace_and_caret_moves_adjust_and_reclamp_scroll) {
 }
 
 LUME_TEST(long_text_paint_is_clipped_and_shifted_inside_the_field) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(200.0F, 44.0F);
@@ -217,7 +217,7 @@ LUME_TEST(long_text_paint_is_clipped_and_shifted_inside_the_field) {
   std::size_t restore_index = 0;
   std::size_t caret_index = 0;
   for (std::size_t index = 0; index < frame.commands.size(); ++index) {
-    const lume::RenderCommand& command = frame.commands[index];
+    const lume::RenderCommand& command = frame.commands.at(index);
     if (command.type == lume::RenderCommandType::kSave && save_index == frame.commands.size()) {
       save_index = index;
     }
@@ -248,7 +248,7 @@ LUME_TEST(long_text_paint_is_clipped_and_shifted_inside_the_field) {
   const lume::Rgba8 background = lume::Rgba8::FromColor(lume::Color::FromRgba8(26, 29, 37));
   bool background_before_clip = false;
   for (std::size_t index = 0; index < clip_index; ++index) {
-    const lume::RenderCommand& command = frame.commands[index];
+    const lume::RenderCommand& command = frame.commands.at(index);
     if (command.type == lume::RenderCommandType::kRRect && command.color == background) {
       background_before_clip = true;
     }
@@ -258,8 +258,8 @@ LUME_TEST(long_text_paint_is_clipped_and_shifted_inside_the_field) {
 }
 
 LUME_TEST(font_size_and_field_width_changes_reclamp_scroll) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(200.0F, 44.0F);

@@ -50,7 +50,7 @@ auto MakeStackedCards() -> StackedCards {
 }
 
 LUME_TEST(two_pointers_capture_click_and_release_independently) {
-  StackedCards fixture = MakeStackedCards();
+  const StackedCards fixture = MakeStackedCards();
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(400.0F, 300.0F);
@@ -240,7 +240,7 @@ LUME_TEST(gesture_detector_ignores_other_pointers) {
 }
 
 LUME_TEST(hiding_or_unmounting_cancels_only_affected_pointers) {
-  StackedCards fixture = MakeStackedCards();
+  const StackedCards fixture = MakeStackedCards();
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(400.0F, 300.0F);

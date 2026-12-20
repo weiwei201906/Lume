@@ -63,7 +63,7 @@ auto MakeHoverTree() -> HoverTree {
 }
 
 LUME_TEST(uncaptured_mouse_moves_drive_enter_and_leave) {
-  HoverTree fixture = MakeHoverTree();
+  const HoverTree fixture = MakeHoverTree();
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(400.0F, 300.0F);
@@ -113,7 +113,7 @@ LUME_TEST(uncaptured_mouse_moves_drive_enter_and_leave) {
 }
 
 LUME_TEST(hover_is_frozen_during_capture_and_for_other_pointer_ids) {
-  HoverTree fixture = MakeHoverTree();
+  const HoverTree fixture = MakeHoverTree();
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(400.0F, 300.0F);

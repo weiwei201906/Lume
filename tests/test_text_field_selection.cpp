@@ -115,8 +115,8 @@ auto FindText(const lume::Frame& frame, std::string_view text) -> const lume::Re
 }
 
 LUME_TEST(shift_arrows_extend_and_collapse_selection) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(300.0F, 44.0F);
@@ -167,8 +167,8 @@ LUME_TEST(shift_arrows_extend_and_collapse_selection) {
 }
 
 LUME_TEST(ctrl_a_select_all_typing_and_delete_replace_selection) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(300.0F, 44.0F);
@@ -284,8 +284,8 @@ LUME_TEST(programmatic_selection_api_clamps_and_snaps_utf8) {
 }
 
 LUME_TEST(mouse_click_and_drag_select_text_with_pointer_capture) {
-  FieldFixture fixture = MakeField();
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField();
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(300.0F, 44.0F);
@@ -365,8 +365,8 @@ LUME_TEST(mouse_click_and_drag_select_text_with_pointer_capture) {
 }
 
 LUME_TEST(selection_is_painted_inside_a_clip_to_the_inner_bounds) {
-  FieldFixture fixture = MakeField(200.0F, 44.0F);
-  auto& field = fixture.field;
+  const FieldFixture fixture = MakeField(200.0F, 44.0F);
+  const auto& field = fixture.field;
   lume::WidgetTree tree;
   tree.Mount(fixture.root);
   fixture.root->Layout(200.0F, 44.0F);
