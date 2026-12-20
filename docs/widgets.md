@@ -1,681 +1,420 @@
 # Widgets
 
-A Lume widget owns one Taitank layout node and zero or more children. Children
-are held with `std::shared_ptr`; the parent link is a `std::weak_ptr` (plus a
-non-owning raw back-pointer for hot traversal), so the tree has no ownership
-cycles. A `WidgetTree` owns input routing and lifecycle for one mounted root.
-Widgets are mutable nodes; `Widget::Options` and the typed `Build()` factories
-construct them fluently, and the thin state layer adds `StatefulWidget`,
-`StatelessWidget`, and `State<W>`.
+A Lume widget owns one Taitank layout node and zero or more children; a
+`WidgetTree` owns input routing, focus, capture, and lifecycle for one mounted
+root. This page is the API and behavior contract. Children are owned with
+`shared_ptr` and hold a `weak_ptr` parent plus a non-owning `ParentRaw()`, so
+trees have no cycles. A widget belongs to **at most one `WidgetTree`**; a tree
+belongs to the **thread that constructs it** (the UI thread), where focus, hover,
+click targets, capture, and paint generation are **per tree**. Wrong-thread
+public calls are rejected and counted in `WidgetTree::ThreadViolations()`.
+Widgets are mutable nodes built through `Widget::Options` and typed `Build()`
+factories; the state layer adds `StatefulWidget`, `StatelessWidget`, and `State<W>`
+(see [architecture.md](architecture.md#6-ownership-and-lifetime)).
 
-This page covers the v0.1.6 widget API. Implementation details and invariants
-live in [architecture.md](architecture.md).
+## Widget base
 
-## The base class
+`lume.widget` exports `Widget`, `Widget::Options`, `WidgetTree`, the state layer,
+`WidgetRegistry`, and accessibility types.
 
-```cpp
-class Widget : public std::enable_shared_from_this<Widget> {
- public:
-  struct Options;  // reusable value configuration, see below
+| Group | API |
+| --- | --- |
+| Tree, layout, dispatch | `AddChild`, `RemoveChild`, `AdoptTree`, `Tree`, `Children`, `Parent`, `ParentRaw`, `Bounds`, `Layout`, `PaintTree`, `HitTest` |
+| Layout style | `SetWidth`, `SetHeight`, `SetMinWidth`, `SetMaxWidth`, `SetMinHeight`, `SetMaxHeight`, `SetFlexGrow`, `SetFlexShrink`, `SetFlexBasis`, `SetPadding`, `SetMargin`, `SetFlexDirection`, `SetFlexWrap`, `SetJustifyContent`, `SetAlignItems`, `SetAlignSelf`, `SetVisible` |
+| Paint, focus, input | `SetBackground`, `SetOpacity`, `SetClipToBounds`, `SetFocusable`, `SetOnClick`, `RequestFocus`, `ReleaseFocus`, `ClearFocus`, `Focused`, `IsFocused`, `SetClickTarget`, `ClickTarget`, `OnPointerEvent`, `OnPointerCancel`, `OnHoverEvent`, `OnKeyEvent` |
+| Identity and build | `SetKey`, `SetSemanticLabel`, `SetSemanticRole`, `SetSemanticActions`, `SetSemanticFlags`, `Apply`, `Options`, `Options::Build`, `ReconcileChildren`, `HasOnClick`, `ClipToBounds` |
 
-  auto AddChild(std::shared_ptr<Widget> child) -> Widget&;
-  auto RemoveChild(const std::shared_ptr<Widget>& child) -> Widget&;
-  void AdoptTree(WidgetTree* tree = nullptr);
-  auto Tree() const noexcept -> WidgetTree*;
-  auto Children() const noexcept -> const std::vector<std::shared_ptr<Widget>>&;
-  auto Parent() const noexcept -> std::shared_ptr<Widget>;
-  auto ParentRaw() const noexcept -> Widget*;
-
-  auto SetBackground(const Color& color) -> Widget&;
-  auto SetOpacity(float opacity) -> Widget&;
-  auto SetWidth(float width) -> Widget&;
-  auto SetHeight(float height) -> Widget&;
-  auto SetMinWidth(float width) -> Widget&;
-  auto SetMaxWidth(float width) -> Widget&;
-  auto SetMinHeight(float height) -> Widget&;
-  auto SetMaxHeight(float height) -> Widget&;
-  auto SetFlexGrow(float grow) -> Widget&;
-  auto SetFlexShrink(float shrink) -> Widget&;
-  auto SetFlexBasis(float basis) -> Widget&;
-  auto SetPadding(float padding) -> Widget&;
-  auto SetMargin(float margin) -> Widget&;
-  auto SetFlexDirection(FlexDirection direction) -> Widget&;
-  auto SetFlexWrap(FlexWrap wrap) -> Widget&;
-  auto SetJustifyContent(JustifyContent justify) -> Widget&;
-  auto SetAlignItems(AlignItems align) -> Widget&;
-  auto SetAlignSelf(AlignItems align) -> Widget&;
-  auto SetVisible(bool visible) -> Widget&;
-  auto SetFocusable(bool focusable) -> Widget&;
-  auto SetOnClick(std::function<void()> callback) -> Widget&;
-  auto Apply(const Options& options) -> Widget&;
-
-  void Layout(float width, float height);
-  void PaintTree(PaintContext& context) const;
-  auto HitTest(const Point& point) -> std::shared_ptr<Widget>;
-  virtual auto OnPointerEvent(const PointerEvent& event) -> bool;
-  virtual void OnPointerCancel();
-  virtual auto OnKeyEvent(const KeyEvent& event) -> bool;
-
-  void RequestFocus();
-  void ReleaseFocus();
-  static void ClearFocus();
-  static auto Focused() -> std::shared_ptr<Widget>;
-  static auto IsFocused(const Widget* widget) noexcept -> bool;
-  static void SetClickTarget(Widget* widget) noexcept;
-  static auto ClickTarget() noexcept -> Widget*;
-
-  auto Bounds() const noexcept -> const Rect&;
-};
-```
-
-Rules:
-
-- `AddChild` rejects null, self, adding an ancestor, and insertion under a
-  measured leaf (for example `Text`). Adding an existing child of the same
-  parent is a no-op; adding a child with another parent reparents it. Children
-  are laid out in insertion order; reorder with `RemoveChild` + `AddChild`.
-- `SetWidth`, `SetHeight`, `SetMin*`, `SetMax*`, `SetPadding`, `SetMargin`,
-  `SetFlexGrow`, `SetFlexShrink`, `SetFlexBasis`, `SetFlexDirection`,
-  `SetFlexWrap`, `SetJustifyContent`, `SetAlignItems`, `SetAlignSelf`, and
-  `SetVisible` map to Taitank style. Re-setting an equal value is a no-op.
-- `SetBackground` and `SetOpacity` are paint-only; `SetOpacity` clamps to
-  `[0, 1]`. `SetFocusable`, `SetOnClick`, and focus requests are not layout
-  changes. See [Dirty semantics](#dirty-semantics).
-- `RequestFocus` is refused for non-focusable widgets and sets the owning
-  tree's focus. `ReleaseFocus` clears focus only if this widget is focused.
-- `AdoptTree` associates a subtree with a tree (or detaches it with `nullptr`);
-  `Mount` calls it on the root. `Parent()` is valid after `Mount` even for
-  trees assembled inside constructors.
-- The static focus/click helpers (`ClearFocus`, `Focused`, `IsFocused`,
-  `SetClickTarget`, `ClickTarget`) are compatibility entry points. They search
-  mounted trees and fall back to a process-wide detached slot. New code should
-  use `WidgetTree`'s methods; mounted widgets are resolved through their owning
-  tree.
+- **`AddChild`** ignores null, self, an ancestor, and an existing child; a child
+  with another parent is reparented. Inserting under a measured leaf (e.g. `Text`)
+  is ignored. A duplicate sibling `Key` throws `std::invalid_argument`
+  before any change. **`RemoveChild`** detaches and unmounts the subtree,
+  disposing its State. `AdoptTree(tree)` associates a subtree (`nullptr` detaches).
+- Layout style setters update Taitank and dirty layout; **re-setting an equal
+  value is a no-op** (NaN equals NaN). `SetBackground`, `SetOpacity` (clamped to
+  `[0, 1]`), and `SetClipToBounds` are paint-only; clipping is opt-in, and
+  `Button` enables it by default. `SetVisible(false)` clears subtree focus, hover,
+  click targets, and captures **without unmounting State**.
+- `SetFocusable(false)` releases focus. `RequestFocus` is refused for
+  non-focusable widgets; `ReleaseFocus` clears only this widget's focus;
+  `ClearFocus` clears the tree's. Focus changes dirty paint; `SetOnClick`,
+  `SetKey`, and semantic setters never dirty.
+- Static helpers (`ClearFocus`, `Focused`, `IsFocused`, `SetClickTarget`,
+  `ClickTarget`) search trees on the **calling thread**, then a **thread-local
+  detached slot**; prefer `WidgetTree` methods.
 
 ## Concrete widgets
 
-- `lume.widget`: `Widget` base, `Options`, `WidgetTree`, the state layer, and
-  `WidgetRegistry`.
-- `lume.widget.row`: `Row`; `Build(Options)`; constructor sets `kRow`.
-- `lume.widget.column`: `Column`; `Build(Options)`; constructor sets `kColumn`.
-- `lume.widget.text`: `Text`; `SetText`, `SetColor`, `SetFontPath`,
-  `SetFontSize`, `Value`, `Build`.
-- `lume.widget.button`: `Button`; `SetLabel`, `SetTextColor`, `SetCornerRadius`,
-  `SetFontSize`, `SetOnHover`, `IsHovered`, `Build`.
-- `lume.widget.text_field`: `TextField`; `SetText`, `SetPlaceholder`,
-  `SetFontSize`, `SetOnChanged`, `SetOnSubmit`, selection/preedit/scroll APIs,
-  `Text`, `Build`.
-- `lume.widget.spacer`: `Spacer`; `Build(Options)`; constructor sets
-  `flex-grow: 1`.
-- `lume.gesture`: `GestureDetector`; `SetChild`, `SetDragThreshold`, `SetOnTap`,
-  `SetOnDragStart`, `SetOnDragUpdate`, `SetOnDragEnd`.
-
-`lume.widget.defaults` re-exports all concrete widgets and provides
-`RegisterDefaultWidgets()`. Default registration uses `RegisterIfAbsent`, so a
-factory registered by the application before startup wins.
-
-Constructor signatures:
+| Module | Widget | Key API |
+| --- | --- | --- |
+| `lume.widget.row` / `.column` | `Row`, `Column` | `Build(Options)`; constructor sets flex row/column |
+| `lume.widget.text` | `Text` | `SetText`, `SetColor`, `SetFontPath`, `SetFontSize`, `Value`, `Build` |
+| `lume.widget.button` | `Button` | `SetLabel`, `SetTextColor`, `SetCornerRadius`, `SetFontSize`, `SetOnHover`, `IsHovered`, `Build` |
+| `lume.widget.text_field` | `TextField` | `SetText`, `SetPlaceholder`, `SetFontSize`, `SetOnChanged`, `SetOnSubmit`, selection/preedit/scroll API, `Text`, `Build` |
+| `lume.widget.spacer` | `Spacer` | `Build(Options)`; constructor sets `flex-grow: 1` |
+| `lume.gesture` | `GestureDetector` | `SetChild`, `SetDragThreshold`, `SetOnTap`, `SetOnDragStart`, `SetOnDragUpdate`, `SetOnDragEnd` |
 
 ```cpp
-Text(std::string text, float font_size = 18.0F,
-     Color color = Color::FromRgba8(235, 238, 245), std::string font_path = {});
+Text(std::string text, float font_size = 18.0F, Color color = Color::FromRgba8(235, 238, 245),
+     std::string font_path = {});
 Button(std::string label = "Button", std::function<void()> on_click = nullptr);
 TextField(std::string placeholder = "", float font_size = 16.0F);
 ```
 
-Widget-specific setters:
+- `Text` is a measured leaf; adding children is ignored. `SetText`, `SetFontPath`,
+  and `SetFontSize` dirty layout; `SetColor` dirties paint.
+- `Button` starts at height 44, padding 12, corner radius 8, font size 16, and
+  **clips by default** (`SetClipToBounds(true)`). `SetLabel` dirties layout;
+  `SetTextColor`, `SetCornerRadius` (negative clamps to 0), and `SetFontSize`
+  dirty paint. Setting `on_click` makes a `Button` **enabled**: it is
+  hit-testable, consumes down/up, paints pressed and hover states, and fires
+  `on_click` on an inside release. **Clearing it disables** the `Button`: hit
+  testing skips it so a clickable ancestor or earlier sibling receives the
+  gesture; it never captures or consumes down/up. `SetOnHover` gets enter/leave
+  without affecting hit testing; `IsHovered()` reports enabled hover.
+- `TextField` starts at height 44, padding 12, focusable, with role `kTextField`.
+  `SetPlaceholder` dirties layout; `SetFontSize` dirties paint and resets the
+  caret width cache; `SetText` always notifies.
+- `GestureDetector` tracks one pointer at a time. `SetChild` replaces its single
+  child and dirties layout; `SetDragThreshold` clamps to non-negative (default 6)
+  and, like callback setters, does not dirty. Cancel resets tracking without callbacks.
 
-- `Text`: `SetText`, `SetColor`, `SetFontPath`, `SetFontSize`.
-  `SetText`, `SetFontPath`, and `SetFontSize` invalidate layout; `SetColor`
-  invalidates paint only. `Text` is a measured leaf: `AddChild` is rejected.
-- `Button`: `SetLabel` (layout), `SetTextColor` (paint), `SetCornerRadius`
-  (paint; negative values clamp to 0), `SetFontSize` (paint). A `Button` with an
-  `on_click` callback captures pointer down/up, tracks a pressed visual state,
-  and fires its callback. A callback-less `Button` is disabled: hit testing
-  skips it so a clickable ancestor or earlier sibling receives the gesture; it
-  never captures the pointer or consumes down/up. Setting a callback re-enables
-  it and clearing it disables it again. An enabled Button paints a hover lift
-  and reports `IsHovered()`; `SetOnHover(callback)` receives enter/leave without
-  affecting hit testing. `Button` clips its paint and children to
-  its bounds by default (`SetClipToBounds(false)` opts out).
-- `TextField`: `SetText`, `SetPlaceholder`, `SetFontSize`, `SetOnChanged`,
-  `SetOnSubmit`. `SetPlaceholder` invalidates layout; `SetFontSize` invalidates
-  paint and resets the cached caret width. `SetText` always invokes
-  `on_changed`, even when the text is unchanged; layout is dirtied only when
-  the text changed, and paint only when the caret moved.
+## Options and `Build()` factories
 
-  `TextField::on_changed` and `on_submit` receive a `std::string_view` into an
-  owned snapshot of the field's text taken immediately before the callback
-  runs. The view is valid only for the duration of that invocation. A callback
-  may call `SetText` (which replaces the field's stored string) and still read
-  its argument afterwards: the argument remains the pre-edit snapshot. A
-  callback that keeps the text beyond its return must copy it into its own
-  storage.
-- `GestureDetector`: `SetChild` replaces the single child; the callbacks and
-  threshold do not mark the tree dirty.
-
-## Fluent options and `Build()` factories
-
-`Widget::Options` is a reusable value configuration. Every `With...` method is
-`const` and returns a modified copy; it never mutates the receiver. That makes
-a shared base style safe to reuse for several widgets.
+`Widget::Options` is a reusable value configuration; every `With...` method is `const` and returns a modified copy.
 
 ```cpp
-using Options = lume::Widget::Options;
-
-Options base = Options().WithPadding(12.0F).WithBackground(
-    lume::Color::FromRgba8(28, 31, 40));
-
+auto base = lume::Widget::Options().WithPadding(12.0F);
 auto title = lume::Text::Build(base.WithText("Settings").WithFontSize(22.0F));
-auto action = lume::Button::Build(base.WithLabel("Save").WithOnClick([] { /* ... */ }));
-auto root = lume::Column::Build(
-    Options().WithPadding(16.0F).WithChildren(lume::Children(title, action)));
+auto action = lume::Button::Build(base.WithLabel("Save").WithOnClick([] {}));
+auto root = lume::Column::Build(base.WithChildren(lume::Children(title, action)));
 ```
 
-`base` is unchanged after both calls and can be reused again. `WithChildren`
-sets the child list; `Children(...)` is a small helper that packs widgets into
-`std::vector<std::shared_ptr<Widget>>`. `Options::Build()` builds a plain
-`Widget` with base options and children; `Row::Build`, `Column::Build`,
-`Spacer::Build`, `Text::Build`, `Button::Build`, and `TextField::Build` return
-the concrete type.
-
-Options merge in a fixed order: the constructor runs first (so widget defaults
-such as a Button's height of 44 or a TextField's padding are applied), then
-`Apply(options)` sets base fields, then the factory applies widget-specific
-fields and attaches children. Unset options leave constructor defaults intact.
+`base` is unchanged. `WithChildren` takes a vector of `shared_ptr<Widget>`;
+`Children(...)` packs convertible arguments; reused options attach the **same
+child nodes**. `Options::Build()` builds a plain `Widget`; typed factories merge
+defaults, `Widget::Apply` (base fields), widget-specific fields, then children.
 
 ### Base options
 
-These fields are applied by `Widget::Apply` and therefore by every typed
-factory and by `Options::Build()`:
-
 | Option field | `With...` | Effect |
 | --- | --- | --- |
-| `width`, `height` | `WithWidth`, `WithHeight` | explicit dimensions |
-| `min_width`, `max_width` | `WithMinWidth`, `WithMaxWidth` | width bounds |
-| `min_height`, `max_height` | `WithMinHeight`, `WithMaxHeight` | height bounds |
-| `flex_grow`, `flex_shrink` | `WithFlexGrow`, `WithFlexShrink` | flex sizing |
-| `flex_basis` | `WithFlexBasis` | flex basis |
+| `key` | `WithKey` | sibling identity |
+| `width`, `height`, `min_width`, `max_width`, `min_height`, `max_height` | `WithWidth`, `WithHeight`, `WithMinWidth`, `WithMaxWidth`, `WithMinHeight`, `WithMaxHeight` | explicit size and bounds |
+| `flex_grow`, `flex_shrink`, `flex_basis` | `WithFlexGrow`, `WithFlexShrink`, `WithFlexBasis` | flex sizing |
 | `padding`, `margin` | `WithPadding`, `WithMargin` | uniform spacing |
-| `flex_direction`, `flex_wrap` | `WithFlexDirection`, `WithFlexWrap` | container axes |
-| `justify_content` | `WithJustifyContent` | main-axis alignment |
-| `align_items` | `WithAlignItems` | cross-axis alignment |
-| `align_self` | `WithAlignSelf` | per-widget alignment |
-| `visible` | `WithVisible` | layout and paint visibility |
-| `focusable` | `WithFocusable` | keyboard focus eligibility |
-| `background` | `WithBackground` | fill color |
-| `opacity` | `WithOpacity` | paint alpha, clamped to `[0, 1]` |
-| `on_click` | `WithOnClick` | click callback |
-| `children` | `WithChildren` | attached by `Build()` |
+| `flex_direction`, `flex_wrap`, `justify_content`, `align_items`, `align_self` | `WithFlexDirection`, `WithFlexWrap`, `WithJustifyContent`, `WithAlignItems`, `WithAlignSelf` | container axes, wrap, alignment |
+| `visible`, `focusable`, `clip_to_bounds`, `on_click` | `WithVisible`, `WithFocusable`, `WithClipToBounds`, `WithOnClick` | visibility, focus, paint clipping, click callback |
+| `background`, `opacity` | `WithBackground`, `WithOpacity` | fill; opacity clamped to `[0, 1]` |
+| `semantic_label`, `semantic_role`, `semantic_actions`, `semantic_flags` | `WithSemanticLabel`, `WithSemanticRole`, `WithSemanticActions`, `WithSemanticFlags` | accessibility metadata |
 
 ### Widget-specific options
 
-A factory ignores widget-specific fields its widget does not have. Base fields
+A factory ignores widget-specific fields its widget does not have; base fields
 always apply.
 
 | Option field | `Text` | `Button` | `TextField` | `Row`/`Column`/`Spacer` | `Options::Build()` |
 | --- | --- | --- | --- | --- | --- |
-| `text` | initial text | ignored | initial text | ignored | ignored |
-| `label` | ignored | label | ignored | ignored | ignored |
-| `placeholder` | ignored | ignored | placeholder | ignored | ignored |
-| `font_path` | font path | ignored | ignored | ignored | ignored |
+| `text`, `label`, `placeholder`, `font_path` | `text`, `font_path` | `label` | `text`, `placeholder` | ignored | ignored |
 | `font_size` | measure and paint | paint | paint and caret | ignored | ignored |
-| `text_color` | text color | text color | ignored | ignored | ignored |
-| `corner_radius` | ignored | corner radius | ignored | ignored | ignored |
+| `text_color`, `corner_radius` | text color | text color, corner radius | ignored | ignored | ignored |
 | `on_changed`, `on_submit` | ignored | ignored | callbacks | ignored | ignored |
-| `clip_to_bounds` | clip own paint (opt-in) | clip own paint and children (default on) | clip own paint (opt-in) | clip own paint (opt-in) | applies to the built widget |
-| `children` | rejected (leaf) | attached | attached | attached | attached |
 
-`Text` is a measured layout leaf, so attaching a child through `WithChildren`
-is rejected (the same rule as `AddChild`). `TextField::Build` sets the
-constructor placeholder and font size, then applies base options, initial text,
-callbacks, and children.
-
-`WithChildren` takes a vector, and `Children(...)` only accepts arguments
-convertible to `std::shared_ptr<Widget>`. Options hold `shared_ptr`s, so an
-`Options` value can be reused but its configured children are the same nodes.
+`TextField::Build` sets the constructor placeholder and font size, applies base
+options, then initial text, callbacks, and children. That initial text is the
+field's **configured text** for keyed retention: a rebuilt field keeps its
+current text/cursor unless the rebuilt configuration asks for different text.
 
 ## WidgetTree, focus, and pointer routing
 
-`WidgetTree` is the production input and lifecycle path. `Application` owns one
-and mounts the root passed to `Run(root)`. Tests and embedding code can also
-create a `WidgetTree`, mount a root, lay it out, and dispatch events directly.
+`Application` owns one `WidgetTree` and mounts the root passed to `Run(root)`.
+Tests and embedders mount a root, lay it out, and dispatch events directly:
+`tree.Mount(root); root->Layout(width, height); tree.DispatchPointer(event);`.
 
-```cpp
-lume::WidgetTree tree;
-tree.Mount(root);
-root->Layout(640.0F, 360.0F);
+| API | Contract |
+| --- | --- |
+| `Mount(root)`, `Unmount()`, `Root()`, `IsMounted()` | Adopt or detach the root subtree, repair `Parent()` links, and clear focus, hover, click targets, capture, and pending builds. `Unmount` keeps parent links inside the detached subtree. |
+| `DispatchPointer(event)`, `DispatchKey(event)` | Production routing; return whether a widget handled the event. |
+| `Build()`, `MarkNeedsBuild(widget)`, `PendingBuilds()` | One bounded rebuild pass (see [State layer](#state-layer)); schedule a mounted widget; queued rebuild count. |
+| `RequestFocus`, `ClearFocus`, `Focused`, `IsFocused`, `SetClickTarget`, `ClickTarget`, `PointerCapture` | Focus and per-pointer routing. `RequestFocus` ignores null, non-focusable, and foreign widgets; no-argument click/capture forms address pointer 0. |
+| `Hovered()`, `Semantics()`, `Generation()` | Hovered widget for the uncaptured mouse; accessibility snapshot; per-tree paint generation. |
+| `OwnerThread()`, `IsOwnerThread()`, `ThreadViolations()` | UI-thread ownership and cumulative wrong-thread call count. |
 
-lume::PointerEvent down;
-down.action = lume::PointerAction::kDown;
-down.button = lume::PointerButton::kLeft;
-down.x = 20.0F;
-down.y = 20.0F;
-(void)tree.DispatchPointer(down);
-```
+### Pointer routing
 
-Main methods:
+1. **Down:** cancel the same-id in-flight gesture (delivering
+   `OnPointerCancel(event)` up its captured chain), then hit-test the root.
+   Hit testing skips invisible, out-of-bounds, and `HitTestSelf() == false`
+   widgets (for example a callback-less `Button`); children stay eligible, and no
+   hit leaves the event unhandled. Otherwise the hit widget becomes **that
+   pointer's capture**, the nearest `HasOnClick()` widget in the pinned
+   target-to-root chain becomes **that pointer's click target**, and the down
+   bubbles until handled.
+2. **Move and up:** delivered to that pointer's captured target and bubbled
+   through the pinned chain. On up, that pointer's click target and capture are
+   cleared, then `OnPointerCancel(const PointerEvent&)` runs on the chain after
+   the up handlers. A detach or hide cancels the gesture first; no up reaches
+   stale state.
+3. **Clicks:** `Widget::OnPointerEvent` tracks one press per widget (ignoring a second
+   pointer), sets pressed state and requests focus on down when focusable, and on up
+   invokes `on_click` only when the press started here, this widget is that pointer's
+   click target, and the point is inside `Bounds()`. The callback is snapshotted.
+4. **Hover:** an uncaptured mouse (`pointer_id` 0) move updates `Hovered()`;
+   `OnHoverEvent` is a no-op by default. On a target change the old target
+   receives `OnHoverEvent(false)` and the new hit target `OnHoverEvent(true)`.
+   Captured moves and non-zero pointers never hover. Hide/detach/destroy/unmount
+   clears hover and delivers leave while alive; the move is handled only if a
+   handler advanced the generation.
+5. **Coalescing and keyboard:** `Application` coalesces consecutive same-pointer
+   moves per event drain; another pointer's move, down/up, key, or resize flushes
+   the pending move first. Key events go only to the focused widget.
 
-- `Mount(root)` / `Unmount()`: adopt or detach the root subtree, repair
-  constructor-built `Parent()` links, and clear focus, click target, capture,
-  and pending builds. `Unmount` keeps internal parent links inside the detached
-  subtree but leaves the widgets unmounted.
-- `DispatchPointer(event)` / `DispatchKey(event)`: production routing.
-- `Build()`: run one scheduled rebuild pass; `MarkNeedsBuild(widget)` schedules
-  a mounted widget; `PendingBuilds()` reports queued rebuilds.
-- `RequestFocus`, `ClearFocus`, `Focused`, `IsFocused`, `SetClickTarget`,
-  `ClickTarget`, `PointerCapture`: per-tree routing state.
-
-Pointer routing:
-
-1. **Down:** any gesture still in flight for the same pointer id is cancelled. The
-   root hit-tests the event position (invisible widgets and positions outside
-   bounds are skipped; widgets whose `HitTestSelf()` returns false, such as a
-   callback-less `Button`, are skipped too while their children remain eligible).
-   If nothing is hit, the event is unhandled. Otherwise the hit widget becomes
-   that pointer's captured target. The tree builds the ancestor chain from the
-   hit target to the root and selects the nearest widget in that chain (starting
-   at the hit target) with a click callback as the click target. The event
-   bubbles from the hit target upward until a widget returns `true`.
-2. **Move/up:** delivered to the pointer's captured target and bubbled through
-   its pinned ancestor chain. On up, that pointer's click target and capture are
-   cleared and `OnPointerCancel(const PointerEvent&)` is called on the chain
-   after the up handlers run. If a callback already removed or hid the subtree,
-   the gesture is aborted and the up is not delivered to stale state.
-3. The full chain is pinned with `shared_ptr` before callbacks run, so a
-   callback may remove the target or an ancestor and bubbling still completes
-   safely.
-
-`PointerEvent::pointer_id` identifies the pointer (`0` is the mouse; platform
-adapters currently emit 0 only). `WidgetTree` keeps capture and click target per
-id: `PointerCapture(id)` / `ClickTarget(id)`, while the no-argument forms are the
-legacy mouse views. A pointer-aware `OnPointerCancel(const PointerEvent&)` hook
-defaults to forwarding to the legacy no-argument form.
-
-Hover: an uncaptured mouse move hit-tests the root and updates
-`WidgetTree::Hovered()`. On a hit-target change, the old target receives
-`OnHoverEvent(false)` and the new target `OnHoverEvent(true)` (hit target only).
-Hiding/detaching/destroying/unmounting the hovered subtree clears hover. A
-`Button` with `on_click` reports `IsHovered()` and paints a small hover lift
-(`SetOnHover` receives the transitions); a callback-less Button never hovers and
-remains hit-test transparent. A hover change reports the move as handled only
-when a hover handler advanced the scene generation, so a static tree still
-skips the frame.
-
-`Widget::OnPointerEvent` sets pressed state on down and requests focus when the
-widget is focusable. On up it invokes `on_click` only when the widget is the
-tree's click target (the nearest click target in the chain), the press started
-on it, and the pointer is still inside its bounds. A `Button` with an `on_click`
-callback consumes down/up and toggles its pressed visual state; a callback-less
-`Button` is transparent to hit testing. `TextField` consumes down/up and
-requests focus; `GestureDetector` handles tap and drag through the same routing.
-
-Keyboard routing: key events go only to the tree's focused widget. A widget
-becomes focusable with `SetFocusable(true)` and requests focus with
-`RequestFocus()`. `ReleaseFocus` clears only that widget's focus; `ClearFocus`
-clears the tree's focus. Hiding, detaching, or destroying a subtree clears
-focus, click target, and pointer capture that point into it. State remains
-mounted when a subtree is only hidden (`SetVisible(false)`); it is disposed when
-the subtree is detached or the tree is unmounted.
-
-`WidgetTree` state is per tree. Multiple trees in one process do not share
-focus, hover, or capture. Pointer capture ends when the gesture completes, when
-a new down for that pointer starts, when the captured subtree is detached,
-hidden, or destroyed, or when the tree is unmounted.
-
-### TextField selection, IME preedit, and scrolling
-
-`TextField` is single-line and uses UTF-8 byte offsets at code-point boundaries.
-`GetSelection()` returns an ordered `TextSelection{start,end}`; `Cursor()` is the
-moving end and `SelectionAnchor()` the fixed end. `SelectAll()`,
-`ClearSelection()`, and `SetSelection(start,end)` (clamps, snaps down, normalizes)
-are programmatic entry points. Shift+Left/Right extends from the anchor,
-Ctrl+A selects all, typing or IME commit replaces a selection, and
-Backspace/Delete remove it. A mouse press places the caret at the nearest
-boundary; a captured drag moves the focus end from that anchor.
-
-**Preedit:** `SetPreedit(text)` paints an in-progress composition inline at the
-caret without changing `Text()`; `CommitPreedit()` inserts it (replacing a
-selection), advances the caret, clears preedit, and fires `on_changed` once;
-`ClearPreedit()` cancels without notifying. `KeyEvent` actions `kPreedit` /
-`kCommit` with `KeyEvent::text` drive the same state; Win32 maps
-`WM_IME_COMPOSITION` (GCS_COMPSTR/GCS_RESULTSTR) and `WM_IME_ENDCOMPOSITION`.
-X11 XIM and macOS marked text are not wired yet.
-
-**Horizontal scrolling:** selection, text, preedit, and caret paint inside
-`Save` / `ClipRect(ContentBounds())` / `Restore` and shift by `-ScrollOffset()`.
-The offset follows the caret and is clamped to the text width; `CaretX()`,
-`CursorAtX(x)`, `ContentBounds()`, and `ScrollOffset()` are exposed. There is no
-multi-line paint, Home/End, word motion, clipboard, or undo/redo yet.
-
-### Accessibility semantics (foundations)
-
-`lume.widget` exports `SemanticRole` (`kNone`, `kGeneric`, `kButton`, `kText`,
-`kTextField`, `kGroup`), `SemanticAction` (`kTap`, `kFocus`, `kSetText`, `kHover`,
-`kDrag`), `SemanticFlag` (`kFocusable`, `kFocused`, `kDisabled`, `kSelected`,
-`kChecked`, `kHovered`), `SemanticNode`, and `SemanticSnapshot`. Configure with
-`SetSemanticLabel/Role/Actions/Flags` or the matching `Options` fields; semantics
-never affects layout, hit testing, or paint. Stock widgets provide defaults
-(Text content, Button label/tap/disabled, TextField placeholder/value/actions,
-GestureDetector tap/drag). `WidgetTree::Semantics()` returns a flat pre-order
-snapshot of the mounted visible tree with role, label, value, hint, bounds,
-actions, flags, widget identity, and child indices. The OS screen-reader bridge
-(UIA/AT-SPI/NSAccessibility), action dispatch, and native tree sync are not
-implemented yet.
+Per-pointer state is keyed by `PointerEvent::pointer_id`. **0 is the mouse**;
+platform adapters currently emit 0 only, while tests and embedders may use
+distinct ids. Capture ends on up, a new down, detach/hide/destroy of the
+captured subtree, or unmount. `OnPointerCancel(const PointerEvent&)` defaults to
+forwarding to the legacy `OnPointerCancel()` unless the tracked press belongs to
+another pointer; `Button`, `TextField`, and `GestureDetector` ignore cancels for
+pointers they do not track.
 
 ## State layer
 
-`StatefulWidget` owns a `State` object and rebuilds when the State calls
-`SetState`. `BuildableWidget` can build one child (`BuildWidget`/`Build`) or a
-list (`BuildWidgets`/`BuildChildren`). Each build is reconciled against retained
-children: widgets are the retained elements, and a rebuilt child with the same
-runtime type and `Key` reuses the retained widget, its State, and its children.
+`StatefulWidget` owns a `State<W>` and rebuilds on `SetState`; `StatelessWidget`
+has no State. Both derive from `BuildableWidget`, which owns and reconciles built children.
 
-```cpp
-class Counter;
+| Type | Single child entry | List entry |
+| --- | --- | --- |
+| `State<W>` (`StatefulWidget`) | `Build()` | `BuildChildren()` |
+| `StatelessWidget` | `Build()` | `BuildChildren()` |
+| `BuildableWidget` subclass | `BuildWidget()` | `BuildWidgets()` |
 
-class CounterState : public lume::State<Counter> {
- public:
-  void InitState() override { count_ = 0; }
+The list entry takes precedence; defaults wrap the single entry. A `State<W>`
+subclass overrides `Build()`/`BuildChildren()` and calls `SetState()` after
+mutating fields; its `StatefulWidget` returns it from `CreateState()`.
 
-  auto Build() -> std::shared_ptr<lume::Widget> override {
-    return lume::Text::Build(
-        lume::Widget::Options().WithText(std::to_string(count_)));
-  }
-
-  void Increment() {
-    ++count_;
-    SetState();
-  }
-
- private:
-  int count_ = 0;
-};
-
-class Counter : public lume::StatefulWidget {
- public:
-  auto CreateState() -> std::unique_ptr<lume::StateBase> override {
-    return std::make_unique<CounterState>();
-  }
-
-  void Increment() {
-    if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
-      state->Increment();
-    }
-  }
-};
-```
-
-Lifecycle and rules:
-
-- **Mount:** `CreateState()` runs at mount, after shared ownership exists.
-  The widget attaches the State to itself and its tree, calls `InitState()`,
-  then builds once. `StatefulWidget` and `StatelessWidget` derive from
-  `BuildableWidget`, which owns its built child or children.
-- **SetState:** marks the owning widget for rebuild. Multiple `SetState` calls
-  before a build pass coalesce into one rebuild. `SetState` before mount or
-  after unmount is a no-op, as is a State detached from its tree. A `SetState`
-  during `Build` is deferred to the next pass instead of recursing.
-- **Build pass:** `WidgetTree::Build()` runs scheduled rebuilds. `Application`
-  runs it every loop tick before sampling the scene generation. The rebuilt
-  children are reconciled by runtime type and `Key`: same type+key reuses the
-  retained child/State and refreshes configuration through `UpdateFrom()`;
-  keyed children can reorder; removed children unmount; new children mount.
-  Duplicate sibling keys throw `std::invalid_argument` before mutation, and a
-  failed build leaves the old children intact and re-queues the widget.
-- **Unmount:** `Dispose()` runs, the State is destroyed, and the built child is
-  removed. Reattaching the same widget creates a fresh State and runs
-  `InitState()` again. `State::SetState` after unmount is a no-op.
-- **Ownership:** the widget, not the State, owns the tree node. A State holds
-  only a non-owning owner pointer; the widget holds `std::unique_ptr<StateBase>`.
-  `StateObject()` returns null before mount.
+- **Mount:** `CreateState()` runs after shared ownership exists; the widget
+  attaches the State, calls `InitState()`, then builds once. `StateObject()` (null
+  before mount) exposes commands; `State<W>::Widget()` returns the owning widget.
+- **`SetState`:** marks the owning widget for rebuild; calls before a pass
+  coalesce. It is a no-op before mount, after unmount, or when detached. A
+  `SetState` during `Build` is deferred to the next pass.
+- **Build pass:** `WidgetTree::Build()` runs queued rebuilds and returns the
+  count; `Application` runs it each tick before sampling the generation. One pass
+  runs **at most 1024 builds**; the rest stay queued.
+- **Unmount:** `Dispose()` runs, built children detach, and the State is
+  destroyed. Reattaching the widget creates a **fresh State** with `InitState()`.
+- **Ownership:** the widget holds `std::unique_ptr<StateBase>` and owns the tree
+  node; the State holds only a non-owning owner pointer. `StatelessWidget` builds
+  on mount and `MarkNeedsBuild()`; `BuildableWidget` exposes `BuiltChild()`,
+  `BuiltChildren()`, and `MarkNeedsBuild()`.
 
 ### Keys, multi-child builds, and retained children
 
-Use `Options::WithKey(Key("row-3"))` (or `SetKey`) to give a rebuilt child a
-stable identity. Keys are a string or a 64-bit integer; integer and string
-domains are distinct. For a list, return children from `BuildChildren()` (State)
-or `BuildWidgets()` (widget) instead of a single `Build()`; keyed reorders and
-insertions preserve State, TextField text/cursor, focus, and animations.
+`Key` gives a rebuilt child a stable sibling identity. Use
+`Options::WithKey(Key("row-3"))`, `WithKey("row-3")` / `WithKey(3)`,
+`Key::FromIndex(index)`, or `SetKey`. Keys compare by value; **string and integer
+domains are distinct**, and a key only needs to be unique among one parent's
+children. Keyed reorders and insertions preserve State, `TextField` text/cursor,
+focus, and animations.
 
 ```cpp
 auto BuildChildren() -> std::vector<std::shared_ptr<lume::Widget>> override {
-  return {
-      lume::TextField::Build(lume::Widget::Options().WithKey(Key("name"))),
-      lume::Button::Build(lume::Widget::Options().WithKey(Key("save")).WithLabel("Save")),
-  };
+  return {lume::TextField::Build(lume::Widget::Options().WithKey(lume::Key("name"))),
+          lume::Button::Build(
+              lume::Widget::Options().WithKey(lume::Key("save")).WithLabel("Save"))};
 }
 ```
 
-Unkeyed children match by position first and then by the first unmatched
-same-type sibling, so sibling insertion/removal around a stateful child keeps
-it; a type change at a position remounts. Retaining the same node in a State
-still works and is not required for matching children.
+`ReconcileChildren(desired)` accepts fresh widgets or existing children for
+reordering; null, self, ancestor, foreign-parent, and duplicate-pointer entries are ignored.
 
-The built child is still available through `BuiltChild()` (first child) and
-`BuiltChildren()`. `Text`, `Button`, `TextField`, and `GestureDetector`
-implement `UpdateFrom` so a reused shell refreshes its configuration.
+| Child | Match rule |
+| --- | --- |
+| Keyed | Reuse the retained child with the **same runtime type and equal key**; it may move. Keyed and unkeyed children never match. |
+| Unkeyed | Prefer the same position if it holds an unmatched unkeyed child of the same type; otherwise take the first unmatched unkeyed same-type sibling. |
+| No match | The fresh child mounts; an unmatched old child unmounts, disposing its State and clearing routing. |
 
-Retaining the same node in a parent State still works without keys:
+Reuse keeps the retained object: `UpdateFrom()` copies base and widget-specific
+configuration through setters, so equal values stay clean. Plain container shells
+adopt and reconcile children; `BuildableWidget` keeps its own. `Text`, `Button`,
+`TextField`, and `GestureDetector` implement `UpdateFrom`; a retained `TextField`
+keeps text/cursor unless its configured initial text changed. Returning the
+**same node** from `Build()`/`SetBuiltChild()` keeps it mounted.
 
-```cpp
-class Panel;
+**Duplicate sibling keys throw `std::invalid_argument`** before the tree is
+modified, in the desired list or among existing children; `AddChild` and `SetKey`
+enforce the same rule. A throwing Build propagates out of `WidgetTree::Build`;
+old children stay intact and the widget is re-queued.
 
-class PanelState : public lume::State<Panel> {
- public:
-  auto Build() -> std::shared_ptr<lume::Widget> override {
-    if (counter_ == nullptr) {
-      counter_ = std::make_shared<Counter>();
-    }
-    return counter_;
-  }
+## TextField selection, IME preedit, and scrolling
 
- private:
-  std::shared_ptr<Counter> counter_;
-};
-```
+`TextField` is single-line; selection offsets are **UTF-8 byte offsets** in
+`[start, end)` at code-point boundaries. `GetSelection()` returns an ordered
+`TextSelection{start, end}`; `Cursor()` is the moving focus end and
+`SelectionAnchor()` the fixed end. `SelectAll()`, `ClearSelection()` (collapses
+at the caret), and `SetSelection(start, end)` (clamp, snap down to code points,
+normalize, clear preedit) are programmatic entry points; selection dirties paint.
 
-Returning the same node is accepted by `SetBuiltChild`; it does not remount the
-child and its State survives. Retaining a child only preserves state while both
-the parent State and the child node stay alive; unmounting the parent still
-disposes the whole subtree.
+- **Keys:** Shift+Left/Right extends from the anchor; plain Left/Right collapses
+  to the selection edge; **Ctrl+A** selects all. Typing, IME commit, and
+  Backspace/Delete replace or remove a selection, else insert or delete one code
+  point. **Enter** invokes `on_submit`; **Escape** calls `ReleaseFocus()`. No
+  Home/End, word motion, clipboard, undo/redo, or multi-line editing yet.
+- **Mouse:** a press places the caret at the nearest boundary, anchors a new
+  selection, and requests focus; a **captured drag** moves the focus end from it,
+  clamping even outside the field. One field tracks one drag; another pointer's
+  down is consumed without disturbing it; up is consumed even outside.
+- `on_changed` / `on_submit` receive a `std::string_view` into an **owned
+  snapshot** taken before the call, valid only for that invocation; copy it to
+  keep it. A callback may call `SetText` and still read its argument. `SetText`
+  always invokes `on_changed`, moves the caret/selection to the end, and clears
+  preedit; layout dirties only if text changed, else paint only if caret,
+  selection, or preedit changed.
 
-`StatelessWidget` has no State object; `Build()` runs on mount and after
-`MarkNeedsBuild`/`SetState` from a parent. `BuildableWidget` exposes
-`BuiltChild()` and `MarkNeedsBuild()`. `StatefulWidget::StateObject()` is a
-protected accessor for subclasses that expose imperative commands.
+**IME preedit:** `SetPreedit(text)` paints a composition inline at the caret in
+the accent color with an underline without changing `Text()`; `Preedit()` reads
+it. `CommitPreedit()` inserts it at the selection (replacing it), advances the
+caret, clears preedit, dirties layout, and fires `on_changed` once.
+`ClearPreedit()` cancels without notifying. `KeyEvent` `kPreedit` / `kCommit`
+with `KeyEvent::text` drive the same state (a non-empty `kCommit` sets then
+commits it). Win32 maps `WM_IME_COMPOSITION` (`GCS_COMPSTR`/`GCS_RESULTSTR`) and
+`WM_IME_ENDCOMPOSITION`; **X11 XIM and macOS marked text are not wired yet.**
+
+**Horizontal scrolling:** text, selection, preedit, and caret paint inside
+`Save` / `ClipRect(ContentBounds())` / `Restore` and shift by `-ScrollOffset()`;
+the offset follows the caret and clamps to `[0, max(0, ContentWidth() - visible)]`.
+`ContentBounds()` is the inner text area; `ScrollOffset()`, `CaretX()` (absolute
+caret x), and `CursorAtX(x)` (nearest boundary for a widget-space x) read it.
+
+## Accessibility semantics
+
+`SemanticRole` is one of `kNone`, `kGeneric`, `kButton`, `kText`, `kTextField`,
+`kGroup`. `SemanticAction` (bitmask, `HasSemanticAction`): `kTap`, `kFocus`,
+`kSetText`, `kHover`, `kDrag`. `SemanticFlag` (bitmask, `HasSemanticFlag`):
+`kFocusable`, `kFocused`, `kDisabled`, `kSelected`, `kChecked`, `kHovered`.
+
+Configure with `SetSemanticLabel`, `SetSemanticRole`, `SetSemanticActions`, and
+`SetSemanticFlags` (or matching `Options`). Semantics are **pull-only**: setters
+never dirty; semantics never affects layout, hit testing, or paint. An empty
+label falls back to the natural label. Actions merge with derived defaults
+(`kTap` if clickable, `kFocus` if focusable); flags merge with tree-derived
+`kFocusable`, `kFocused`, `kHovered` plus widget-supplied `kSelected`, `kChecked`,
+`kDisabled`. **`kNone` excludes the widget and its subtree.**
+
+Stock defaults: `Text` (`kText`, content), `Button` (`kButton`, label, `kTap`
+when enabled, `kDisabled` without `on_click`), `TextField` (`kTextField`,
+placeholder label/hint, text value, `kTap`/`kSetText` plus focus),
+`GestureDetector` (`kTap` if `on_tap`, `kDrag` if any drag callback).
+
+`WidgetTree::Semantics()` returns a **flat pre-order snapshot** of the mounted
+visible tree: per node role, label, value, hint, bounds, actions, flags, a
+non-owning `widget`, and child indices into `SemanticsSnapshot::nodes` (`Empty()`,
+`Find(widget)`). A foreign-thread call returns an empty snapshot and counts a
+violation. The OS screen-reader bridge (UIA/AT-SPI/NSAccessibility), action
+dispatch, and native tree sync are **not implemented**.
 
 ## Text and fonts
 
-`Text` asks `FontMetrics` (FreeType, `lume.text`) for glyph advances, kerning,
-line height, and ascent. v0.1 text is single-line: `Measure` reports natural
-metrics and paint draws one line; wrapping and multi-line paint are planned.
+`FontMetrics` (FreeType, `lume.text`) does CPU-side single-line measurement and
+returns `TextMetrics{width, height, ascent}` in logical DIPs (`TopTextBaseline`
+and `CenteredTextBaseline` are shared helpers). Measurement **mirrors the
+embedder's Tgfx model**: one glyph advance per code point, **no kerning or
+ligature substitution**, half the font size for unmapped code points, and the
+requested float size. Wrapping and multi-line paint are planned.
 
-A `Text` can select a font at construction or later:
+- An empty path selects the window's default face (`Button`/`TextField` use it;
+  only `Text` exposes `SetFontPath`/`WithFontPath` and `font_path`). An explicit
+  path loads on demand and **never changes the default face**; failures fall back
+  to the default face or deterministic metrics. `Application::Run` loads
+  `Config::font_path` once and logs a warning if no face loads.
+- `FontMetrics` metrics cache: **4096 entries, 128 KiB key bytes, 4096 text bytes
+  per entry**; two-generation probation/protected with a small ghost history;
+  incremental eviction keeps hot entries; oversized runs bypass it.
+- Embedder caches: one **typeface per requested path, including failures**;
+  shaped blobs keyed by resolved typeface key, size, and text, bounded to
+  **256 entries, 128 KiB key bytes, 4096 text bytes per run**, with two-generation
+  eviction; long runs are shaped but not retained. Both clear on window close.
 
-```cpp
-auto title = std::make_shared<lume::Text>("Hello", 24.0F, color,
-                                          "assets/Inter.ttf");
-title->SetFontPath("assets/Other.ttf");
-
-auto caption = lume::Text::Build(lume::Widget::Options()
-                                     .WithText("Caption")
-                                     .WithFontSize(14.0F)
-                                     .WithFontPath("assets/Inter.ttf"));
-```
-
-Font selection rules:
-
-- An empty path selects the window's default face. `Button` and `TextField` use
-  the default face; only `Text` exposes `SetFontPath`/`WithFontPath`.
-- `FontMetrics` caches faces per path and metrics per `(face, pixel size,
-  text)`. An explicit path is loaded and cached on demand and never changes the
-  default face. A path that fails to load is remembered and falls back to the
-  default face, or to deterministic fallback metrics when no default exists.
-- The metrics cache is bounded (4096 entries, 128 KiB of key bytes, 4096 text
-  bytes per entry); overflow evicts older entries incrementally (two-generation
-  probation/protected with a small ghost history), so hot entries survive a
-  rotating extra label. The embedder caches one typeface per
-  path (including failures) and shaped text blobs keyed by resolved typeface
-  key, pixel size, and text (256 entries, 128 KiB of key bytes, 4096 text bytes
-  per run) with the same bounded incremental eviction. Long runs are shaped but
-  not retained.
-- Font sizes are physical pixels. A valid size is finite and within
-  `[1, 4096]`; invalid sizes use deterministic fallback metrics in layout and
-  are skipped by the embedder when drawing; they are not cached.
-- `SetFontSize` is available on all three text-bearing widgets, with different
-  layout effects: on `Text` it changes measurement and layout; on `Button` and
-  `TextField` the painted label/caret changes but the layout height is fixed, so
-  it invalidates paint only (`TextField` also resets its caret width cache).
-  Setting the same size is a no-op on all three.
-- `Application::Run` loads `Config::font_path` once before mounting the root.
-  If no face loads, it logs a warning and layout continues with fallback
-  metrics.
+Font sizes are **logical DIPs**; valid sizes are finite and within `[1, 4096]`.
+Invalid sizes use deterministic fallback metrics in layout, are skipped by the
+embedder, and are not cached. `SetFontSize` dirties layout on `Text`; on
+`Button`/`TextField` the fixed height makes it paint-only (`TextField` resets its
+caret cache). Re-setting the same size is a no-op. See
+[architecture.md](architecture.md#13-text-and-fonts).
 
 ## Dirty semantics
 
-Every paint-affecting mutation advances `GlobalSceneGeneration()`. The
-application compares the generation with the last painted frame (after the build
-pass) and skips painting when nothing changed; see
-[architecture.md](architecture.md) section 7.
+On a mounted widget, every paint-affecting mutation advances its tree's
+`Generation()`; `GlobalSceneGeneration()` is a **thread-local compatibility
+epoch** bumped with it. `Application` skips paint when the generation after
+`WidgetTree::Build()` is unchanged and no frame, animation, or coroutine
+requested one (see [architecture.md](architecture.md#7-frame-pipeline)). Setters
+are idempotent: equal values do not dirty; style NaNs compare equal; `SetOpacity`
+and `SetCornerRadius` compare after clamping; `SetAlignSelf` always applies on
+its first call because Taitank's `FLEX_ALIGN_AUTO` default is not exposed.
 
-Setters are idempotent: writing a value equal to the cached value is a no-op
-and does not dirty layout, paint, or the scene generation. "Equal" for style
-floats treats two NaNs as equal (auto dimensions and flex basis), so re-setting
-`auto` is also a no-op. `SetOpacity` compares after clamping to `[0, 1]`;
-`SetCornerRadius` compares after clamping to non-negative. One exception is
-`SetAlignSelf`: Taitank's default is `FLEX_ALIGN_AUTO`, which Lume does not
-expose, so the first explicit call always applies; later calls compare normally.
-
-| Mutation | Equal value | Changed value |
+| Mutation | Equal or no change | Changed |
 | --- | --- | --- |
-| Base style setters | no-op | Taitank style update + layout dirty |
-| `SetBackground` | no-op | paint dirty |
-| `SetOpacity` | no-op | paint dirty (clamped) |
-| `SetVisible` | no-op | layout dirty; hiding clears subtree routing state |
-| `SetFocusable` | no-op | no dirty; disabling releases focus (paint if focused) |
-| `SetOnClick` | replaces callback | no dirty |
+| Base style setters | no-op | Taitank update and layout dirty |
+| `SetBackground`, `SetOpacity`, `SetClipToBounds` | no-op | paint dirty (opacity clamped) |
+| `SetVisible`, `SetFocusable` | no-op | layout dirty (hiding clears routing, keeps State); `SetFocusable` dirties only when disabling releases focus |
+| `SetOnClick`, `SetOnHover`, `SetOnChanged`, `SetOnSubmit`, `GestureDetector` callback/threshold setters | replaces callback or value | no dirty |
+| `SetKey`, semantic setters | replaces metadata | no dirty (duplicate keys throw) |
 | `RequestFocus`, `ReleaseFocus`, `ClearFocus` | no-op | paint dirty when focus changes |
-| `AddChild` / `RemoveChild` | duplicate/no-op | layout dirty; removal clears routing, unmounts |
-| `Text::SetText` / `SetFontPath` / `SetFontSize` | no-op | layout dirty |
-| `Text::SetColor` | no-op | paint dirty |
-| `Button::SetLabel` | no-op | layout dirty |
-| `Button::SetTextColor` / `SetCornerRadius` / `SetFontSize` | no-op | paint dirty |
-| `SetClipToBounds` | no-op | paint dirty |
-| `TextField::SetPlaceholder` | no-op | layout dirty |
-| `TextField::SetFontSize` | no-op | paint dirty + caret cache reset |
-| `TextField::SetText` | calls `on_changed` | layout dirty if changed; paint if caret moved |
-| `TextField::SetOnChanged` / `SetOnSubmit` | replaces callback | no dirty |
+| `AddChild`, `RemoveChild` | ignored or absent | layout dirty; removal clears routing and unmounts |
+| `Text::SetText`/`SetFontPath`/`SetFontSize`; `SetColor` | no-op | layout dirty; `SetColor` paint dirty |
+| `Button::SetLabel`; `SetTextColor`/`SetCornerRadius`/`SetFontSize` | no-op | layout dirty; paint dirty |
+| `TextField::SetPlaceholder`, `SetFontSize` | no-op | layout dirty; paint dirty and caret cache reset |
+| `TextField::SetText` | always calls `on_changed` | layout if text changed; else paint if caret, selection, or preedit changed |
+| `TextField::SetSelection`, `SelectAll`, `ClearSelection`, `SetPreedit`, `ClearPreedit` | no-op | paint dirty |
+| `TextField::CommitPreedit` | empty preedit: no-op | layout dirty and `on_changed` once |
 
-`TextField::SetText` is the deliberate exception to "equal value is a no-op": it
-always notifies `on_changed`, preserving programmatic-change callback semantics.
-It still avoids unnecessary dirty marks when neither text nor caret changed.
-
-Layout and paint:
-
-- A layout-affecting change sets the widget's layout dirty flag, marks its
-  Taitank node dirty, advances the scene generation, and propagates through
-  `ParentRaw()` to the root. `Widget::Layout` takes an O(1) fast path when the
-  tree is clean and the viewport is unchanged. After a dirty change, the root
-  runs Taitank; clean subtrees stay cached, but the bounds refresh walks the
-  widget tree. See the leaf-dirty budget in [architecture.md](architecture.md).
-- `PaintTree` skips invisible widgets and widgets outside the viewport, then
-  paints the widget and recurses into children. A widget with
-  `SetClipToBounds(true)` brackets its paint and descendants with `Save` /
-  `ClipRect(Bounds())` / `Restore`; nested clips intersect and subtrees wholly
-  outside an inherited clip are skipped. Clipping is paint-only (no layout or
-  hit-test effect), opt-in, and off by default; `Button` enables it by default.
-  A fully transparent background
-  emits no command; opacity below 1 scales the recorded color alpha. A pressed
-  `Button` and a focused `TextField` bump the scene generation so their visual
-  states repaint.
-- Hiding a subtree (`SetVisible(false)`) cancels focus, click target, and
-  pointer capture inside it but does not unmount its State. Removing the subtree
-  or unmounting the tree does unmount it and dispose State.
-- `Application`'s `FrameGovernor` paints on the first frame, on requested
-  frames (input, resize, explicit request), when an animation advanced, when a
-  coroutine resumed, or when the scene generation changed. The build pass runs
-  before the generation is sampled, so a `SetState` from the current tick is
-  visible immediately.
-
-## Layout
-
-`Application` sets the root widget to the viewport size and asks it to lay out
-before painting. In tests, call `root->Layout(width, height)` after mounting and
-before dispatching events. `Widget::Layout` runs Taitank from the root and
-refreshes absolute `Bounds()` rects for the whole tree. `LayoutNode` validates
-insertions: out-of-range indexes, measured parents, duplicates, and ancestor
-cycles are rejected, and `LayoutNode::InsertChild` returns `bool` so callers can
-detect failure.
-
-A row of equal-width cells can use `SetFlexBasis(0.0F)` on every child so
-Taitank distributes widths independently of the text content.
+- `MarkNeedsLayout` marks the Taitank node dirty, sets the layout flag, advances
+  the generation, and propagates through `ParentRaw()` to the root. A clean tree
+  with an unchanged viewport takes an **O(1) `Widget::Layout` fast path**;
+  otherwise Taitank runs from the root and `UpdateBounds` skips clean subtrees
+  (`LastLayoutStats()` reports `visited` and `skipped_subtrees`).
+  `LayoutNode::InsertChild` returns `bool` and rejects out-of-range indexes,
+  measured parents, duplicates, and cycles; see
+  [architecture.md](architecture.md#11-layout).
+- `PaintTree` skips invisible and off-viewport widgets. `SetClipToBounds(true)`
+  brackets paint and descendants with `Save` / `ClipRect(Bounds())` / `Restore`;
+  nested clips intersect and fully clipped subtrees are skipped. A transparent
+  background emits no command; opacity scales alpha. Pressed `Button` and focused
+  `TextField` states dirty paint. `PaintContext` records a bounded `Frame` and
+  text arena; see [architecture.md](architecture.md#10-render-command-stream).
+- `Application`'s `FrameGovernor` paints on the first frame, requested frames
+  (input, resize, explicit request), animation advance, coroutine resume, or
+  generation change; `Application` sizes the root to the viewport before paint.
+  Hiding keeps State mounted; removing or unmounting disposes it. Tests call
+  `root->Layout(width, height)` after mounting; equal-width cells use `SetFlexBasis(0.0F)`.
 
 ## Coordinates and high-DPI displays
 
-Widget geometry, pointer coordinates as dispatched to widgets, and font sizes are
-expressed in **logical DIPs** (96 DPI units). `SetWidth`, `SetHeight`,
-`SetMinWidth`, `SetMaxWidth`, `SetMinHeight`, `SetMaxHeight`, `SetPadding`,
-`SetMargin`, `SetFlexBasis`, `font_size`, `Bounds()`, and hit testing all use the
-same logical space; application code does not apply its own scale factor.
+Widget geometry, dispatched pointer coordinates, and font sizes are **logical
+DIPs** (96 DPI units); style setters, `Bounds()`, hit testing, and `font_size` share it.
 
-The embedder owns the physical conversion. On Windows the process is per-monitor
-DPI aware v2: `Config::window_width/height` are logical sizes, Windows computes
-the scale from `GetDpiForWindow()/96`, sizes the physical client area
-accordingly (1280x720 logical at 150% is 1920x1080 physical), converts raw
-pointer coordinates back to logical DIPs, and handles `WM_DPICHANGED` (scale
-update, suggested rectangle, relayout, and repaint). `BeginFrame` applies the
-canvas scale so widget paint records and font sizes remain logical. X11 and the
-current macOS adapter report effective scale 1.0 (macOS Retina logical-point
-scaling is a follow-up). `Application::DpiScale()` exposes the current physical
-per-logical factor for telemetry or asset selection only.
+On Windows (per-monitor DPI aware v2), `Config::window_width/height` are logical
+and the scale comes from `GetDpiForWindow()/96`; 1280x720 at 150% opens a 1920x1080
+physical client area. Raw pointers convert to logical DIPs; `WM_DPICHANGED`
+updates scale, suggested rectangle, relayout, and repaint; `BeginFrame` scales the
+canvas so records stay logical. X11 and the current macOS adapter report **1.0**
+(Retina scaling is a follow-up). `Application::DpiScale()` is read-only telemetry
+or asset input.
 
-`tests/test_coordinate_units.cpp` covers the logical layout/hit-test space at
-scale 1.0, and `tests/test_dpi_scaling.cpp` covers 1.0/1.5/2.0 scaling through
-the fake-platform seam.
-
-## Painting
-
-Widgets paint into a `PaintContext`; the result is a `Frame` of flat render
-commands. The render thread replays those commands through the embedder. Text
-and font paths are copied into the frame's text arena while painting, so the
-frame owns the bytes for replay and the steady-state frame path does not copy
-strings per command. The command budget and text arena are bounded; commands or
-text past the limit are dropped and counted. See
-[architecture.md](architecture.md) section 10 for the current command set.
+`tests/test_coordinate_units.cpp` covers logical layout and hit testing at 1.0 and `tests/test_dpi_scaling.cpp` covers 1.0, 1.5, and 2.0 via the fake-platform seam (see [architecture.md](architecture.md#coordinate-units-and-dpi)).
 
 ## Subclassing and the registry
 
-```cpp
-class Badge : public lume::Widget {
- public:
-  explicit Badge(std::string text) {
-    SetPadding(8.0F);
-    SetBackground(lume::Color::FromRgba8(45, 52, 70));
-    label_ = std::make_shared<lume::Text>(std::move(text), 14.0F);
-    AddChild(label_);
-  }
+A widget subclass adds children in its constructor and may override `Paint`,
+`OnPointerEvent`, `OnKeyEvent`, `HitTestSelf`, `UpdateFrom`, `CollectSemantics`,
+or the mount hooks. Removing callbacks must snapshot the callback, pin with
+`weak_from_this().lock()`, and not touch members after the return;
+`OnMount`/`OnUnmount` must be idempotent.
 
- private:
-  std::shared_ptr<lume::Text> label_;
-};
-```
-
-A widget subclass adds children in its constructor and overrides `Paint`,
-`OnPointerEvent`, `OnKeyEvent`, or the lifecycle hooks as needed. Callbacks that
-can remove the widget must be safe under the pinning rules described above;
-`weak_from_this().lock()` is the pattern the built-in widgets use.
-
-Register a type when it must be created by name:
-
-```cpp
-lume::WidgetRegistry::Instance().Register(
-    "Badge", [] { return std::make_shared<Badge>("new"); });
-auto badge = lume::WidgetRegistry::Instance().Create("Badge");
-```
-
-`Create` uses heterogeneous lookup on the registry, so looking up a
-`std::string_view` does not allocate a temporary key. `Register` overwrites an
-existing factory; `RegisterIfAbsent` keeps the existing one.
-`RegisterDefaultWidgets()` registers `Widget`, `Row`, `Column`, `Text`,
-`Button`, `TextField`, and `Spacer` with `RegisterIfAbsent`.
+Register a creator with
+`WidgetRegistry::Instance().Register("Badge", [] { return std::make_shared<Badge>("new"); })`
+and create with `Create("Badge")`. `Create`/`Contains` use heterogeneous lookup
+(no temporary string). `Register` overwrites; `RegisterIfAbsent` keeps.
+`RegisterDefaultWidgets()` registers `Widget`, `Row`, `Column`, `Text`, `Button`,
+`TextField`, and `Spacer` via `RegisterIfAbsent`; `lume.widget.defaults`
+re-exports all widgets and declares it.
