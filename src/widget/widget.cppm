@@ -54,6 +54,111 @@ class WidgetTree;
 class BuildableWidget;
 class StatefulWidget;
 class StateBase;
+class Widget;
+
+// Accessibility semantics vocabulary. Lume has no OS screen-reader bridge yet:
+// widgets carry a role, label, value, hint, bounds, state flags, and supported
+// actions, and WidgetTree::Semantics() exposes a point-in-time snapshot of that
+// data for tests and for a future platform adapter. Semantics never affect
+// layout, hit testing, or paint.
+enum class SemanticRole : std::uint8_t {
+  // Excluded from the snapshot together with its descendants (decorative).
+  kNone,
+  kGeneric,
+  kButton,
+  kText,
+  kTextField,
+  kGroup,
+};
+
+// Actions a semantic node supports. Stock widgets derive these from their
+// configuration (a clickable Button supports kTap, a TextField supports
+// kTap/kFocus/kSetText); SetSemanticActions adds widget-specific ones.
+enum class SemanticAction : std::uint8_t {
+  kNone = 0,
+  kTap = 1U << 0U,
+  kFocus = 1U << 1U,
+  kSetText = 1U << 2U,
+  kHover = 1U << 3U,
+  kDrag = 1U << 4U,
+};
+
+[[nodiscard]] constexpr auto operator|(SemanticAction left, SemanticAction right)
+    -> SemanticAction {
+  return static_cast<SemanticAction>(static_cast<std::uint8_t>(left) |
+                                     static_cast<std::uint8_t>(right));
+}
+
+constexpr auto operator|=(SemanticAction& left, SemanticAction right) -> SemanticAction& {
+  left = left | right;
+  return left;
+}
+
+[[nodiscard]] constexpr auto HasSemanticAction(SemanticAction set, SemanticAction action) -> bool {
+  return (static_cast<std::uint8_t>(set) & static_cast<std::uint8_t>(action)) != 0;
+}
+
+// Accessibility state flags reported on a semantic node. Focusable, focused,
+// hovered, and disabled are derived from the tree/widget; selected and checked
+// are supplied by the widget through SetSemanticFlags.
+enum class SemanticFlag : std::uint8_t {
+  kNone = 0,
+  kFocusable = 1U << 0U,
+  kFocused = 1U << 1U,
+  kDisabled = 1U << 2U,
+  kSelected = 1U << 3U,
+  kChecked = 1U << 4U,
+  kHovered = 1U << 5U,
+};
+
+[[nodiscard]] constexpr auto operator|(SemanticFlag left, SemanticFlag right) -> SemanticFlag {
+  return static_cast<SemanticFlag>(static_cast<std::uint8_t>(left) |
+                                   static_cast<std::uint8_t>(right));
+}
+
+constexpr auto operator|=(SemanticFlag& left, SemanticFlag right) -> SemanticFlag& {
+  left = left | right;
+  return left;
+}
+
+[[nodiscard]] constexpr auto HasSemanticFlag(SemanticFlag set, SemanticFlag flag) -> bool {
+  return (static_cast<std::uint8_t>(set) & static_cast<std::uint8_t>(flag)) != 0;
+}
+
+// One node of the accessibility snapshot produced by WidgetTree::Semantics().
+// `widget` is a non-owning identity valid while the tree's structure is
+// unchanged; `children` index into SemanticsSnapshot::nodes.
+struct SemanticsNode {
+  SemanticRole role = SemanticRole::kGeneric;
+  std::string label;
+  std::string value;
+  std::string hint;
+  Rect bounds;
+  SemanticAction actions = SemanticAction::kNone;
+  SemanticFlag flags = SemanticFlag::kNone;
+  Widget* widget = nullptr;
+  std::vector<std::size_t> children;
+};
+
+// Flat pre-order snapshot of the mounted tree's semantics. Only visible
+// widgets contribute, and a widget whose role is SemanticRole::kNone hides its
+// whole subtree.
+struct SemanticsSnapshot {
+  std::vector<SemanticsNode> nodes;
+
+  [[nodiscard]] auto Empty() const noexcept -> bool {
+    return nodes.empty();
+  }
+
+  [[nodiscard]] auto Find(const Widget* widget) const noexcept -> const SemanticsNode* {
+    for (const auto& node : nodes) {
+      if (node.widget == widget) {
+        return &node;
+      }
+    }
+    return nullptr;
+  }
+};
 
 // Optional sibling identity for declarative child reconciliation.
 //
@@ -140,6 +245,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
     std::optional<Color> background;
     std::optional<float> opacity;
     std::optional<std::function<void()>> on_click;
+    std::optional<std::string> semantic_label;
+    std::optional<SemanticRole> semantic_role;
+    std::optional<SemanticAction> semantic_actions;
+    std::optional<SemanticFlag> semantic_flags;
 
     // Widget-specific options. A factory ignores fields its widget does not
     // have; see docs/widgets.md for the applicability table.
@@ -303,6 +412,30 @@ class Widget : public std::enable_shared_from_this<Widget> {
       return next;
     }
 
+    auto WithSemanticLabel(std::string value) const -> Options {
+      auto next = *this;
+      next.semantic_label = std::move(value);
+      return next;
+    }
+
+    auto WithSemanticRole(SemanticRole value) const -> Options {
+      auto next = *this;
+      next.semantic_role = value;
+      return next;
+    }
+
+    auto WithSemanticActions(SemanticAction value) const -> Options {
+      auto next = *this;
+      next.semantic_actions = value;
+      return next;
+    }
+
+    auto WithSemanticFlags(SemanticFlag value) const -> Options {
+      auto next = *this;
+      next.semantic_flags = value;
+      return next;
+    }
+
     auto WithText(std::string value) const -> Options {
       auto next = *this;
       next.text = std::move(value);
@@ -437,6 +570,25 @@ class Widget : public std::enable_shared_from_this<Widget> {
   auto SetClipToBounds(bool clip_to_bounds) -> Widget&;
   auto SetOnClick(std::function<void()> callback) -> Widget&;
 
+  // Accessibility semantics configuration. These setters never mark layout or
+  // paint dirty: the snapshot is pulled on demand by WidgetTree::Semantics().
+  // An empty semantic label falls back to the widget's natural label (Text
+  // content, Button label, TextField placeholder/value).
+  auto SetSemanticLabel(std::string label) -> Widget&;
+  auto SetSemanticRole(SemanticRole role) -> Widget&;
+  // Replaces the widget-specific actions/flags added to the derived defaults;
+  // role and state defaults (focusable, focused, disabled, hovered) still apply.
+  auto SetSemanticActions(SemanticAction actions) -> Widget&;
+  auto SetSemanticFlags(SemanticFlag flags) -> Widget&;
+
+  [[nodiscard]] auto GetSemanticLabel() const noexcept -> const std::string& {
+    return semantic_label_;
+  }
+
+  [[nodiscard]] auto GetSemanticRole() const noexcept -> SemanticRole {
+    return semantic_role_;
+  }
+
   // Declarative sibling identity; see Key. Setting a key never marks layout or
   // paint dirty. Keys are read when the parent (or a BuildableWidget) next
   // reconciles its children; duplicate keys among siblings throw
@@ -490,6 +642,20 @@ class Widget : public std::enable_shared_from_this<Widget> {
   [[nodiscard]] auto HitTest(const Point& point) -> std::shared_ptr<Widget>;
   virtual auto OnPointerEvent(const PointerEvent& event) -> bool;
   virtual void OnPointerCancel();
+  // Pointer-aware cancel/end hook delivered by WidgetTree on release and when
+  // a gesture is aborted (new down on the same pointer, hide/detach/unmount).
+  // The default forwards to the legacy OnPointerCancel() unless this widget's
+  // own tracked press belongs to a different pointer, so custom widgets that
+  // only override the no-argument form keep working. Widgets that track a
+  // specific pointer (GestureDetector, TextField, Button) override this form
+  // and ignore cancels for pointers they are not tracking, so two simultaneous
+  // pointers cannot reset each other's gestures through a shared ancestor or
+  // widget.
+  virtual void OnPointerCancel(const PointerEvent& event);
+  // Called by WidgetTree when the uncaptured mouse pointer enters (true) or
+  // leaves (false) this widget. Default is a no-op; Button uses it for hover
+  // paint and its on_hover callback. Hover applies to pointer id 0 only.
+  virtual void OnHoverEvent(bool entered);
   virtual auto OnKeyEvent(const KeyEvent& event) -> bool;
 
   // Requests focus for this widget in its owning tree (or in the thread-local
@@ -565,6 +731,14 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
   virtual void Paint(PaintContext& context) const;
 
+  // Fills the widget-specific part of a semantic node. The tree has already
+  // set bounds, widget identity, and derived focusable/focused/hovered flags;
+  // base fills role, explicit label, explicit actions, and the generic tap and
+  // focus actions. Stock widgets override this to expose natural labels,
+  // values, hints, actions, and disabled state. Semantics never runs on the
+  // paint path.
+  virtual void CollectSemantics(SemanticsNode& node) const;
+
   // Mount/unmount hooks run on the UI thread when a subtree enters or leaves
   // a WidgetTree. BuildableWidget uses them to create/dispose State and to
   // build its child. They must be idempotent because mount can revisit a
@@ -639,25 +813,37 @@ class Widget : public std::enable_shared_from_this<Widget> {
   bool build_queued_ = false;
   std::function<void()> on_click_;
   bool pressed_ = false;
+  // Pointer that owns the current press. A second pointer pressing the same
+  // widget is ignored until the first releases, so two simultaneous contacts
+  // on different widgets never share press state.
+  std::uint32_t press_pointer_id_ = 0;
   bool focusable_ = false;
   bool visible_ = true;
   bool clip_to_bounds_ = false;
+  std::string semantic_label_;
+  SemanticRole semantic_role_ = SemanticRole::kGeneric;
+  SemanticAction semantic_actions_ = SemanticAction::kNone;
+  SemanticFlag semantic_flags_ = SemanticFlag::kNone;
 };
 
 // Input-routing state for one mounted widget tree. A tree owns focus, the
-// click target chosen on pointer down, and the captured pointer target. It
-// implements production pointer/key dispatch so applications and tests share
-// one path:
+// hovered widget, and per-pointer click targets and captured pointer targets.
+// It implements production pointer/key dispatch so applications and tests
+// share one path:
 //
 //  - pointer down hit-tests the root, captures the hit target, selects the
-//    nearest ancestor with a click callback, and bubbles the event;
+//    nearest ancestor with a click callback, and bubbles the event. Each
+//    pointer id (0 is the mouse) owns its capture and click target, so two
+//    pointers can press, drag, and release independently;
 //  - move/up dispatch to the captured target and bubble through a shared_ptr
 //    ancestor chain pinned before any callback runs;
+//  - an uncaptured mouse (pointer id 0) move hit-tests the hovered widget and
+//    dispatches OnHoverEvent(false/true) on enter/leave;
 //  - key events go to the focused widget only.
 //
 // Widgets notify their tree when a subtree is detached, hidden, or destroyed;
-// the tree then clears any focus, click-target, or capture state inside that
-// subtree and cancels an in-flight gesture.
+// the tree then clears any focus, hover, click-target, or capture state inside
+// that subtree and cancels an in-flight gesture for every affected pointer.
 //
 // Ownership and threading: a tree owns its paint generation, focus, click
 // target, and pointer capture. It belongs to the thread that constructs it
@@ -713,8 +899,15 @@ class WidgetTree {
   }
 
   // Production dispatch. Returns true when a widget handled the event.
+  // Uncaptured mouse moves return true when the hovered widget changed.
   auto DispatchPointer(const PointerEvent& event) -> bool;
   auto DispatchKey(const KeyEvent& event) -> bool;
+
+  // Accessibility snapshot of the mounted, visible tree in pre-order. An empty
+  // snapshot is returned when nothing is mounted or the call comes from a
+  // foreign thread (which counts as a thread violation). This is the data an OS
+  // screen-reader bridge would publish; no such bridge is wired yet.
+  [[nodiscard]] auto Semantics() const -> SemanticsSnapshot;
 
   // Runs one scheduled rebuild pass for mounted widgets. Returns the number of
   // widgets built. SetState during a build defers to the next call; the pass is
@@ -738,8 +931,22 @@ class WidgetTree {
   void SetClickTarget(Widget* widget) noexcept;
   [[nodiscard]] auto ClickTarget() const noexcept -> Widget*;
 
+  // Per-pointer click target and capture. The no-argument forms are the legacy
+  // mouse (pointer id 0) accessors; the overloads address a specific pointer
+  // id. ClickTarget(id) is what Widget::OnPointerEvent compares against on up.
+  [[nodiscard]] auto ClickTarget(std::uint32_t pointer_id) const noexcept -> Widget*;
+
   // Captured pointer target, or nullptr when no gesture is in flight.
   [[nodiscard]] auto PointerCapture() const noexcept -> std::shared_ptr<Widget>;
+  [[nodiscard]] auto PointerCapture(std::uint32_t pointer_id) const noexcept
+      -> std::shared_ptr<Widget>;
+
+  // Widget under the uncaptured mouse pointer (pointer id 0), or nullptr.
+  // Updated only by uncaptured mouse moves; never by captured (drag) moves or
+  // non-mouse pointer ids. Detaching, hiding, destroying, or unmounting the
+  // hovered subtree clears it and delivers OnHoverEvent(false) when the widget
+  // is still alive.
+  [[nodiscard]] auto Hovered() const noexcept -> std::shared_ptr<Widget>;
 
  private:
   friend class Widget;
@@ -753,7 +960,18 @@ class WidgetTree {
   void OnSubtreeAttached(Widget* subtree);
   void MountSubtree(Widget* widget);
   void UnmountSubtree(Widget* widget);
-  void CancelPointer();
+  void CancelPointer(std::uint32_t pointer_id);
+  void CancelAllPointers();
+  // Cancels every live gesture whose capture is inside subtree (running cancel
+  // hooks after state is cleared) and clears click targets inside it.
+  void CancelPointersInSubtree(Widget* subtree, bool notify);
+  // Hit-tests and updates the hovered widget for an uncaptured mouse move.
+  // Returns true when the hovered widget changed.
+  auto UpdateHover(const PointerEvent& event) -> bool;
+  // Clears the hovered widget; runs OnHoverEvent(false) when notify is true and
+  // the widget is still alive.
+  void ClearHover(bool notify);
+  void CollectSemantics(Widget* widget, SemanticsSnapshot& snapshot) const;
   void DiscardQueuedSubtree(Widget* subtree);
   // Returns false (and increments ThreadViolations()) when called off the
   // owning thread. Every public state-touching entry point checks this first.
@@ -780,7 +998,27 @@ class WidgetTree {
     std::size_t inline_size_ = 0;
   };
 
+  // A capture to cancel: the pointer id lets widgets ignore cancels that belong
+  // to another pointer, and the chain pins the widgets for the callback.
+  struct CancelledPointer {
+    std::uint32_t pointer_id = 0;
+    PinnedChain chain;
+  };
+
   [[nodiscard]] auto BuildChain(const std::shared_ptr<Widget>& target) const -> PinnedChain;
+
+  // One captured gesture route per active pointer id. Slots are kept in a
+  // small vector so the steady pointer path never allocates after warm-up
+  // (test_widget_dispatch_alloc covers this); entries are reused by id.
+  struct PointerState {
+    std::uint32_t id = 0;
+    std::shared_ptr<Widget> capture;
+    Widget* click_target = nullptr;
+  };
+
+  [[nodiscard]] auto FindPointer(std::uint32_t pointer_id) noexcept -> PointerState*;
+  [[nodiscard]] auto FindPointer(std::uint32_t pointer_id) const noexcept -> const PointerState*;
+  auto PointerRoute(std::uint32_t pointer_id) -> PointerState&;
 
   std::shared_ptr<Widget> root_;
   // Per-tree paint generation; see Generation().
@@ -795,8 +1033,9 @@ class WidgetTree {
   std::shared_ptr<int> alive_;
   std::weak_ptr<Widget> focused_;
   Widget* focused_raw_ = nullptr;
-  Widget* click_target_ = nullptr;
-  std::shared_ptr<Widget> capture_;
+  std::shared_ptr<Widget> hovered_;
+  Widget* hovered_raw_ = nullptr;
+  std::vector<PointerState> pointers_;
   // Widgets scheduled by SetState. WidgetTree owns only raw pointers; detach
   // and destruction remove entries before the widget goes away. Each widget
   // carries a build_queued_ marker so scheduling and duplicate checks are O(1).

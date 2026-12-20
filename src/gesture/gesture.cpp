@@ -66,8 +66,16 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
   const Point point{event.x, event.y};
   if (event.action == PointerAction::kDown) {
     if (Bounds().Contains(point)) {
+      // Once a detector is tracking a pointer, other pointers are ignored until
+      // it releases or is cancelled. This keeps two simultaneous drags on two
+      // detectors independent and stops a second contact from re-anchoring an
+      // in-flight drag.
+      if (pressed_ && event.pointer_id != pointer_id_) {
+        return false;
+      }
       pressed_ = true;
       dragging_ = false;
+      pointer_id_ = event.pointer_id;
       start_x_ = event.x;
       start_y_ = event.y;
       last_x_ = event.x;
@@ -76,7 +84,7 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
     return false;
   }
 
-  if (!pressed_) {
+  if (!pressed_ || event.pointer_id != pointer_id_) {
     return false;
   }
 
@@ -120,6 +128,7 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
     const bool was_dragging = dragging_;
     pressed_ = false;
     dragging_ = false;
+    pointer_id_ = 0;
     if (was_dragging) {
       auto on_end = on_drag_end_;
       if (on_end) {
@@ -136,6 +145,33 @@ auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {
     }
   }
   return false;
+}
+
+void GestureDetector::OnPointerCancel() {
+  // A cancelled gesture is neither a tap nor a completed drag: reset tracking
+  // state without invoking on_tap or on_drag_end.
+  pressed_ = false;
+  dragging_ = false;
+  pointer_id_ = 0;
+}
+
+void GestureDetector::OnPointerCancel(const PointerEvent& event) {
+  // Pointer 2 releasing through a shared ancestor or widget must not reset the
+  // drag pointer 1 is still performing.
+  if (pressed_ && event.pointer_id != pointer_id_) {
+    return;
+  }
+  OnPointerCancel();
+}
+
+void GestureDetector::CollectSemantics(SemanticsNode& node) const {
+  Widget::CollectSemantics(node);
+  if (on_tap_) {
+    node.actions |= SemanticAction::kTap;
+  }
+  if (on_drag_start_ || on_drag_update_ || on_drag_end_) {
+    node.actions |= SemanticAction::kDrag;
+  }
 }
 
 }  // namespace lume

@@ -17,8 +17,20 @@ class Button : public Widget {
   // The label is painted, not measured by the layout node, so a font size
   // change invalidates paint only.
   auto SetFontSize(float font_size) -> Button&;
+  // Hover callback: invoked with true when the mouse enters the Button and
+  // false when it leaves. Supplying a callback does not affect hit testing; a
+  // callback-less Button stays disabled and never receives hover.
+  auto SetOnHover(std::function<void(bool)> callback) -> Button&;
+
+  // True while the mouse is over an enabled Button (between enter and leave).
+  [[nodiscard]] auto IsHovered() const noexcept -> bool {
+    return visual_hovered_ && HasOnClick();
+  }
+
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
   void OnPointerCancel() override;
+  void OnPointerCancel(const PointerEvent& event) override;
+  void OnHoverEvent(bool entered) override;
 
   [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Button>;
 
@@ -31,6 +43,7 @@ class Button : public Widget {
   // earlier sibling. Setting a callback re-enables hit testing dynamically.
   [[nodiscard]] auto HitTestSelf() const noexcept -> bool override;
   void Paint(PaintContext& context) const override;
+  void CollectSemantics(SemanticsNode& node) const override;
 
  private:
   std::string label_;
@@ -38,6 +51,9 @@ class Button : public Widget {
   float font_size_ = 16.0F;
   float corner_radius_ = 8.0F;
   bool visual_pressed_ = false;
+  bool visual_hovered_ = false;
+  std::uint32_t press_pointer_id_ = 0;
+  std::function<void(bool)> on_hover_;
 };
 
 }  // namespace lume

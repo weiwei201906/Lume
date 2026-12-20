@@ -188,11 +188,42 @@ LUME_TEST(animation_scheduler_reports_activity) {
   LUME_CHECK(!scheduler.Tick(std::chrono::milliseconds(10)));
 }
 
-LUME_TEST(unhandled_moves_on_static_tree_submit_no_extra_frames) {
+LUME_TEST(hover_moves_and_static_tree_frame_policy) {
+  // A tree with no hoverable widgets: uncaptured moves change the hovered
+  // target but nothing paints, so no frame is requested and none is ticked.
+  auto static_root = std::make_shared<lume::Column>();
+  static_root->SetWidth(300.0F);
+  static_root->SetHeight(200.0F);
+  auto static_child = std::make_shared<lume::Widget>();
+  static_child->SetWidth(300.0F);
+  static_child->SetHeight(200.0F);
+  static_root->AddChild(static_child);
+  lume::WidgetTree static_tree;
+  static_tree.Mount(static_root);
+  static_root->Layout(300.0F, 200.0F);
+
+  lume::FrameGovernor static_governor;
+  static_governor.RequestFrame();
+  LUME_CHECK(TickFrame(static_governor));
+  LUME_CHECK_EQ(static_governor.SubmittedFrames(), std::uint64_t{1});
+  for (int index = 0; index < 300; ++index) {
+    const float x = 10.0F + static_cast<float>(index % 100);
+    const auto move = MakePointer(lume::PointerAction::kMove, x, 20.0F);
+    LUME_CHECK(!DispatchMoveAndRequestFrame(static_tree, static_governor, move));
+    LUME_CHECK(!TickFrame(static_governor));
+  }
+  LUME_CHECK_EQ(static_governor.SubmittedFrames(), std::uint64_t{1});
+  LUME_CHECK_EQ(static_governor.SkippedFrames(), std::uint64_t{300});
+  LUME_CHECK(static_tree.Hovered() == static_child);
+  static_tree.Unmount();
+
+  // A stock Button has a hover visual (#71): entering repaints once, moves
+  // inside it do not, and leaving repaints once. While captured, moves never
+  // touch hover and the unchanged press visual does not repaint.
   auto root = std::make_shared<lume::Column>();
   root->SetWidth(300.0F);
   root->SetHeight(200.0F);
-  auto button = std::make_shared<lume::Button>("Idle");
+  auto button = std::make_shared<lume::Button>("Hover");
   button->SetWidth(200.0F);
   button->SetHeight(80.0F);
   // A callback-less Button is disabled for hit testing (#58); give this
@@ -210,39 +241,59 @@ LUME_TEST(unhandled_moves_on_static_tree_submit_no_extra_frames) {
   governor.RequestFrame();
   LUME_CHECK(TickFrame(governor));
   LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{1});
+  LUME_CHECK(tree.Hovered() == nullptr);
 
-  // 300 hover moves over a stock button with no gesture in flight.
-  for (int index = 0; index < 300; ++index) {
-    const float x = 10.0F + static_cast<float>(index % 100);
-    const auto move = MakePointer(lume::PointerAction::kMove, x, 20.0F);
+  // The first move into the Button enters it: handled and generation bumped.
+  LUME_CHECK(DispatchMoveAndRequestFrame(tree, governor,
+                                         MakePointer(lume::PointerAction::kMove, 10.0F, 20.0F)));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{2});
+  LUME_CHECK(tree.Hovered() == button);
+  LUME_CHECK(button->IsHovered());
+
+  // Further moves over the same hovered Button change nothing.
+  for (int index = 0; index < 100; ++index) {
+    const auto move =
+        MakePointer(lume::PointerAction::kMove, 20.0F + static_cast<float>(index), 20.0F);
     LUME_CHECK(!DispatchMoveAndRequestFrame(tree, governor, move));
     LUME_CHECK(!TickFrame(governor));
   }
-  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{1});
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{2});
 
-  // A press captures the button. The down forces a frame; the stock button
-  // does not report moves as handled and changes nothing on them.
+  // A press captures the Button. The down forces a frame; captured moves over
+  // the unchanged pressed visual do not request or submit frames.
   const auto down = MakePointer(lume::PointerAction::kDown, 20.0F, 20.0F);
   governor.RequestFrame();
   LUME_CHECK(tree.DispatchPointer(down));
   LUME_CHECK(TickFrame(governor));
-  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{2});
-  // 300 captured moves over the unchanged static tree.
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{3});
   for (int index = 0; index < 300; ++index) {
-    const float x = 30.0F + static_cast<float>(index % 100);
-    const auto move = MakePointer(lume::PointerAction::kMove, x, 20.0F);
+    const auto move =
+        MakePointer(lume::PointerAction::kMove, 30.0F + static_cast<float>(index % 100), 20.0F);
     LUME_CHECK(!DispatchMoveAndRequestFrame(tree, governor, move));
     LUME_CHECK(!TickFrame(governor));
   }
-  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{2});
-  LUME_CHECK_EQ(governor.SkippedFrames(), std::uint64_t{600});
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{3});
 
-  // A release keeps forcing a frame.
+  // A release keeps forcing a frame. Moving off the Button then hovers the
+  // root and clears the Button's hover paint: one handled move, one frame.
   const auto up = MakePointer(lume::PointerAction::kUp, 30.0F, 20.0F);
   governor.RequestFrame();
   LUME_CHECK(tree.DispatchPointer(up));
   LUME_CHECK(TickFrame(governor));
-  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{3});
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{4});
+  LUME_CHECK(DispatchMoveAndRequestFrame(tree, governor,
+                                         MakePointer(lume::PointerAction::kMove, 250.0F, 150.0F)));
+  LUME_CHECK(TickFrame(governor));
+  LUME_CHECK_EQ(governor.SubmittedFrames(), std::uint64_t{5});
+  LUME_CHECK(tree.Hovered() == root);
+  LUME_CHECK(!button->IsHovered());
+
+  // Moves over the plain root change nothing and submit no frame.
+  LUME_CHECK(!DispatchMoveAndRequestFrame(tree, governor,
+                                          MakePointer(lume::PointerAction::kMove, 260.0F, 150.0F)));
+  LUME_CHECK(!TickFrame(governor));
+  LUME_CHECK_EQ(governor.SkippedFrames(), std::uint64_t{401});
   tree.Unmount();
 }
 

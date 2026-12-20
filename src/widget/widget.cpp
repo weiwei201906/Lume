@@ -314,6 +314,10 @@ void Widget::UpdateFrom(const Widget& next) {
   SetBackground(next.background_);
   SetOpacity(next.opacity_);
   SetOnClick(next.on_click_);
+  SetSemanticLabel(next.semantic_label_);
+  SetSemanticRole(next.semantic_role_);
+  SetSemanticActions(next.semantic_actions_);
+  SetSemanticFlags(next.semantic_flags_);
 }
 
 void Widget::TakeShellChildren(Widget& shell, std::vector<std::shared_ptr<Widget>>* out) {
@@ -750,6 +754,26 @@ auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
   return *this;
 }
 
+auto Widget::SetSemanticLabel(std::string label) -> Widget& {
+  semantic_label_ = std::move(label);
+  return *this;
+}
+
+auto Widget::SetSemanticRole(SemanticRole role) -> Widget& {
+  semantic_role_ = role;
+  return *this;
+}
+
+auto Widget::SetSemanticActions(SemanticAction actions) -> Widget& {
+  semantic_actions_ = actions;
+  return *this;
+}
+
+auto Widget::SetSemanticFlags(SemanticFlag flags) -> Widget& {
+  semantic_flags_ = flags;
+  return *this;
+}
+
 auto Widget::SetFocusable(bool focusable) -> Widget& {
   if (focusable_ == focusable) {
     return *this;
@@ -891,7 +915,14 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
   const Point point{event.x, event.y};
   if (event.action == PointerAction::kDown) {
     if (bounds_.Contains(point)) {
+      // A second pointer pressing the same widget is ignored until the first
+      // releases: press state is single-owner, so two fingers on different
+      // widgets stay independent instead of overwriting each other's press.
+      if (pressed_ && event.pointer_id != press_pointer_id_) {
+        return false;
+      }
       pressed_ = true;
+      press_pointer_id_ = event.pointer_id;
       if (focusable_) {
         RequestFocus();
       }
@@ -899,13 +930,18 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
     return false;
   }
   if (event.action == PointerAction::kUp) {
-    const bool was_pressed = pressed_;
-    pressed_ = false;
-    if (!was_pressed || !bounds_.Contains(point)) {
+    if (!pressed_ || event.pointer_id != press_pointer_id_) {
       return false;
     }
-    const bool is_click_target =
-        tree_ != nullptr ? tree_->ClickTarget() == this : DetachedClickTargetSlot() == this;
+    pressed_ = false;
+    press_pointer_id_ = 0;
+    if (!bounds_.Contains(point)) {
+      return false;
+    }
+    // Each pointer has its own click target, so a release for pointer N only
+    // clicks when this widget was selected on pointer N's down.
+    const bool is_click_target = tree_ != nullptr ? tree_->ClickTarget(event.pointer_id) == this
+                                                  : DetachedClickTargetSlot() == this;
     // Snapshot the callback before invoking it so it may replace on_click_ or
     // destroy this widget. No member is touched after the callback returns.
     auto callback = on_click_;
@@ -920,6 +956,34 @@ auto Widget::OnPointerEvent(const PointerEvent& event) -> bool {
 
 void Widget::OnPointerCancel() {
   pressed_ = false;
+  press_pointer_id_ = 0;
+}
+
+void Widget::OnPointerCancel(const PointerEvent& event) {
+  // Backward-compatible default: forward to the legacy hook, except when the
+  // press this base class is tracking belongs to another pointer. A derived
+  // widget that manages its own multi-pointer state overrides this form.
+  if (pressed_ && event.pointer_id != press_pointer_id_) {
+    return;
+  }
+  OnPointerCancel();
+}
+
+void Widget::OnHoverEvent(bool /*entered*/) {}
+
+void Widget::CollectSemantics(SemanticsNode& node) const {
+  node.role = semantic_role_;
+  if (!semantic_label_.empty()) {
+    node.label = semantic_label_;
+  }
+  if (HasOnClick()) {
+    node.actions |= SemanticAction::kTap;
+  }
+  if (focusable_) {
+    node.actions |= SemanticAction::kFocus;
+  }
+  node.actions |= semantic_actions_;
+  node.flags |= semantic_flags_;
 }
 
 void Widget::MarkNeedsLayout() {
@@ -1085,6 +1149,9 @@ void Widget::Paint(PaintContext& context) const {
 WidgetTree::WidgetTree() {
   owner_thread_ = std::this_thread::get_id();
   alive_ = std::make_shared<int>(0);
+  // The mouse route always exists so legacy no-argument accessors (and
+  // WidgetTree::SetClickTarget) never allocate on the steady path.
+  pointers_.push_back(PointerState{0, nullptr, nullptr});
   TreeRegistry().push_back(TreeRegistration{alive_, this});
 }
 
@@ -1158,8 +1225,11 @@ void WidgetTree::Unmount() {
 }
 
 void WidgetTree::UnmountInternal() {
-  CancelPointer();
-  click_target_ = nullptr;
+  CancelAllPointers();
+  pointers_.clear();
+  // Clearing hover before focus/routing state lets a hovered Button drop its
+  // hover paint; a remount then starts with no stale hover visual.
+  ClearHover(true);
   if (focused_raw_ != nullptr) {
     ClearFocusInternal();
   }
@@ -1181,8 +1251,9 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
     return false;
   }
   if (event.action == PointerAction::kDown) {
-    // A new down starts a fresh gesture; cancel any gesture still in flight.
-    CancelPointer();
+    // A new down starts a fresh gesture for this pointer only; gestures owned
+    // by other pointers stay in flight so two contacts can drag at once.
+    CancelPointer(event.pointer_id);
     if (root_ == nullptr) {
       return false;
     }
@@ -1190,14 +1261,16 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
     if (target == nullptr) {
       return false;
     }
-    capture_ = target;
+    auto& route = PointerRoute(event.pointer_id);
+    route.capture = target;
+    route.click_target = nullptr;
     // The shared_ptr chain is pinned before any callback runs, so a callback
     // may remove the target (or an ancestor) and bubbling still completes
     // safely. The nearest ancestor with a click callback becomes the target.
     auto chain = BuildChain(target);
     for (const auto& widget : chain.View()) {
       if (widget->HasOnClick()) {
-        click_target_ = widget.get();
+        route.click_target = widget.get();
         break;
       }
     }
@@ -1211,10 +1284,22 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
     return handled;
   }
 
-  auto target = capture_;
-  if (target == nullptr) {
+  auto* route = FindPointer(event.pointer_id);
+  if (route == nullptr || route->capture == nullptr) {
+    // No capture for this pointer: an uncaptured mouse move drives hover. A
+    // captured move (including one outside the field during a drag) never
+    // changes hover, and non-mouse pointers do not hover.
+    if (event.action == PointerAction::kMove && event.pointer_id == 0) {
+      const std::uint64_t generation_before = generation_.Value();
+      const bool hover_changed = UpdateHover(event);
+      // Report the move as handled only when a hover handler actually changed
+      // painted output (bumped the generation). A hover target change on a
+      // widget that does not paint a hover state needs no frame.
+      return hover_changed && generation_.Value() != generation_before;
+    }
     return false;
   }
+  auto target = route->capture;
   auto chain = BuildChain(target);
   bool handled = false;
   for (const auto& widget : chain.View()) {
@@ -1224,21 +1309,55 @@ auto WidgetTree::DispatchPointer(const PointerEvent& event) -> bool {
     }
   }
   if (event.action == PointerAction::kUp) {
-    // A detach/hide lifecycle hook may have cancelled the gesture while a
-    // callback was running and already cleared the capture. Only cancel when
-    // the gesture is still live; clear state before invoking cancel hooks so
-    // no tree member is read after they run.
-    if (capture_ != nullptr) {
-      click_target_ = nullptr;
-      capture_.reset();
+    // A callback or a detach/hide lifecycle hook may have cancelled this
+    // pointer's gesture (or started a new one) while the chain ran. Re-find
+    // the route instead of trusting the pointer captured before callbacks; the
+    // vector may have reallocated. Clear state before invoking cancel hooks so
+    // no tree member is read after they run. Other pointers are untouched.
+    auto* current = FindPointer(event.pointer_id);
+    if (current != nullptr && current->capture == target) {
+      current->click_target = nullptr;
+      current->capture.reset();
       for (const auto& widget : chain.View()) {
-        widget->OnPointerCancel();
+        widget->OnPointerCancel(event);
       }
-    } else {
-      click_target_ = nullptr;
+    } else if (current != nullptr && current->capture == nullptr) {
+      current->click_target = nullptr;
     }
   }
   return handled;
+}
+
+auto WidgetTree::UpdateHover(const PointerEvent& event) -> bool {
+  auto target = root_ == nullptr ? std::shared_ptr<Widget>{} : root_->HitTest({event.x, event.y});
+  if (target.get() == hovered_raw_) {
+    return false;
+  }
+  auto previous = std::move(hovered_);
+  hovered_ = target;
+  hovered_raw_ = target.get();
+  if (previous != nullptr) {
+    previous->OnHoverEvent(false);
+  }
+  // A leave callback may remove or hide the new target (which clears hovered_
+  // through a lifecycle hook) or dispatch another hover change. Only deliver
+  // enter while this target is still the hovered widget.
+  if (target != nullptr && hovered_raw_ == target.get()) {
+    target->OnHoverEvent(true);
+  }
+  return true;
+}
+
+void WidgetTree::ClearHover(bool notify) {
+  if (hovered_raw_ == nullptr && hovered_ == nullptr) {
+    return;
+  }
+  auto previous = std::move(hovered_);
+  hovered_.reset();
+  hovered_raw_ = nullptr;
+  if (notify && previous != nullptr) {
+    previous->OnHoverEvent(false);
+  }
 }
 
 auto WidgetTree::DispatchKey(const KeyEvent& event) -> bool {
@@ -1306,21 +1425,46 @@ void WidgetTree::SetClickTarget(Widget* widget) noexcept {
   if (!CheckThread()) {
     return;
   }
-  click_target_ = widget;
+  auto* route = FindPointer(0);
+  if (route != nullptr) {
+    route->click_target = widget;
+  } else if (widget != nullptr) {
+    // The constructor always creates the mouse route, so this only runs if a
+    // future change removes it; keep the assignment safe for that case.
+    pointers_.push_back(PointerState{0, nullptr, widget});
+  }
 }
 
 auto WidgetTree::ClickTarget() const noexcept -> Widget* {
+  return ClickTarget(0U);
+}
+
+auto WidgetTree::ClickTarget(std::uint32_t pointer_id) const noexcept -> Widget* {
   if (!CheckThread()) {
     return nullptr;
   }
-  return click_target_;
+  const auto* route = FindPointer(pointer_id);
+  return route == nullptr ? nullptr : route->click_target;
 }
 
 auto WidgetTree::PointerCapture() const noexcept -> std::shared_ptr<Widget> {
+  return PointerCapture(0U);
+}
+
+auto WidgetTree::PointerCapture(std::uint32_t pointer_id) const noexcept
+    -> std::shared_ptr<Widget> {
   if (!CheckThread()) {
     return nullptr;
   }
-  return capture_;
+  const auto* route = FindPointer(pointer_id);
+  return route == nullptr ? nullptr : route->capture;
+}
+
+auto WidgetTree::Hovered() const noexcept -> std::shared_ptr<Widget> {
+  if (!CheckThread()) {
+    return nullptr;
+  }
+  return hovered_;
 }
 
 void WidgetTree::OnSubtreeDetached(Widget* subtree) {
@@ -1330,18 +1474,12 @@ void WidgetTree::OnSubtreeDetached(Widget* subtree) {
   if (IsInSubtree(focused_raw_, subtree)) {
     ClearFocus();
   }
-  if (capture_ != nullptr && IsInSubtree(capture_.get(), subtree)) {
-    // Removing the captured target aborts the gesture. Clear tree state before
-    // running cancel hooks on the pinned chain.
-    auto chain = BuildChain(capture_);
-    capture_.reset();
-    click_target_ = nullptr;
-    for (const auto& widget : chain.View()) {
-      widget->OnPointerCancel();
-    }
-  }
-  if (IsInSubtree(click_target_, subtree)) {
-    click_target_ = nullptr;
+  // Removing a captured target aborts its gesture; clear tree state before
+  // running cancel hooks on the pinned chains. Other pointers keep their
+  // captures unless they too point into the subtree.
+  CancelPointersInSubtree(subtree, true);
+  if (hovered_raw_ != nullptr && IsInSubtree(hovered_raw_, subtree)) {
+    ClearHover(true);
   }
   DiscardQueuedSubtree(subtree);
   UnmountSubtree(subtree);
@@ -1354,12 +1492,10 @@ void WidgetTree::OnSubtreeDestroyed(Widget* subtree) {
   if (IsInSubtree(focused_raw_, subtree)) {
     ClearFocus();
   }
-  if (capture_ != nullptr && IsInSubtree(capture_.get(), subtree)) {
-    capture_.reset();
-    click_target_ = nullptr;
-  }
-  if (IsInSubtree(click_target_, subtree)) {
-    click_target_ = nullptr;
+  // The dying subtree must not receive virtual callbacks; just drop its routes.
+  CancelPointersInSubtree(subtree, false);
+  if (hovered_raw_ != nullptr && IsInSubtree(hovered_raw_, subtree)) {
+    ClearHover(false);
   }
   DiscardQueuedSubtree(subtree);
   UnmountSubtree(subtree);
@@ -1372,16 +1508,9 @@ void WidgetTree::OnSubtreeHidden(Widget* subtree) {
   if (IsInSubtree(focused_raw_, subtree)) {
     ClearFocus();
   }
-  if (capture_ != nullptr && IsInSubtree(capture_.get(), subtree)) {
-    auto chain = BuildChain(capture_);
-    capture_.reset();
-    click_target_ = nullptr;
-    for (const auto& widget : chain.View()) {
-      widget->OnPointerCancel();
-    }
-  }
-  if (IsInSubtree(click_target_, subtree)) {
-    click_target_ = nullptr;
+  CancelPointersInSubtree(subtree, true);
+  if (hovered_raw_ != nullptr && IsInSubtree(hovered_raw_, subtree)) {
+    ClearHover(true);
   }
 }
 
@@ -1472,15 +1601,138 @@ void WidgetTree::DiscardQueuedSubtree(Widget* subtree) {
                dirty_.end());
 }
 
-void WidgetTree::CancelPointer() {
-  if (capture_ == nullptr) {
+auto WidgetTree::FindPointer(std::uint32_t pointer_id) noexcept -> PointerState* {
+  for (auto& route : pointers_) {
+    if (route.id == pointer_id) {
+      return &route;
+    }
+  }
+  return nullptr;
+}
+
+auto WidgetTree::FindPointer(std::uint32_t pointer_id) const noexcept -> const PointerState* {
+  for (const auto& route : pointers_) {
+    if (route.id == pointer_id) {
+      return &route;
+    }
+  }
+  return nullptr;
+}
+
+auto WidgetTree::PointerRoute(std::uint32_t pointer_id) -> PointerState& {
+  if (auto* existing = FindPointer(pointer_id); existing != nullptr) {
+    return *existing;
+  }
+  pointers_.push_back(PointerState{pointer_id, nullptr, nullptr});
+  return pointers_.back();
+}
+
+void WidgetTree::CancelPointer(std::uint32_t pointer_id) {
+  auto* route = FindPointer(pointer_id);
+  if (route == nullptr || route->capture == nullptr) {
     return;
   }
-  auto chain = BuildChain(capture_);
-  capture_.reset();
-  click_target_ = nullptr;
+  // Pin the chain and clear state before cancel hooks run; a hook may remove
+  // widgets and reallocate the route vector, so the route is not touched again.
+  auto chain = BuildChain(route->capture);
+  route->capture.reset();
+  route->click_target = nullptr;
+  PointerEvent cancel;
+  cancel.action = PointerAction::kUp;
+  cancel.pointer_id = pointer_id;
   for (const auto& widget : chain.View()) {
-    widget->OnPointerCancel();
+    widget->OnPointerCancel(cancel);
+  }
+}
+
+void WidgetTree::CancelAllPointers() {
+  // Snapshot every live capture and its pinned chain before any cancel hook
+  // runs, because a hook may add, remove, or cancel other pointers.
+  std::vector<CancelledPointer> cancelled;
+  for (auto& route : pointers_) {
+    if (route.capture == nullptr) {
+      route.click_target = nullptr;
+      continue;
+    }
+    cancelled.push_back(CancelledPointer{route.id, BuildChain(route.capture)});
+    route.capture.reset();
+    route.click_target = nullptr;
+  }
+  for (auto& entry : cancelled) {
+    PointerEvent cancel;
+    cancel.action = PointerAction::kUp;
+    cancel.pointer_id = entry.pointer_id;
+    for (const auto& widget : entry.chain.View()) {
+      widget->OnPointerCancel(cancel);
+    }
+  }
+}
+
+void WidgetTree::CancelPointersInSubtree(Widget* subtree, bool notify) {
+  // Capture the pinned chains first, then clear every route that points into
+  // the subtree. Cancel hooks run only after all state is cleared.
+  std::vector<CancelledPointer> cancelled;
+  for (auto& route : pointers_) {
+    if (route.capture != nullptr && IsInSubtree(route.capture.get(), subtree)) {
+      cancelled.push_back(CancelledPointer{route.id, BuildChain(route.capture)});
+      route.capture.reset();
+      route.click_target = nullptr;
+    }
+    if (IsInSubtree(route.click_target, subtree)) {
+      route.click_target = nullptr;
+    }
+  }
+  if (!notify) {
+    return;
+  }
+  for (auto& entry : cancelled) {
+    PointerEvent cancel;
+    cancel.action = PointerAction::kUp;
+    cancel.pointer_id = entry.pointer_id;
+    for (const auto& widget : entry.chain.View()) {
+      widget->OnPointerCancel(cancel);
+    }
+  }
+}
+
+auto WidgetTree::Semantics() const -> SemanticsSnapshot {
+  SemanticsSnapshot snapshot;
+  if (!CheckThread() || root_ == nullptr) {
+    return snapshot;
+  }
+  CollectSemantics(root_.get(), snapshot);
+  return snapshot;
+}
+
+void WidgetTree::CollectSemantics(Widget* widget, SemanticsSnapshot& snapshot) const {
+  if (widget == nullptr || !widget->visible_ || widget->semantic_role_ == SemanticRole::kNone) {
+    return;
+  }
+  const std::size_t index = snapshot.nodes.size();
+  snapshot.nodes.emplace_back();
+  {
+    auto& node = snapshot.nodes[index];
+    node.widget = widget;
+    node.bounds = widget->bounds_;
+    if (widget->focusable_) {
+      node.flags |= SemanticFlag::kFocusable;
+    }
+    if (focused_raw_ == widget) {
+      node.flags |= SemanticFlag::kFocused;
+    }
+    if (hovered_raw_ == widget) {
+      node.flags |= SemanticFlag::kHovered;
+    }
+    widget->CollectSemantics(node);
+  }
+  for (const auto& child : widget->children_) {
+    const std::size_t child_index = snapshot.nodes.size();
+    CollectSemantics(child.get(), snapshot);
+    // A direct child that is visible and not excluded emits exactly one node
+    // at child_index; descendants emitted below it belong to that child.
+    if (snapshot.nodes.size() > child_index) {
+      snapshot.nodes[index].children.push_back(child_index);
+    }
   }
 }
 
@@ -1599,6 +1851,18 @@ auto Widget::Apply(const Options& options) -> Widget& {
   }
   if (options.on_click.has_value()) {
     SetOnClick(*options.on_click);
+  }
+  if (options.semantic_label.has_value()) {
+    SetSemanticLabel(*options.semantic_label);
+  }
+  if (options.semantic_role.has_value()) {
+    SetSemanticRole(*options.semantic_role);
+  }
+  if (options.semantic_actions.has_value()) {
+    SetSemanticActions(*options.semantic_actions);
+  }
+  if (options.semantic_flags.has_value()) {
+    SetSemanticFlags(*options.semantic_flags);
   }
   return *this;
 }

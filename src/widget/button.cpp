@@ -20,6 +20,7 @@ Button::Button(std::string label, std::function<void()> on_click) : label_(std::
   // label can be wider than the button. Clip the button's paint and any
   // children to its bounds by default; SetClipToBounds(false) opts out.
   SetClipToBounds(true);
+  SetSemanticRole(SemanticRole::kButton);
   SetOnClick(std::move(on_click));
 }
 
@@ -60,6 +61,11 @@ auto Button::SetFontSize(float font_size) -> Button& {
   return *this;
 }
 
+auto Button::SetOnHover(std::function<void(bool)> callback) -> Button& {
+  on_hover_ = std::move(callback);
+  return *this;
+}
+
 void Button::UpdateFrom(const Widget& next) {
   const auto& source = static_cast<const Button&>(next);
   Widget::UpdateFrom(source);
@@ -67,25 +73,32 @@ void Button::UpdateFrom(const Widget& next) {
   SetTextColor(source.text_color_);
   SetCornerRadius(source.corner_radius_);
   SetFontSize(source.font_size_);
+  on_hover_ = source.on_hover_;
 }
 
 auto Button::OnPointerEvent(const PointerEvent& event) -> bool {
   const Point point{event.x, event.y};
   const bool inside = Bounds().Contains(point);
-  if (event.action == PointerAction::kDown && inside) {
-    if (!visual_pressed_) {
-      visual_pressed_ = true;
-      MarkPaintDirty();
+  if (event.action == PointerAction::kDown) {
+    // Only the pointer that owns the press may move the pressed visual; a
+    // second pointer on the same Button is ignored until the first releases.
+    if (inside && (!visual_pressed_ || event.pointer_id == press_pointer_id_)) {
+      press_pointer_id_ = event.pointer_id;
+      if (!visual_pressed_) {
+        visual_pressed_ = true;
+        MarkPaintDirty();
+      }
+      const bool handled = Widget::OnPointerEvent(event);
+      // A callback-less Button is disabled. It keeps the legacy pressed visual
+      // for direct OnPointerEvent calls, but never consumes down/up: bubbling
+      // can reach a clickable ancestor, and in a mounted tree HitTestSelf()
+      // skips it entirely so it never captures the pointer.
+      return HasOnClick() || handled;
     }
-    const bool handled = Widget::OnPointerEvent(event);
-    // A callback-less Button is disabled. It keeps the legacy pressed visual
-    // for direct OnPointerEvent calls, but never consumes down/up: bubbling can
-    // reach a clickable ancestor, and in a mounted tree HitTestSelf() skips it
-    // entirely so it never captures the pointer.
-    return HasOnClick() || handled;
+    return Widget::OnPointerEvent(event);
   }
   if (event.action == PointerAction::kUp) {
-    if (visual_pressed_) {
+    if (visual_pressed_ && event.pointer_id == press_pointer_id_) {
       visual_pressed_ = false;
       MarkPaintDirty();
     }
@@ -122,7 +135,55 @@ void Button::OnPointerCancel() {
     visual_pressed_ = false;
     MarkPaintDirty();
   }
+  press_pointer_id_ = 0;
   Widget::OnPointerCancel();
+}
+
+void Button::OnPointerCancel(const PointerEvent& event) {
+  // A release/cancel for another pointer must not clear this Button's press
+  // visual or its base press state.
+  if (visual_pressed_ && event.pointer_id != press_pointer_id_) {
+    return;
+  }
+  OnPointerCancel();
+}
+
+void Button::OnHoverEvent(bool entered) {
+  // Disabled (callback-less) Buttons never receive hover through hit testing
+  // and do not show a hover state even for direct calls. A Button that becomes
+  // disabled while hovered still delivers the matching leave.
+  if (!HasOnClick()) {
+    if (!entered && visual_hovered_) {
+      visual_hovered_ = false;
+      MarkPaintDirty();
+      auto callback = on_hover_;
+      if (callback) {
+        callback(false);
+      }
+    }
+    return;
+  }
+  if (visual_hovered_ == entered) {
+    return;
+  }
+  visual_hovered_ = entered;
+  MarkPaintDirty();
+  // Snapshot the callback before invoking: it may replace itself or remove the
+  // Button, so no member is touched afterwards.
+  auto callback = on_hover_;
+  if (callback) {
+    callback(entered);
+  }
+}
+
+void Button::CollectSemantics(SemanticsNode& node) const {
+  Widget::CollectSemantics(node);
+  if (node.label.empty()) {
+    node.label = label_;
+  }
+  if (!HasOnClick()) {
+    node.flags |= SemanticFlag::kDisabled;
+  }
 }
 
 void Button::Paint(PaintContext& context) const {
@@ -131,6 +192,11 @@ void Button::Paint(PaintContext& context) const {
     background.red = std::min(1.0F, background.red + 0.12F);
     background.green = std::min(1.0F, background.green + 0.12F);
     background.blue = std::min(1.0F, background.blue + 0.12F);
+  } else if (visual_hovered_ && HasOnClick()) {
+    // Hover is a subtler lift than the pressed state.
+    background.red = std::min(1.0F, background.red + 0.06F);
+    background.green = std::min(1.0F, background.green + 0.06F);
+    background.blue = std::min(1.0F, background.blue + 0.06F);
   }
   background.alpha *= Opacity();
   if (background.alpha > 0.0F) {

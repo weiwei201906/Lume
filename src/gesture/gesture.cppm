@@ -21,11 +21,16 @@ class GestureDetector : public Widget {
   auto SetOnDragEnd(std::function<void()> callback) -> GestureDetector&;
 
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
+  // Cancels an in-flight tap or drag without invoking on_tap or on_drag_end.
+  void OnPointerCancel() override;
+  // Ignores cancels for pointers this detector is not tracking.
+  void OnPointerCancel(const PointerEvent& event) override;
 
  protected:
   // Copies callbacks and drag threshold onto a retained detector when a parent
   // rebuild reuses it; the child is reconciled declaratively.
   void UpdateFrom(const Widget& next) override;
+  void CollectSemantics(SemanticsNode& node) const override;
 
  private:
   std::function<void()> on_tap_;
@@ -39,6 +44,10 @@ class GestureDetector : public Widget {
   float drag_threshold_ = 6.0F;
   bool pressed_ = false;
   bool dragging_ = false;
+  // A detector tracks at most one pointer at a time: the id of the pointer
+  // that pressed it. Events for other pointers are ignored, so two detectors
+  // can own two simultaneous drags without interfering.
+  std::uint32_t pointer_id_ = 0;
 };
 
 }  // namespace lume
