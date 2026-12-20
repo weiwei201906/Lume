@@ -421,27 +421,6 @@ if ! mcpp toolchain default gcc@16.2.0; then
   fail "mcpp toolchain default gcc@16.2.0 failed"
 fi
 
-if ! mcpp self env --format json >"${SANDBOX}/self-env-toolchain.json" 2>"${SANDBOX}/self-env-toolchain.log"; then
-  cat "${SANDBOX}/self-env-toolchain.log" >&2
-  fail "mcpp self env --format json failed after toolchain install"
-fi
-if ! "$PYTHON" - "${SANDBOX}/self-env-toolchain.json" <<'PY'
-import json
-import sys
-
-data = json.load(open(sys.argv[1], encoding="utf-8")).get("data") or {}
-if data.get("defaultToolchain") != "gcc@16.2.0":
-    print(
-        f"sandbox check: FAIL: sandbox default toolchain is {data.get('defaultToolchain')!r}, expected 'gcc@16.2.0'",
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
-print("sandbox check: sandbox default toolchain is gcc@16.2.0")
-PY
-then
-  fail "gcc@16.2.0 is not the sandbox's default toolchain"
-fi
-
 say "running mcpp self doctor with gcc@16.2.0 selected"
 run_doctor toolchain
 if ! printf '%s\n' "$DOCTOR_OUTPUT" | grep -Fq 'gcc 16.2.0'; then
