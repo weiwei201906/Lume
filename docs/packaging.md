@@ -77,12 +77,12 @@ compatibility contract.
 ### Source archive layout
 
 `scripts/package-release.sh` builds the release archive. It runs
-`mcpp publish --dry-run`, which archives the committed `HEAD` tree, extracts
+`scripts/make-source-archive.sh` (a `git archive` of committed `HEAD`; mcpp 2026.12.18.1's publish hashing step is not used), extracts
 that source archive, adds the native payloads, and repacks the result as
 `target/dist/weiwei201906.lume-<version>.tar.gz`. The base archive's top-level
 directory keeps mcpp's `lume-<version>/` name; the asset filename is the
 namespaced one. The packer is fail-closed: it removes stale matching tarballs
-before publishing, requires `mcpp publish --dry-run` to exit 0 and produce
+before packaging, requires the source-archive step to produce
 exactly one fresh archive, verifies the payloads, and replaces the final
 namespaced archive only after repacking succeeds. The archive holds:
 
@@ -277,7 +277,7 @@ CI. It requires:
 It fails closed:
 
 1. Removes stale `*lume-<version>.tar.gz` files and `target/dist/SHA256SUMS`.
-2. Runs `mcpp publish --dry-run`; a nonzero exit fails the check.
+2. Runs `scripts/make-source-archive.sh`; a nonzero exit fails the check.
 3. Requires exactly one fresh `*lume-<version>.tar.gz` and a non-empty archive.
 4. Generates the Form A descriptor with `scripts/emit-xpkg.py` and validates it
    with `mcpp xpkg parse --all-os`; the descriptor must reference the version
@@ -332,7 +332,7 @@ mcpp build
 mcpp test
 ```
 
-`mcpp publish --dry-run` alone produces the base source archive before the
+`scripts/make-source-archive.sh` produces the base source archive before the
 payloads are added. Use `scripts/package-release.sh` (as CD does) for the
 release asset, or set `LUME_THIRDPARTY_DIR`/`LUME_INSTALL_DIR` when testing the
 base archive.
@@ -564,4 +564,5 @@ build of the archive. CI definitions run `check-package.sh` on Linux and the
 Windows/MinGW OpenGL build; the CD `Windows build-matrix leg` job builds the Windows
 payload. macOS builds/consumers, index publication, and the public GitHub git
 URL are not verified here.
+
 

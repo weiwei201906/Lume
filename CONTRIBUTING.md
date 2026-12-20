@@ -31,7 +31,7 @@ experimental and is not a required CI job; see [docs/backends.md](docs/backends.
 ```bash
 ./scripts/check.sh --fast      # version metadata, ASCII, clang-format
 ./scripts/check.sh --tidy      # glog header, then clang-tidy
-./scripts/check.sh --package   # publish dry-run, SHA, clean consumer (clean tree)
+./scripts/check.sh --package   # source archive, SHA, clean consumer (clean tree)
 ./scripts/check.sh --all       # fast, build, test, bench, tidy, package
 ```
 
@@ -104,5 +104,6 @@ failures print per-translation-unit logs under `.tidy/logs/`.
   wrong or the spelling is required by the standard/library.
 - Update `docs/` when behavior or contracts change. `docs/architecture.md` is
   the normative design; the README GitDiagram is a generated overview.
+
 
 

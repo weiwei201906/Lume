@@ -234,7 +234,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and when to run which
 gate.
 
 Run the package consumer check (requires a clean working tree; builds the
-library, runs `mcpp publish --dry-run`, verifies the SHA-256 independently, and
+library, creates the source archive with `scripts/make-source-archive.sh`, verifies the SHA-256 independently, and
 builds and runs a headless downstream consumer):
 
 ```bash
@@ -390,6 +390,7 @@ index is reported as SKIP, not as a pass.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
 
 
 

@@ -48,7 +48,7 @@ for archive in "$DIST_DIR"/*"lume-${VERSION}.tar.gz"; do
 done
 shopt -u nullglob
 if (( ${#FRESH[@]} != 1 )); then
-  echo "mcpp publish --dry-run must produce exactly one fresh *lume-${VERSION}.tar.gz; found ${#FRESH[@]}" >&2
+  echo "source archive step must produce exactly one fresh *lume-${VERSION}.tar.gz; found ${#FRESH[@]}" >&2
   if (( ${#FRESH[@]} > 0 )); then
     printf '  %s\n' "${FRESH[@]}" >&2
   fi
@@ -56,11 +56,11 @@ if (( ${#FRESH[@]} != 1 )); then
 fi
 SOURCE="${FRESH[0]}"
 if [[ "$SOURCE" != "$PUBLISH_ARCHIVE" ]]; then
-  echo "mcpp publish --dry-run produced unexpected archive $SOURCE (expected $PUBLISH_ARCHIVE)" >&2
+  echo "source archive step produced unexpected archive $SOURCE (expected $PUBLISH_ARCHIVE)" >&2
   exit 1
 fi
 if [[ ! -s "$SOURCE" ]]; then
-  echo "mcpp publish --dry-run produced an empty archive: $SOURCE" >&2
+  echo "source archive step produced an empty archive: $SOURCE" >&2
   exit 1
 fi
 
@@ -129,3 +129,4 @@ tar -czf "$STAGED" -C "$TMP" "$(basename "$PACKAGE_ROOT")"
 mv -f "$STAGED" "$FINAL_ARCHIVE"
 rm -f "$SOURCE"
 echo "wrote $FINAL_ARCHIVE"
+
