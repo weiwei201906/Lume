@@ -1,0 +1,200 @@
+name: backend-payloads
+
+# Reusable Windows native payload build for the non-OpenGL backends.
+#
+# OpenGL payloads come from the Linux+Windows matrix in build.yml. This workflow
+# builds the remaining required release variants from source:
+#
+#   windows-x64-vulkan  -> lume-payload-windows-x64-vulkan
+#   windows-x64-d3d12   -> lume-payload-windows-x64-d3d12
+#
+# Each leg uses the same Windows/MinGW toolchain setup as build.yml and
+# payloads.yml, configures the native stack with LUME_BACKEND/backend-specific
+# build and install directories, lets scripts/build-thirdparty.sh fetch the
+# pinned shaderc/SPIRV-Cross/Vulkan payloads, verifies the installed backend
+# marker and required archives, and uploads the install tree. CD's release job
+# downloads both artifacts; a failure on either leg blocks the release. The
+# install trees stay isolated (thirdparty/_install-<backend>) so a backend
+# payload can never be confused with the OpenGL tree.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref to build; defaults to the caller's ref"
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to build; defaults to the selected ref"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  payload:
+    name: payload (${{ matrix.variant }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: windows-x64-vulkan
+            backend: vulkan
+            build_jobs: 4
+          - variant: windows-x64-d3d12
+            backend: d3d12
+            build_jobs: 4
+    defaults:
+      run:
+        # The MSYS2 shell provides make/gcc for the native stack; the runner's
+        # Python/mcpp tools stay on PATH via path-type: inherit.
+        shell: msys2 {0}
+    env:
+      LUME_BACKEND: ${{ matrix.backend }}
+      # Keep the Vulkan and D3D12 build/install trees separate from each other
+      # and from the OpenGL thirdparty/_build + thirdparty/_install tree.
+      LUME_BUILD_DIR: thirdparty/_build-${{ matrix.backend }}
+      LUME_INSTALL_DIR: thirdparty/_install-${{ matrix.backend }}
+      # GitHub-hosted runners have 4 vCPUs / 16 GB RAM; same cap as build.yml.
+      LUME_BUILD_JOBS: ${{ matrix.build_jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: false
+
+      # Before the MSYS2 environment exists on Windows, steps still need a
+      # shell that is available on the runner; Git Bash works here.
+      - name: Initialize submodules with retry
+        shell: bash
+        run: ./scripts/bootstrap.sh
+
+      # ---- Toolchain setup (kept in sync with build.yml and payloads.yml) ---
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          # Keep the runner's Python/mcpp tools on PATH inside the MSYS2 shell.
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+            zstd
+
+      - name: Install mcpp (Windows)
+        shell: bash
+        run: |
+          python -m pip install "mcpp-bin==2026.12.18.1"
+          scripts_dir="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "${scripts_dir}" >> "$GITHUB_PATH"
+
+      - name: Select the MinGW GCC toolchain
+        run: |
+          # mcpp's first run on Windows defaults to LLVM/MSVC; the native
+          # thirdparty stack and build.mcpp link against MinGW GCC.
+          mcpp toolchain install gcc@16.2.0
+          mcpp toolchain default gcc@16.2.0
+
+      - name: Expose the MinGW GCC toolchain to the build
+        run: |
+          # Keep this block in sync with build.yml: it determines the compiler
+          # that builds the native stack (and therefore the payload).
+          if [ -n "${USERPROFILE:-}" ] && command -v cygpath >/dev/null 2>&1; then
+            MCPP_HOME="$(cygpath -u "$USERPROFILE")/.mcpp"
+          else
+            MCPP_HOME="$HOME/.mcpp"
+          fi
+          GCC_BIN="$MCPP_HOME/registry/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin"
+          if [ ! -x "$GCC_BIN/g++.exe" ]; then
+            echo "mcpp MinGW GCC 16.2 not found at $GCC_BIN" >&2
+            exit 1
+          fi
+          cygpath -w "$GCC_BIN" >> "$GITHUB_PATH"
+          echo "CC=$(cygpath -w "$GCC_BIN/gcc.exe")" >> "$GITHUB_ENV"
+          echo "CXX=$(cygpath -w "$GCC_BIN/g++.exe")" >> "$GITHUB_ENV"
+
+      - name: Expose Python for shaderc
+        shell: bash
+        run: |
+          # shaderc's build-version generation needs a Windows Python path.
+          # Pass the mixed-style path to CMake via LUME_PYTHON (build-thirdparty.sh
+          # forwards it as Python_EXECUTABLE/Python3_EXECUTABLE). Using Git Bash
+          # avoids MSYS2's own Python, which is not installed here.
+          python_exe="$(python -c 'import sys; print(sys.executable)')"
+          if [ -z "${python_exe}" ]; then
+            echo "could not resolve the Windows Python executable for shaderc" >&2
+            exit 1
+          fi
+          if command -v cygpath >/dev/null 2>&1; then
+            python_exe="$(cygpath -m "${python_exe}")"
+          fi
+          echo "LUME_PYTHON=${python_exe}" >> "$GITHUB_ENV"
+          echo "LUME_PYTHON=${python_exe}"
+
+      - name: Show toolchain
+        run: |
+          uname -s
+          uname -m
+          g++ --version | head -n 1
+          cmake --version | head -n 1
+          zstd --version
+          echo "LUME_BACKEND=${LUME_BACKEND}"
+          echo "LUME_BUILD_DIR=${LUME_BUILD_DIR}"
+          echo "LUME_INSTALL_DIR=${LUME_INSTALL_DIR}"
+          echo "LUME_PYTHON=${LUME_PYTHON:-}"
+          python --version
+          command -v mcpp
+          mcpp --version
+
+      # ---- Native thirdparty build -----------------------------------------
+      - name: Build native thirdparty
+        run: |
+          start=$SECONDS
+          ./scripts/build-thirdparty.sh
+          echo "native thirdparty build: $((SECONDS - start))s with LUME_BUILD_JOBS=${LUME_BUILD_JOBS}"
+
+      # Fail closed before uploading: the payload must carry the requested
+      # backend marker, the Tgfx archive, and the shader toolchain archives
+      # build.mcpp links for every non-OpenGL backend.
+      - name: Verify native payload
+        run: |
+          set -euo pipefail
+          marker="$(tr -d '\r\n' < "${LUME_INSTALL_DIR}/lume_backend.txt")"
+          if [ "${marker}" != "${LUME_BACKEND}" ]; then
+            echo "payload marker '${marker}' does not match LUME_BACKEND='${LUME_BACKEND}'" >&2
+            exit 1
+          fi
+          if [ "${marker}" != "vulkan" ] && [ "${marker}" != "d3d12" ]; then
+            echo "unexpected backend marker '${marker}'" >&2
+            exit 1
+          fi
+          test -f "${LUME_INSTALL_DIR}/lib/tgfx.a"
+          test -d "${LUME_INSTALL_DIR}/include"
+          for archive in libshaderc_combined.a libspirv-cross-core.a \
+            libspirv-cross-glsl.a libspirv-cross-hlsl.a libspirv-cross-msl.a \
+            libspirv-cross-cpp.a libspirv-cross-reflect.a; do
+            if [ ! -f "${LUME_INSTALL_DIR}/lib/${archive}" ]; then
+              echo "payload is missing lib/${archive}" >&2
+              exit 1
+            fi
+          done
+          echo "native payload ${LUME_BACKEND}: ${LUME_INSTALL_DIR}"
+          ls -l "${LUME_INSTALL_DIR}/lib"
+
+      - name: Upload backend native payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: lume-payload-${{ matrix.variant }}
+          path: thirdparty/_install-${{ matrix.backend }}
+          if-no-files-found: error
+          retention-days: 7

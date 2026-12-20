@@ -1,16 +1,22 @@
 name: native-payloads
 
-# Rolling native thirdparty payloads for Linux x64 and Windows x64 (OpenGL).
+# Rolling native thirdparty payloads for the supported release variants:
 #
-# This workflow publishes the native thirdparty install tree (thirdparty/_install)
-# as rolling release assets on the `native-rolling` prerelease, so CI, CD, and
-# external users do not depend on the Actions cache (which is branch-scoped,
-# capped at 10 GB, and evicted after inactivity). A push to main that can change
-# the native stack, or a manual dispatch from main, rebuilds both payloads and
-# publishes:
+#   linux-x64-gl        (Linux x64, EGL/OpenGL)
+#   windows-x64-gl      (Windows x64, WGL/OpenGL, MinGW)
+#   windows-x64-vulkan  (Windows x64, Vulkan, MinGW)
+#   windows-x64-d3d12   (Windows x64, D3D12, MinGW)
+#
+# This workflow publishes the native thirdparty install trees as rolling release
+# assets on the `native-rolling` prerelease, so CI, CD, and external users do
+# not depend on the Actions cache (which is branch-scoped, capped at 10 GB, and
+# evicted after inactivity). A push to main that can change the native stack, or
+# a manual dispatch from main, rebuilds every variant and publishes:
 #
 #   native-linux-x64-gl.tar.zst
 #   native-windows-x64-gl.tar.zst
+#   native-windows-x64-vulkan.tar.zst
+#   native-windows-x64-d3d12.tar.zst
 #   native-payloads.json
 #   SHA256SUMS
 #
@@ -21,12 +27,15 @@ name: native-payloads
 # (the same key build.yml computes), compiler, CMake, file-set hash, and
 # submodule commits, plus each asset's SHA-256 and size.
 #
-# build.yml downloads these assets only when the manifest's payload key matches
-# the key for its own checkout; otherwise (or on any download, checksum, or
-# layout failure) it falls back to building from source. The rolling assets are
-# best-effort, cache-like artifacts: a missing, stale, or rejected asset costs
-# build time, never correctness. The publish job is the only job with
-# contents: write, and it only runs for refs/heads/main.
+# build.yml's OpenGL legs download the linux/windows assets only when the
+# manifest's payload key matches the key for their checkout; otherwise (or on any
+# download, checksum, or layout failure) they fall back to building from source.
+# The manifest keeps those two entries keyed `linux` and `windows` unchanged for
+# build.yml/backward compatibility; the Vulkan and D3D12 entries are additive
+# keys (`windows-vulkan`, `windows-d3d12`). The rolling assets are best-effort,
+# cache-like artifacts: a missing, stale, or rejected asset costs build time,
+# never correctness. The publish job is the only job with contents: write, and
+# it only runs for refs/heads/main.
 on:
   push:
     branches:
@@ -55,30 +64,60 @@ jobs:
   build:
     name: payload (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: linux
+            variant: linux-x64-gl
+            backend: opengl
             os: ubuntu-latest
             shell: bash
             asset: native-linux-x64-gl.tar.zst
             meta: native-linux-x64-gl.json
+            build_dir: thirdparty/_build
+            install_dir: thirdparty/_install
             build_jobs: 4
           - name: windows
+            variant: windows-x64-gl
+            backend: opengl
             os: windows-latest
             shell: msys2 {0}
             asset: native-windows-x64-gl.tar.zst
             meta: native-windows-x64-gl.json
+            build_dir: thirdparty/_build
+            install_dir: thirdparty/_install
+            build_jobs: 4
+          - name: windows-vulkan
+            variant: windows-x64-vulkan
+            backend: vulkan
+            os: windows-latest
+            shell: msys2 {0}
+            asset: native-windows-x64-vulkan.tar.zst
+            meta: native-windows-x64-vulkan.json
+            build_dir: thirdparty/_build-vulkan
+            install_dir: thirdparty/_install-vulkan
+            build_jobs: 4
+          - name: windows-d3d12
+            variant: windows-x64-d3d12
+            backend: d3d12
+            os: windows-latest
+            shell: msys2 {0}
+            asset: native-windows-x64-d3d12.tar.zst
+            meta: native-windows-x64-d3d12.json
+            build_dir: thirdparty/_build-d3d12
+            install_dir: thirdparty/_install-d3d12
             build_jobs: 4
     defaults:
       run:
         shell: ${{ matrix.shell }}
     env:
-      # OpenGL is the only backend with published payloads; this matches the
-      # backend build.yml requests for both OS legs.
-      LUME_BACKEND: opengl
+      # The key material includes the backend, so each variant gets its own key.
+      # The linux/windows (OpenGL) keys are unchanged for build.yml consumers.
+      LUME_BACKEND: ${{ matrix.backend }}
+      LUME_BUILD_DIR: ${{ matrix.build_dir }}
+      LUME_INSTALL_DIR: ${{ matrix.install_dir }}
       LUME_BUILD_JOBS: ${{ matrix.build_jobs }}
     steps:
       - uses: actions/checkout@v4
@@ -150,6 +189,24 @@ jobs:
           echo "CC=$(cygpath -w "$GCC_BIN/gcc.exe")" >> "$GITHUB_ENV"
           echo "CXX=$(cygpath -w "$GCC_BIN/g++.exe")" >> "$GITHUB_ENV"
 
+      - name: Expose Python for shaderc
+        if: runner.os == 'Windows' && matrix.backend != 'opengl'
+        shell: bash
+        run: |
+          # shaderc's build-version generation needs a Windows Python path for
+          # the Vulkan/D3D12 payloads. build-thirdparty.sh forwards LUME_PYTHON
+          # as Python_EXECUTABLE/Python3_EXECUTABLE to CMake.
+          python_exe="$(python -c 'import sys; print(sys.executable)')"
+          if [ -z "${python_exe}" ]; then
+            echo "could not resolve the Windows Python executable for shaderc" >&2
+            exit 1
+          fi
+          if command -v cygpath >/dev/null 2>&1; then
+            python_exe="$(cygpath -m "${python_exe}")"
+          fi
+          echo "LUME_PYTHON=${python_exe}" >> "$GITHUB_ENV"
+          echo "LUME_PYTHON=${python_exe}"
+
       - name: Show toolchain
         run: |
           uname -s
@@ -157,6 +214,10 @@ jobs:
           g++ --version | head -n 1
           cmake --version | head -n 1
           zstd --version
+          echo "LUME_BACKEND=${LUME_BACKEND}"
+          echo "LUME_BUILD_DIR=${LUME_BUILD_DIR}"
+          echo "LUME_INSTALL_DIR=${LUME_INSTALL_DIR}"
+          echo "LUME_PYTHON=${LUME_PYTHON:-}"
           command -v python3 || command -v python
 
       # ---- Payload key and build -------------------------------------------
@@ -219,13 +280,20 @@ jobs:
           asset="${{ matrix.asset }}"
           meta="target/payload/${{ matrix.meta }}"
           platform="${{ matrix.name }}"
+          backend="${LUME_BACKEND}"
           out="target/payload/${asset}"
           mkdir -p target/payload
 
-          # Archive from thirdparty so the root entry is _install/: extracting in
-          # thirdparty restores thirdparty/_install, and external users can set
-          # LUME_INSTALL_DIR to <extract-dir>/_install.
-          tar -C thirdparty -cf - _install | zstd -T0 -19 -q -f -o "${out}"
+          # Each backend installs into its own tree. Stage it as _install/ so
+          # every archive keeps the same top-level layout: extracting the asset
+          # gives <extract-dir>/_install, and external users set LUME_INSTALL_DIR
+          # to that directory regardless of backend.
+          stage="$(mktemp -d)"
+          trap 'rm -rf "${stage}"' EXIT
+          cp -a "${LUME_INSTALL_DIR}" "${stage}/_install"
+          tar -C "${stage}" -cf - _install | zstd -T0 -19 -q -f -o "${out}"
+          rm -rf "${stage}"
+          trap - EXIT
 
           listing="$(zstd -dc "${out}" | tar -tf -)"
           if printf '%s\n' "${listing}" | grep -Evq '^_install(/|$)'; then
@@ -242,9 +310,20 @@ jobs:
           test -f "${stage}/_install/lib/tgfx.a"
           test -d "${stage}/_install/include"
           test -f "${stage}/_install/lume_backend.txt"
-          if [ "$(tr -d '\r' < "${stage}/_install/lume_backend.txt")" != "opengl" ]; then
-            echo "payload backend marker is not opengl" >&2
+          marker="$(tr -d '\r\n' < "${stage}/_install/lume_backend.txt")"
+          if [ "${marker}" != "${backend}" ]; then
+            echo "payload backend marker '${marker}' does not match LUME_BACKEND='${backend}'" >&2
             exit 1
+          fi
+          if [ "${backend}" != "opengl" ]; then
+            for archive in libshaderc_combined.a libspirv-cross-core.a \
+              libspirv-cross-glsl.a libspirv-cross-hlsl.a libspirv-cross-msl.a \
+              libspirv-cross-cpp.a libspirv-cross-reflect.a; do
+              if [ ! -f "${stage}/_install/lib/${archive}" ]; then
+                echo "payload is missing lib/${archive}" >&2
+                exit 1
+              fi
+            done
           fi
           rm -rf "${stage}"
           trap - EXIT
@@ -371,8 +450,22 @@ jobs:
 
           dist = pathlib.Path("dist")
           expected = {
-              "linux": ("native-linux-x64-gl.tar.zst", "native-linux-x64-gl.json"),
-              "windows": ("native-windows-x64-gl.tar.zst", "native-windows-x64-gl.json"),
+              "linux": ("native-linux-x64-gl.tar.zst", "native-linux-x64-gl.json", "opengl"),
+              "windows": (
+                  "native-windows-x64-gl.tar.zst",
+                  "native-windows-x64-gl.json",
+                  "opengl",
+              ),
+              "windows-vulkan": (
+                  "native-windows-x64-vulkan.tar.zst",
+                  "native-windows-x64-vulkan.json",
+                  "vulkan",
+              ),
+              "windows-d3d12": (
+                  "native-windows-x64-d3d12.tar.zst",
+                  "native-windows-x64-d3d12.json",
+                  "d3d12",
+              ),
           }
           common_fields = (
               "repository",
@@ -383,7 +476,7 @@ jobs:
           )
           payloads = {}
           common = None
-          for platform, (asset, meta) in expected.items():
+          for platform, (asset, meta, backend) in expected.items():
               asset_path = dist / asset
               meta_path = dist / meta
               if not asset_path.is_file() or not meta_path.is_file():
@@ -392,6 +485,8 @@ jobs:
               payload = leg.get("payload")
               if not isinstance(payload, dict) or payload.get("asset") != asset:
                   sys.exit(f"{meta}: payload asset mismatch")
+              if payload.get("backend") != backend:
+                  sys.exit(f"{meta}: payload backend mismatch")
               if payload.get("layout") != "_install":
                   sys.exit(f"{meta}: unexpected payload layout {payload.get('layout')!r}")
               digest = hashlib.sha256()
@@ -415,9 +510,11 @@ jobs:
               "schema": 1,
               "release": "native-rolling",
               "description": (
-                  "Rolling native thirdparty payloads for Lume: Linux x64 and Windows x64, "
-                  "OpenGL. Each archive contains a top-level _install/ directory; extract it "
-                  "and set LUME_INSTALL_DIR to the extracted _install directory."
+                  "Rolling native thirdparty payloads for Lume: linux-x64-gl, "
+                  "windows-x64-gl, windows-x64-vulkan, and windows-x64-d3d12. Each archive "
+                  "contains a top-level _install/ directory; extract it and set "
+                  "LUME_INSTALL_DIR to the extracted _install directory. The manifest keeps "
+                  "the OpenGL entries keyed linux and windows for build.yml compatibility."
               ),
               **common,
               "generated_at": datetime.datetime.now(
@@ -430,8 +527,12 @@ jobs:
           )
           print(f"wrote dist/native-payloads.json for {common['source_commit']}")
           PY
-          ( cd dist && sha256sum native-linux-x64-gl.tar.zst \
-              native-windows-x64-gl.tar.zst native-payloads.json > SHA256SUMS )
+          ( cd dist && sha256sum \
+              native-linux-x64-gl.tar.zst \
+              native-windows-x64-gl.tar.zst \
+              native-windows-x64-vulkan.tar.zst \
+              native-windows-x64-d3d12.tar.zst \
+              native-payloads.json > SHA256SUMS )
           cat dist/SHA256SUMS
           ( cd dist && sha256sum -c SHA256SUMS )
 
@@ -450,7 +551,7 @@ jobs:
               --prerelease \
               --target "${GITHUB_SHA}" \
               --title "Native payloads (rolling)" \
-              --notes "Rolling native thirdparty payloads for Lume: Linux x64 and Windows x64, OpenGL. Rebuilt by the native-payloads workflow on main. See native-payloads.json for the source commit, compiler, and submodule revisions. These assets are not versioned release artifacts."
+              --notes "Rolling native thirdparty payloads for Lume: linux-x64-gl, windows-x64-gl, windows-x64-vulkan, and windows-x64-d3d12. Rebuilt by the native-payloads workflow on main. See native-payloads.json for the source commit, compiler, and submodule revisions. These assets are not versioned release artifacts."
           fi
           # Assets, manifest, and checksums are replaced with --clobber. Consumers
           # verify the manifest key and SHA-256 before extracting, so a download
@@ -459,6 +560,8 @@ jobs:
           gh release upload "${TAG}" \
             dist/native-linux-x64-gl.tar.zst \
             dist/native-windows-x64-gl.tar.zst \
+            dist/native-windows-x64-vulkan.tar.zst \
+            dist/native-windows-x64-d3d12.tar.zst \
             dist/native-payloads.json \
             dist/SHA256SUMS \
             --clobber

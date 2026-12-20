@@ -7,11 +7,13 @@ name: build
 # performance budgets, and (on Linux) the mcpp package/consumer check, so a tag
 # release cannot ship unless the Windows Lume build and tests pass too.
 #
-# The Windows leg also uploads its native thirdparty install tree as the
-# `lume-windows-payload` artifact when `upload-windows-payload` is set; CD's
-# release job consumes that artifact instead of rebuilding the payload in a
-# separate job. The uploaded tree is either the rolling payload extracted below
-# or the source build, and both use the same thirdparty/_install layout.
+# When CD requests them, the native legs also upload their thirdparty install
+# trees: the Linux leg as `lume-linux-payload` and the Windows leg as
+# `lume-windows-payload`. CD's release job packages those two OpenGL payloads
+# (as `_install` and `_install-windows`) instead of rebuilding them, so the
+# published archives contain exactly the trees this matrix built and tested.
+# The uploaded trees are either the rolling payloads extracted below or the
+# source builds, and both use the same thirdparty/_install layout.
 #
 # The native thirdparty install tree (thirdparty/_install) is normally fetched
 # from the `native-rolling` prerelease that .github/workflows/payloads.yml
@@ -38,6 +40,11 @@ on:
         required: false
         type: boolean
         default: false
+      upload-linux-payload:
+        description: "Upload the Linux thirdparty install tree as lume-linux-payload"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ref:
@@ -47,6 +54,11 @@ on:
         default: ""
       upload-windows-payload:
         description: "Upload the Windows thirdparty install tree as lume-windows-payload"
+        required: false
+        type: boolean
+        default: false
+      upload-linux-payload:
+        description: "Upload the Linux thirdparty install tree as lume-linux-payload"
         required: false
         type: boolean
         default: false
@@ -440,5 +452,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lume-windows-payload
+          path: thirdparty/_install
+          if-no-files-found: error
+
+      # CD consumes this artifact in its release job as the Linux OpenGL payload.
+      # It is the same install tree the Linux build, tests, and package check
+      # above just used.
+      - name: Upload Linux native payload
+        if: runner.os == 'Linux' && inputs.upload-linux-payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: lume-linux-payload
           path: thirdparty/_install
           if-no-files-found: error

@@ -23,8 +23,9 @@ jobs:
   # formatting, and clang-tidy (via scripts/check.sh --tidy, the same script CI
   # uses, so the glog header setup is not duplicated here). The native
   # build, tests, performance budgets, and the Linux package/consumer check run
-  # in the reusable build workflow below; release depends on that workflow and
-  # therefore on both the Linux and the Windows legs passing.
+  # in the reusable build workflow below; release depends on that workflow, on
+  # the Windows Vulkan/D3D12 payload workflow, and therefore on every required
+  # payload leg passing.
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -90,19 +91,32 @@ jobs:
           retention-days: 7
 
   # Same reusable Linux+Windows build/test/bench workflow CI runs. Besides
-  # gating the release on the Windows Lume build and tests, the Windows leg
-  # uploads its native thirdparty install tree (lume-windows-payload), which the
-  # release job below packages. That replaces the former package-windows job
-  # and avoids building the Windows native stack a second time.
+  # gating the release on both platforms' Lume build and tests, the legs upload
+  # their native OpenGL thirdparty install trees: the Linux tree as
+  # `lume-linux-payload` and the Windows tree as `lume-windows-payload` (the
+  # existing artifact name). The release job below packages exactly those trees
+  # as `_install` and `_install-windows`; neither OpenGL payload is rebuilt.
   build:
     needs: preflight
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ needs.preflight.outputs.tag }}
+      upload-linux-payload: true
       upload-windows-payload: true
 
+  # Windows Vulkan and D3D12 payloads. These two variants have no OpenGL matrix
+  # leg to reuse, so the reusable backend-payloads workflow builds them on
+  # Windows/MinGW with LUME_BACKEND and isolated build/install trees. Release
+  # needs this job, so a failed or missing backend leg blocks publication.
+  payloads:
+    name: backend payloads
+    needs: preflight
+    uses: ./.github/workflows/backend-payloads.yml
+    with:
+      ref: ${{ needs.preflight.outputs.tag }}
+
   release:
-    needs: [preflight, build]
+    needs: [preflight, build, payloads]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -132,7 +146,7 @@ jobs:
           fi
           echo "notes=${notes}" >> "$GITHUB_ENV"
 
-      - name: Install build tools and GL headers
+      - name: Install packaging tools and Linux GL/X11 headers
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ make libssl-dev \
@@ -141,44 +155,78 @@ jobs:
       - name: Install mcpp
         run: python3 -m pip install --user "mcpp-bin==2026.12.18.1"
 
-      - name: Build native thirdparty
-        run: ./scripts/build-thirdparty.sh
+      # All four native payloads come from the gating jobs above. These artifact
+      # names and paths must match build.yml and backend-payloads.yml exactly.
+      - name: Download Linux OpenGL native payload
+        uses: actions/download-artifact@v4
+        with:
+          name: lume-linux-payload
+          path: thirdparty/_install
 
-      - name: Download Windows native payload
+      - name: Download Windows OpenGL native payload
         uses: actions/download-artifact@v4
         with:
           name: lume-windows-payload
           path: thirdparty/_install-windows
 
-      - name: Package source tarball
+      - name: Download Windows Vulkan native payload
+        uses: actions/download-artifact@v4
+        with:
+          name: lume-payload-windows-x64-vulkan
+          path: thirdparty/_install-vulkan
+
+      - name: Download Windows D3D12 native payload
+        uses: actions/download-artifact@v4
+        with:
+          name: lume-payload-windows-x64-d3d12
+          path: thirdparty/_install-d3d12
+
+      # Builds, from one source archive (git archive HEAD), the default combined
+      # OpenGL archive plus the four per-platform/per-backend archives, the Form
+      # A descriptor for the default archive, release-matrix.json, and
+      # SHA256SUMS. The script is fail-closed and verifies every payload marker.
+      - name: Package release matrix
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          PYTHON: python3
+          LUME_PAYLOAD_LINUX_GL: thirdparty/_install
+          LUME_PAYLOAD_WINDOWS_GL: thirdparty/_install-windows
+          LUME_PAYLOAD_WINDOWS_VULKAN: thirdparty/_install-vulkan
+          LUME_PAYLOAD_WINDOWS_D3D12: thirdparty/_install-d3d12
+        run: ./scripts/package-matrix-release.sh
+
+      - name: Validate release artifacts
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          ./scripts/package-release.sh
-          tarball="target/dist/weiwei201906.lume-${VERSION}.tar.gz"
-          if [ ! -f "$tarball" ]; then
-            echo "package step produced no namespaced tarball" >&2
-            exit 1
-          fi
-          asset="$(basename "$tarball")"
-          python3 scripts/emit-xpkg.py \
-            --manifest mcpp.toml \
-            --tarball "$tarball" \
-            --asset "$asset" \
-            --output target/dist/weiwei201906.lume.lua
+          set -euo pipefail
+          for asset in \
+            "weiwei201906.lume-${VERSION}.tar.gz" \
+            "weiwei201906.lume-${VERSION}-linux-x64-gl.tar.gz" \
+            "weiwei201906.lume-${VERSION}-windows-x64-gl.tar.gz" \
+            "weiwei201906.lume-${VERSION}-windows-x64-vulkan.tar.gz" \
+            "weiwei201906.lume-${VERSION}-windows-x64-d3d12.tar.gz"; do
+            if [ ! -s "target/dist/${asset}" ]; then
+              echo "missing release archive: target/dist/${asset}" >&2
+              exit 1
+            fi
+          done
           mcpp xpkg parse --all-os target/dist/weiwei201906.lume.lua
-          sha256sum "$tarball" > target/dist/SHA256SUMS
-          cat target/dist/SHA256SUMS
-          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
-          echo "ASSET=$asset" >> "$GITHUB_ENV"
+          ( cd target/dist && sha256sum -c SHA256SUMS )
+          cat target/dist/release-matrix.json
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
           name: lume-package-${{ needs.preflight.outputs.version }}
           path: |
-            ${{ env.TARBALL }}
+            target/dist/weiwei201906.lume-${{ needs.preflight.outputs.version }}.tar.gz
+            target/dist/weiwei201906.lume-${{ needs.preflight.outputs.version }}-linux-x64-gl.tar.gz
+            target/dist/weiwei201906.lume-${{ needs.preflight.outputs.version }}-windows-x64-gl.tar.gz
+            target/dist/weiwei201906.lume-${{ needs.preflight.outputs.version }}-windows-x64-vulkan.tar.gz
+            target/dist/weiwei201906.lume-${{ needs.preflight.outputs.version }}-windows-x64-d3d12.tar.gz
             target/dist/weiwei201906.lume.lua
+            target/dist/release-matrix.json
             target/dist/SHA256SUMS
           if-no-files-found: error
 
@@ -186,6 +234,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.preflight.outputs.tag }}
+          VERSION: ${{ needs.preflight.outputs.version }}
           NOTES: ${{ env.notes }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -197,9 +246,13 @@ jobs:
               --verify-tag
           fi
           gh release upload "$TAG" \
-            "$TARBALL" \
+            "target/dist/weiwei201906.lume-${VERSION}.tar.gz" \
+            "target/dist/weiwei201906.lume-${VERSION}-linux-x64-gl.tar.gz" \
+            "target/dist/weiwei201906.lume-${VERSION}-windows-x64-gl.tar.gz" \
+            "target/dist/weiwei201906.lume-${VERSION}-windows-x64-vulkan.tar.gz" \
+            "target/dist/weiwei201906.lume-${VERSION}-windows-x64-d3d12.tar.gz" \
             target/dist/weiwei201906.lume.lua \
+            target/dist/release-matrix.json \
             target/dist/SHA256SUMS \
             --clobber
           gh release view "$TAG" --json url,assets --jq '{url, assets: [.assets[].name]}'
-

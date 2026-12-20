@@ -79,6 +79,10 @@ if [[ -d thirdparty/_install-windows ]]; then
   # beside the Linux one; build.mcpp selects _install-windows on Windows.
   cp -a thirdparty/_install-windows "$PACKAGE_ROOT/thirdparty/_install-windows"
 fi
+# git archive records the taitank submodule as an empty directory. Remove that
+# placeholder first so cp does not nest the subtree as thirdparty/taitank/taitank.
+rm -rf "$PACKAGE_ROOT/thirdparty/taitank"
+mkdir -p "$PACKAGE_ROOT/thirdparty"
 cp -a thirdparty/taitank "$PACKAGE_ROOT/thirdparty/taitank"
 cp -a thirdparty/taitank/src "$PACKAGE_ROOT/taitank-src"
 rm -rf "$PACKAGE_ROOT/thirdparty/taitank/.git"
@@ -129,4 +133,3 @@ tar -czf "$STAGED" -C "$TMP" "$(basename "$PACKAGE_ROOT")"
 mv -f "$STAGED" "$FINAL_ARCHIVE"
 rm -f "$SOURCE"
 echo "wrote $FINAL_ARCHIVE"
-
