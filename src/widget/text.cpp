@@ -16,6 +16,7 @@ Text::Text(std::string text, float font_size, Color color, std::string font_path
       font_size_(font_size),
       color_(color) {
   LayoutNodeRef()->SetTextNode();
+  SetSemanticRole(SemanticRole::kText);
   // The callback is owned by this widget's LayoutNode and is only invoked
   // while the widget is alive through a shared_ptr.
   LayoutNodeRef()->SetMeasureFunction(
@@ -77,6 +78,13 @@ void Text::Paint(PaintContext& context) const {
   color.alpha *= Opacity();
   context.DrawText(text_, {bounds.left, bounds.top + TopTextBaseline(metrics)}, font_size_, color,
                    font_path_);
+}
+
+void Text::CollectSemantics(SemanticsNode& node) const {
+  Widget::CollectSemantics(node);
+  if (node.label.empty()) {
+    node.label = text_;
+  }
 }
 
 auto Text::Build(Widget::Options options) -> std::shared_ptr<Text> {

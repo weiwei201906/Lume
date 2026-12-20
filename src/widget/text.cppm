@@ -28,6 +28,7 @@ class Text : public Widget {
  protected:
   void UpdateFrom(const Widget& next) override;
   void Paint(PaintContext& context) const override;
+  void CollectSemantics(SemanticsNode& node) const override;
   auto Measure(float max_width, float max_height) const -> Size;
 
  private:
