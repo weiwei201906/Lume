@@ -2,15 +2,17 @@
 
 Lume is published as one mcpp package: name `lume` in namespace
 `weiwei201906`, so its package identity is `weiwei201906.lume`. The manifest
-version is `0.1.8` in `mcpp.toml`. Lume is a library-only source package with one
+version is `0.2.1` in `mcpp.toml`. Lume is a library-only source package with one
 library target: a consumer declares a dependency, mcpp resolves the package
 into the build, and the release asset is a source tarball.
 
-The release archive embeds two native OpenGL payloads and Taitank sources:
-`thirdparty/_install` for Linux and `thirdparty/_install-windows` for Windows
-MinGW. A clean Linux or Windows consumer can build Lume without bootstrapping
-the native stack; `build.mcpp` selects the tree for the host. macOS has no
-embedded payload and still needs its own native install tree.
+The default release archive embeds two native OpenGL payloads and Taitank
+sources: `thirdparty/_install` for Linux and `thirdparty/_install-windows` for
+Windows MinGW. Per-platform/per-backend variant archives each embed one matching
+`thirdparty/_install` (`linux-x64-gl`, `windows-x64-gl`, `windows-x64-vulkan`,
+`windows-x64-d3d12`). A clean consumer can build Lume without bootstrapping the
+native stack; `build.mcpp` selects the tree from `lume_backend.txt`. macOS has
+no embedded payload and still needs its own native install tree.
 
 This page covers:
 
@@ -35,7 +37,7 @@ newer (the pin; `mcpplibs.os` 0.4.14 needs mcpp >= 2026.12.13.1 through openkal
 | `[package] name` | `lume` |
 | `[package] namespace` | `weiwei201906` |
 | package identity | `weiwei201906.lume` |
-| `[package] version` | `0.1.8` |
+| `[package] version` | `0.2.1` |
 | `[package] standard` | `c++23` |
 | `[package] license` | `GPL-3.0-or-later` |
 | `[package] repo` | `https://github.com/weiwei201906/Lume` |
@@ -76,18 +78,17 @@ compatibility contract.
 
 ### Source archive layout
 
-`scripts/package-release.sh` builds the release archive. It runs
-`scripts/make-source-archive.sh` (a `git archive` of committed `HEAD`; mcpp 2026.12.18.1's publish hashing step is not used), extracts
-that source archive, adds the native payloads, and repacks the result as
-`target/dist/weiwei201906.lume-<version>.tar.gz`. The base archive's top-level
-directory keeps mcpp's `lume-<version>/` name; the asset filename is the
-namespaced one. The packer is fail-closed: it removes stale matching tarballs
-before packaging, requires the source-archive step to produce
-exactly one fresh archive, verifies the payloads, and replaces the final
-namespaced archive only after repacking succeeds. The archive holds:
+`scripts/package-matrix-release.sh` (used by CD) builds the default combined
+OpenGL archive and the four variant archives from one
+`scripts/make-source-archive.sh` source archive (`git archive` of committed
+`HEAD`; mcpp 2026.12.18.1's publish hashing step is not used), plus the Form A
+descriptor, `release-matrix.json`, and `SHA256SUMS`. `scripts/package-release.sh`
+remains a standalone helper for the default archive only. The top-level
+directory in every archive is `weiwei201906.lume-<version>/`; variant archive
+names add `-<platform>-<backend>`. The default archive holds:
 
 ```text
-lume-0.1.8/
+weiwei201906.lume-0.2.1/
   .clang-format, .clang-tidy, .gitattributes, .gitignore, .gitmodules
   .github/ (workflows, templates)
   CHANGELOG.md, LICENSE, README.md
@@ -114,7 +115,7 @@ The archive carries two install trees, both built by
     `libGL`, and `libcrypto` shared libraries, so a clean consumer does not
     need the matching `-dev` packages.
 - `thirdparty/_install-windows/` is the Windows MinGW OpenGL payload. CD's
-  `Windows build-matrix leg` job builds it with the mcpp MinGW GCC 16.2 toolchain and
+  Windows build-matrix leg builds it with the mcpp MinGW GCC 16.2 toolchain and
   the same install layout (`lib/`, `include/`, `lume_backend.txt`). It is a
   MinGW/WGL build and does not contain X11/EGL/GLES development files.
 
@@ -124,7 +125,7 @@ The archive carries two install trees, both built by
 `thirdparty/_install/lib/libX11.so`; when the Windows tree is present, it also
 validates `thirdparty/_install-windows/lib/tgfx.a`. The script accepts `PYTHON`
 (default `python3`) for reading `mcpp.toml`. CD's release job downloads the
-Windows payload artifact before packaging, so the published v0.1.8 archive
+Windows payload artifact before packaging; `package-matrix-release.sh` also packages the Vulkan/D3D12 payloads, so the published default archive
 contains both trees.
 
 The archive is still a source archive. The eight native dependency submodules
@@ -133,7 +134,7 @@ The archive is still a source archive. The eight native dependency submodules
 the native stack from scratch still needs a git checkout with submodules. The
 archive carries enough to build Lume against the embedded Linux and Windows
 OpenGL payloads; it does not carry macOS native libraries. The Windows payload
-is MinGW/OpenGL only; Vulkan and D3D12 stacks are not embedded.
+is MinGW/OpenGL. The default archive embeds OpenGL only; variant archives embed the matching `windows-x64-vulkan` or `windows-x64-d3d12` payload.
 
 ### The build program
 
@@ -329,7 +330,7 @@ With `LUME_INSTALL_DIR` unset, `build.mcpp` selects that tree on Windows, so a
 clean Windows consumer of the release archive needs no install-tree override
 either; the same `mcpp build`/`mcpp test` commands apply.
 
-The embedded payloads are OpenGL only, and neither is a macOS tree. macOS
+The default archive's embedded payloads are OpenGL only; variant archives carry one matching backend payload (Windows GL/Vulkan/D3D12 or Linux GL). None is a macOS tree. macOS
 consumers must point `LUME_INSTALL_DIR` (and `LUME_THIRDPARTY_DIR` when the
 thirdparty root differs) at a native macOS install tree. Without one,
 `build.mcpp` exits with an actionable missing-tree error. Do not reuse the Linux
@@ -516,7 +517,7 @@ intended configuration rather than a verified run:
   (`thirdparty/_install-windows`) OpenGL payloads; it does not embed macOS
   native libraries. Windows consumers of the v0.1.8 archive no longer need
   `LUME_INSTALL_DIR`; macOS consumers still do.
-- **The embedded payloads are OpenGL only.** Linux uses EGL/X11 and Windows
+- **The default embedded payloads are OpenGL only; variant archives cover Windows Vulkan/D3D12.** Linux uses EGL/X11 and Windows
   uses MinGW/WGL. Vulkan, D3D12, and Metal are not part of the release archive;
   consumers select them by naming a matching source-built install tree.
 - **Older release archives are Linux-only.** The v0.1.5 and v0.1.6 archives
@@ -578,5 +579,7 @@ build of the archive. CI definitions run `check-package.sh` on Linux and the
 Windows/MinGW OpenGL build; the CD `Windows build-matrix leg` job builds the Windows
 payload. macOS builds/consumers, index publication, and the public GitHub git
 URL are not verified here.
+
+
 
 

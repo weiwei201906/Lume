@@ -58,9 +58,10 @@ the adapter has been verified. `platform/macos.mm` is not part of the tidy pass
 ## Verified locally
 
 The Windows Vulkan and D3D12 paths were built with the pinned payloads and the
-MinGW GCC 16.1.0 toolchain. Both backends were smoke-tested locally with the
-library and its package consumer. These backends are not part of CI; only the
-OpenGL paths are automated.
+MinGW toolchain. Both backends are smoke-tested locally with the library and
+its package consumer. CD's `backend-payloads.yml` builds their native payloads
+for the release artifacts; PR CI still runs the Linux/Windows OpenGL validation
+matrix, and Vulkan/D3D12 runtime smoke tests remain local.
 
 The MinGW prelude at `thirdparty/shims/mingw_prelude.h` is required for the
 Vulkan and D3D12 paths: Tgfx assumes the Microsoft SDK include order, while
@@ -147,16 +148,21 @@ which is the Linux OpenGL tree that CI builds.
   CGL/Metal surface creation and presentation remain unverified until a macOS
   host runs them.
 - **Vulkan and D3D12 are Windows adapters.** Linux Vulkan needs an X11
-  `VulkanWindow`, which Tgfx does not expose. Both Windows paths were verified
-  by local runs and are not automated in CI.
+  `VulkanWindow`, which Tgfx does not expose. CD builds Windows Vulkan/D3D12
+  payloads and ships them as `windows-x64-vulkan` / `windows-x64-d3d12` variant
+  archives; runtime smoke tests for those backends remain local, while OpenGL
+  remains the CI-runtime-tested backend.
 - **Metal is an explicit macOS opt-in** and shares the shaderc/SPIRV-Cross
   payload; it is not built in CI.
-- **Release payloads are OpenGL only.** The archive carries the Linux EGL/X11
-  tree in `thirdparty/_install` and the Windows MinGW/WGL tree in
-  `thirdparty/_install-windows`; Vulkan, D3D12, and Metal require source builds
-  with a matching install tree. macOS has no embedded payload and consumers
-  must supply their own native tree.
-- **OpenGL remains the release-verified backend.** Linux EGL/X11 and
-  Windows/MinGW WGL are the CI-tested paths.
+- **Release payloads cover Linux/Windows OpenGL plus Windows Vulkan/D3D12.**
+  The default archive carries the Linux EGL/X11 tree in `thirdparty/_install`
+  and the Windows MinGW/WGL tree in `thirdparty/_install-windows`; variant
+  archives carry one matching `thirdparty/_install` for `linux-x64-gl`,
+  `windows-x64-gl`, `windows-x64-vulkan`, or `windows-x64-d3d12`. Linux Vulkan
+  and macOS are excluded by design; macOS consumers must supply their own
+  native tree.
+- **OpenGL remains the release-verified default backend.** Linux EGL/X11 and
+  Windows/MinGW WGL are the CI-runtime-tested paths; the default archive and
+  mcpp-index descriptor stay OpenGL.
 
 
