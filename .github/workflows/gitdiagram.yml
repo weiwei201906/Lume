@@ -1,0 +1,43 @@
+name: gitdiagram
+
+# Keeps the detailed Mermaid flowchart in README in sync with GitDiagram's
+# Markdown twin. The compact GitDiagram picture is hotlinked directly in the
+# README; this workflow refreshes the detailed block that GitHub Markdown
+# cannot execute dynamically. GitDiagram only redraws its diagram when its
+# Regenerate action is used, so this is a pull, not a source of truth.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gitdiagram-refresh
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refresh detailed Mermaid flowchart from GitDiagram
+        run: python3 scripts/refresh-gitdiagram.py
+      - name: Commit the refreshed flowchart
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "GitDiagram flowchart is already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs: refresh GitDiagram Mermaid flowchart"
+          git push

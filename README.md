@@ -100,83 +100,105 @@ details.
 
 ### Detailed flowchart
 
-The Mermaid flowchart below is the detailed architecture snapshot (the dynamic
-GitDiagram picture above is the compact overview). It is kept as a visible,
-clickable diagram; regenerate/update it with the architecture when layers or
-modules change.
+The Mermaid flowchart below is refreshed from GitDiagram's Markdown twin
+(`https://gitdiagram.com/weiwei201906/lume.md`) by the scheduled
+`.github/workflows/gitdiagram.yml` workflow. After using **Regenerate** on
+GitDiagram, run `python3 scripts/refresh-gitdiagram.py` (or dispatch the
+workflow) to pull the new detailed flowchart into this block. The dynamic
+picture above is the compact overview; this is the detailed, clickable
+flowchart.
 
+<!-- GITDIAGRAM:MERMA:START -->
 ```mermaid
 flowchart TD
 
 subgraph group_framework["UI framework"]
   node_config["Configuration<br/>[config.cpp]"]
-  node_application["Application<br/>[app.cpp]"]
+  node_app["Application<br/>[app.cpp]"]
   node_widget_tree["Widget tree<br/>[widget.cpp]"]
   node_widgets["Widgets and state"]
   node_layout["Flex layout<br/>[layout.cpp]"]
   node_gestures["Gestures and input<br/>[gesture.cpp]"]
-  node_render["Paint recording"]
+  node_paint["Paint recording<br/>[render.cppm]"]
 end
 
-subgraph group_engine["Engine runtime"]
-  node_foundation["Queues and scheduler"]
-  node_engine_state["Engine state machine"]
+subgraph group_runtime["Engine runtime"]
+  node_engine["Engine state<br/>[state.cppm]"]
   node_render_thread["Render thread<br/>[render_thread.cpp]"]
+  node_foundation["Queues and scheduler"]
 end
 
-subgraph group_embedder["Platform embedder"]
-  node_native_window["Native window and GPU"]
-  node_platform_adapter["Platform adapters"]
+subgraph group_text_motion["Text and animation"]
+  node_animation["Animation<br/>[animation.cpp]"]
+  node_font_metrics["Font metrics<br/>[font_metrics.cpp]"]
+  node_font_size["Font size rules<br/>[font_size.h]"]
 end
 
-subgraph group_text["Text and animation"]
-  node_text_metrics["CPU font metrics<br/>[font_metrics.cpp]"]
-  node_font_cache["Typeface cache<br/>[typeface_cache.h]"]
+subgraph group_embedder["Native embedder"]
+  node_native_window["Native window"]
+  node_typeface_cache["Typeface cache<br/>[typeface_cache.h]"]
   node_blob_cache["Text blob cache<br/>[text_blob_cache.h]"]
-  node_animation["Animation controllers<br/>[animation.cpp]"]
+  node_teardown["Window teardown"]
+  node_platform_api["Platform interface<br/>[platform.h]"]
+  node_platform_events["Raw input events<br/>[platform_events.h]"]
+  node_linux_adapter["Linux adapter<br/>[linux.cpp]"]
+  node_windows_adapter["Windows adapter<br/>[win32.cpp]"]
+  node_mac_adapter["macOS adapter<br/>[macos.mm]"]
 end
 
-node_developer(("Application developer"))
-node_tgfx["Tgfx graphics device"]
+node_developer(("App developer"))
+node_tgfx["Tgfx graphics"]
 
-node_developer -->|"creates"| node_config
-node_developer -->|"runs"| node_application
-node_application -->|"uses"| node_config
-node_application -->|"owns root"| node_widget_tree
+node_developer -->|"configures"| node_config
+node_developer -->|"runs"| node_app
+node_app -->|"uses"| node_config
+node_app -->|"owns root"| node_widget_tree
 node_widget_tree -->|"mounts"| node_widgets
 node_widgets -->|"uses"| node_layout
-node_widgets -->|"records paint"| node_render
+node_widgets -->|"records paint"| node_paint
 node_widget_tree -->|"routes input"| node_gestures
-node_application -->|"starts"| node_engine_state
-node_engine_state -->|"uses channels"| node_foundation
-node_engine_state -->|"dispatches"| node_render_thread
-node_render_thread -->|"consumes commands"| node_render
-node_render_thread -->|"presents frames"| node_native_window
-node_native_window -->|"creates window"| node_platform_adapter
-node_platform_adapter -->|"creates graphics window"| node_tgfx
+node_app -->|"starts"| node_engine
+node_engine -->|"uses channels"| node_foundation
+node_engine -->|"dispatches work"| node_render_thread
+node_render_thread -->|"consumes commands"| node_paint
+node_widgets -->|"measures text"| node_font_metrics
+node_font_metrics -->|"validates sizes"| node_font_size
+node_native_window -->|"validates sizes"| node_font_size
+node_native_window -->|"resolves fonts"| node_typeface_cache
+node_native_window -->|"caches text"| node_blob_cache
+node_native_window -->|"creates and polls"| node_platform_api
+node_native_window -->|"orders cleanup"| node_teardown
+node_platform_api -->|"uses event types"| node_platform_events
+node_linux_adapter -->|"implements"| node_platform_api
+node_windows_adapter -->|"implements"| node_platform_api
+node_mac_adapter -.->|"implements"| node_platform_api
 node_native_window -->|"draws and presents"| node_tgfx
-node_widgets -->|"measures text"| node_text_metrics
-node_native_window -->|"resolves typeface"| node_font_cache
-node_native_window -->|"caches text blobs"| node_blob_cache
+node_platform_api -->|"creates graphics window"| node_tgfx
 node_widgets -->|"uses animations"| node_animation
 node_animation -->|"schedules coroutines"| node_foundation
 
 click node_config "https://github.com/weiwei201906/lume/blob/main/src/config/config.cpp"
-click node_application "https://github.com/weiwei201906/lume/blob/main/src/app/app.cpp"
+click node_app "https://github.com/weiwei201906/lume/blob/main/src/app/app.cpp"
 click node_widget_tree "https://github.com/weiwei201906/lume/blob/main/src/widget/widget.cpp"
 click node_widgets "https://github.com/weiwei201906/lume/tree/main/src/widget"
 click node_layout "https://github.com/weiwei201906/lume/blob/main/src/layout/layout.cpp"
 click node_gestures "https://github.com/weiwei201906/lume/blob/main/src/gesture/gesture.cpp"
-click node_render "https://github.com/weiwei201906/lume/tree/main/src/render"
-click node_foundation "https://github.com/weiwei201906/lume/tree/main/src/foundation"
-click node_engine_state "https://github.com/weiwei201906/lume/tree/main/src/engine"
+click node_paint "https://github.com/weiwei201906/lume/blob/main/src/render/render.cppm"
+click node_engine "https://github.com/weiwei201906/lume/blob/main/src/engine/state.cppm"
 click node_render_thread "https://github.com/weiwei201906/lume/blob/main/src/engine/render_thread.cpp"
-click node_native_window "https://github.com/weiwei201906/lume/blob/main/src/embedder/embedder_common.cpp"
-click node_platform_adapter "https://github.com/weiwei201906/lume/tree/main/platform"
-click node_text_metrics "https://github.com/weiwei201906/lume/blob/main/src/text/font_metrics.cpp"
-click node_font_cache "https://github.com/weiwei201906/lume/blob/main/src/embedder/typeface_cache.h"
-click node_blob_cache "https://github.com/weiwei201906/lume/blob/main/src/embedder/text_blob_cache.h"
+click node_foundation "https://github.com/weiwei201906/lume/tree/main/src/foundation"
 click node_animation "https://github.com/weiwei201906/lume/blob/main/src/animation/animation.cpp"
+click node_font_metrics "https://github.com/weiwei201906/lume/blob/main/src/text/font_metrics.cpp"
+click node_font_size "https://github.com/weiwei201906/lume/blob/main/src/text/font_size.h"
+click node_native_window "https://github.com/weiwei201906/lume/blob/main/src/embedder/embedder_common.cpp"
+click node_typeface_cache "https://github.com/weiwei201906/lume/blob/main/src/embedder/typeface_cache.h"
+click node_blob_cache "https://github.com/weiwei201906/lume/blob/main/src/embedder/text_blob_cache.h"
+click node_teardown "https://github.com/weiwei201906/lume/blob/main/src/embedder/native_window_teardown.h"
+click node_platform_api "https://github.com/weiwei201906/lume/blob/main/platform/platform.h"
+click node_platform_events "https://github.com/weiwei201906/lume/blob/main/platform/platform_events.h"
+click node_linux_adapter "https://github.com/weiwei201906/lume/blob/main/platform/linux.cpp"
+click node_windows_adapter "https://github.com/weiwei201906/lume/blob/main/platform/win32.cpp"
+click node_mac_adapter "https://github.com/weiwei201906/lume/blob/main/platform/macos.mm"
 
 classDef toneNeutral fill:#f8fafc,stroke:#334155,stroke-width:1.5px,color:#0f172a
 classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
@@ -185,13 +207,13 @@ classDef toneMint fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
 classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
 classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
 classDef toneTeal fill:#ccfbf1,stroke:#0f766e,stroke-width:1.5px,color:#134e4a
-class node_config,node_application,node_widget_tree,node_widgets,node_layout,node_gestures,node_render toneBlue
-class node_foundation,node_engine_state,node_render_thread toneAmber
-class node_native_window,node_platform_adapter toneMint
-class node_text_metrics,node_font_cache,node_blob_cache,node_animation toneRose
+class node_config,node_app,node_widget_tree,node_widgets,node_layout,node_gestures,node_paint toneBlue
+class node_engine,node_render_thread,node_foundation toneAmber
+class node_animation,node_font_metrics,node_font_size toneMint
+class node_native_window,node_typeface_cache,node_blob_cache,node_teardown,node_platform_api,node_platform_events,node_linux_adapter,node_windows_adapter,node_mac_adapter toneRose
 class node_developer,node_tgfx toneIndigo
 ```
-
+<!-- GITDIAGRAM:MERMA:END -->
 ## Requirements
 
 - mcpp 2026.12.18.1 or newer (`mcpplibs.os` 0.4.14 needs mcpp >= 2026.12.13.1;
