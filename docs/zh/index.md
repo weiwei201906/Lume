@@ -36,8 +36,9 @@ features:
 :::
 
 ::: warning 实验性支持
-**macOS** 仍为实验性适配器，不在 CI 中构建。**Linux Vulkan** 在当前 locked
-Tgfx 版本中不可用。排除项记录在 `release-matrix.json` 中。
+**macOS arm64 OpenGL/CGL** 已在 CI 中构建并做无头测试，但不是发布 payload；
+Metal 仍属实验性且不在 CI 中构建。**Linux Vulkan** 在当前 locked Tgfx 版本中
+不可用。排除项记录在 `release-matrix.json` 中。
 :::
 
 ## 当前版本

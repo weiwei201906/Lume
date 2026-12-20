@@ -19,8 +19,9 @@ stack once per checkout:
 On Windows, use the **MSYS2 MINGW64** shell and the mcpp MinGW GCC 16.2
 toolchain. Set `CC` and `CXX` to the mcpp toolchain binaries if they are not on
 `PATH`, and set `CMAKE_MAKE_PROGRAM` to `mingw32-make` if CMake cannot find it.
-Windows CI runs the same headless tests as Linux. macOS remains experimental and
-is not a CI job; see [docs/backends.md](docs/backends.md).
+Windows CI runs the same headless tests as Linux. macOS arm64 OpenGL/CGL runs the
+same headless build/tests in CI and is not a released payload; see
+[docs/backends.md](docs/backends.md).
 
 ## Local gates
 

@@ -7,6 +7,10 @@ name: native-payloads
 #   windows-x64-vulkan  (Windows x64, Vulkan, MinGW)
 #   windows-x64-d3d12   (Windows x64, D3D12, MinGW)
 #
+# macOS is CI-tested in build.yml (OpenGL/CGL, arm64) but is intentionally not
+# a released payload and has no rolling asset here. The macOS leg therefore
+# always uses the Actions cache or a source build; no macOS payload is packaged.
+#
 # This workflow publishes the native thirdparty install trees as rolling release
 # assets on the `native-rolling` prerelease, so CI, CD, and external users do
 # not depend on the Actions cache (which is branch-scoped, capped at 10 GB, and
@@ -25,7 +29,9 @@ name: native-payloads
 # can extract it anywhere and set LUME_INSTALL_DIR to the extracted _install
 # directory. native-payloads.json records the source commit, per-leg payload key
 # (the same key build.yml computes), compiler, CMake, file-set hash, and
-# submodule commits, plus each asset's SHA-256 and size.
+# submodule commits (and the FreeType commit pinned by thirdparty/tgfx/DEPS,
+# which is tracked through the tgfx submodule commit), plus each asset's SHA-256
+# and size.
 #
 # build.yml's OpenGL legs download the linux/windows assets only when the
 # manifest's payload key matches the key for their checkout; otherwise (or on any

@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Fetch the pinned backend payloads that Tgfx expects under
+# Fetch the pinned dependencies that Tgfx expects under
 # thirdparty/tgfx/third_party. These are build-time dependencies, not Lume
 # submodules, because they live inside the tgfx submodule worktree.
 #
 # Usage:
+#   scripts/fetch-backend-deps.sh opengl
 #   scripts/fetch-backend-deps.sh vulkan
 #   scripts/fetch-backend-deps.sh d3d12
 #   scripts/fetch-backend-deps.sh metal
+#
+# FreeType is fetched for every backend: Tgfx compiles its FreeType vector
+# backend against third_party/freetype in its own tree, so Lume no longer
+# carries a separate thirdparty/freetype submodule. The shader/SPIRV payloads
+# are only needed by the non-OpenGL backends.
 #
 # The commit pins come from thirdparty/tgfx/DEPS. Set LUME_FORCE_DEPS=1 to
 # replace an existing checkout.
@@ -15,11 +21,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND="${1:-${LUME_BACKEND:-opengl}}"
 TGfx_THIRD_PARTY="${ROOT}/thirdparty/tgfx/third_party"
-
-if [[ "${BACKEND}" == "opengl" || "${BACKEND}" == "auto" ]]; then
-  echo "backend ${BACKEND} needs no shader payload"
-  exit 0
-fi
 
 fetch_pinned() {
   local url="$1"
@@ -37,6 +38,16 @@ fetch_pinned() {
   git -C "${dir}" checkout -q --detach FETCH_HEAD
   echo "fetched ${url} @ ${commit}"
 }
+
+# Tgfx's DEPS pins FreeType 2.14.3 (0a0221a1), whose FreeType headers are clean
+# under Apple Clang's -Werror; keep this in sync with thirdparty/tgfx/DEPS.
+fetch_pinned https://github.com/freetype/freetype.git \
+  0a0221a1347e2f1e07c395263540026e9a0aa7c7 "${TGfx_THIRD_PARTY}/freetype"
+
+if [[ "${BACKEND}" == "opengl" || "${BACKEND}" == "auto" ]]; then
+  echo "backend ${BACKEND} needs no shader payload"
+  exit 0
+fi
 
 fetch_pinned https://github.com/KhronosGroup/SPIRV-Cross.git \
   ebe2aa0cd80f5eb5cd8a605da604cacf72205f3b "${TGfx_THIRD_PARTY}/SPIRV-Cross"

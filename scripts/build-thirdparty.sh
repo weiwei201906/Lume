@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the native thirdparty stack (Tgfx, FreeType, glog, and the small
-# vendor libraries Tgfx needs) and install it under thirdparty/_install.
+# Build the native thirdparty stack (Tgfx plus its pinned FreeType, glog, and
+# the small vendor libraries Tgfx needs) and install it under thirdparty/_install.
 #
 # Environment:
 #   LUME_BUILD_JOBS  cmake --build parallelism. Defaults to the available CPUs
@@ -56,9 +56,10 @@ mkdir -p "${THIRDPARTY}/tgfx/third_party/vendor_tools"
 cp "${THIRDPARTY}/stubs/vendor.cmake" "${THIRDPARTY}/tgfx/third_party/vendor_tools/vendor.cmake"
 
 BACKEND="${LUME_BACKEND:-auto}"
-if [[ "${BACKEND}" != "opengl" && "${BACKEND}" != "auto" ]]; then
-  "${ROOT}/scripts/fetch-backend-deps.sh" "${BACKEND}"
-else
+# FreeType comes from Tgfx's DEPS pin and is fetched for every backend; the
+# shader payloads are fetched only for the backends that need them.
+"${ROOT}/scripts/fetch-backend-deps.sh" "${BACKEND}"
+if [[ "${BACKEND}" == "opengl" || "${BACKEND}" == "auto" ]]; then
   # Keep tgfx's configure-time shaderc sync out of the OpenGL build.
   mkdir -p "${THIRDPARTY}/tgfx/third_party/shaderc/third_party/glslang"
 fi

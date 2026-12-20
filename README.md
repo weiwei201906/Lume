@@ -12,7 +12,7 @@ VitePress and deployed by CD to GitHub Pages).
 ## Quick start
 
 Use **mcpp 2026.12.18.1**, **GCC 16.2**, and **CMake 3.20+** on Linux or Windows
-(**Git Bash**); see [Requirements](#requirements).
+(**Git Bash**), or mcpp and CMake on Apple Silicon macOS; see [Requirements](#requirements).
 
 ```bash
 ./scripts/bootstrap.sh          # initialize thirdparty submodules
@@ -21,19 +21,26 @@ Use **mcpp 2026.12.18.1**, **GCC 16.2**, and **CMake 3.20+** on Linux or Windows
 ./scripts/test.sh               # mcpp test
 ```
 
+FreeType is not a separate submodule: `scripts/fetch-backend-deps.sh`, called by
+`scripts/build-thirdparty.sh` for every backend, fetches the revision Tgfx pins
+in `thirdparty/tgfx/DEPS` (**FreeType 2.14.3**, `0a0221a1`) into
+`thirdparty/tgfx/third_party/freetype`.
+
 See [Build](#build) and [CONTRIBUTING.md](CONTRIBUTING.md); the **current release
 is [v0.2.1](docs/release-notes/v0.2.1.md)** (history: [CHANGELOG.md](CHANGELOG.md)).
 
 ## Status
 
 **v0.2.1** is functional on **Linux (EGL/X11)** and **Windows/MinGW (WGL)** with
-**61 tests** passing. **macOS is experimental** and not built in CI.
+**61 tests** passing. **macOS is CI-tested** with OpenGL/CGL (headless build,
+tests, benchmarks) but has no release payload; Metal remains experimental and
+is not built in CI.
 
 | Area | Implemented |
 | --- | --- |
 | **Framework** | Widgets, per-root `WidgetTree` (**per-tree ownership**, **keyed reconciliation**), state layer, Taitank layout, registry, gestures, coroutines |
 | **Layout, DPI, input** | **Incremental bounds** (`LayoutStats`), **logical-DIP** geometry and fonts, Windows per-monitor v2 scaling, hover, **per-pointer capture**, UTF-8 selection, **TextField scroll**, **Win32-only IME preedit**, pull-only `Semantics()` |
-| **Engine and embedder** | Two-thread pipeline, bounded channels, **single in-flight frame** with fail-closed timeout; Win32/X11 Tgfx windows; FreeType metrics |
+| **Engine and embedder** | Two-thread pipeline, bounded channels, **single in-flight frame** with fail-closed timeout; Win32/X11/CGL Tgfx windows; FreeType metrics (Tgfx's pinned 2.14.3) |
 
 **Known limitations**
 
@@ -195,14 +202,16 @@ class node_developer,node_tgfx toneIndigo
 | `mcpp` / compiler | **2026.12.18.1** or newer (CI pin; `mcpplibs.os` 0.4.14 needs >= 2026.12.13.1), **GCC 16.2** via mcpp's default toolchain |
 | Native build and lint | **CMake 3.20+**, **Bash** (**Git Bash** on Windows), **clang-format** and **clang-tidy** |
 
-CI runs on **Linux** and **Windows/MinGW (MSYS2 MINGW64)**: both build, test,
-and enforce release benchmark budgets; Linux also runs lint, clang-tidy, and
-`scripts/check-package.sh`. Pull requests lint only affected TUs; full clang-tidy
-runs on main/`v*` pushes, manual dispatch, CD preflight, and **nightly at 03:17
-UTC**. Native thirdparty usually comes from **`native-rolling`** assets (key,
-SHA-256, layout, and backend verified), then the Actions cache and a source
-build. Docs-only pushes and PRs (`**.md`, `docs/**`, `LICENSE`, issue templates)
-**skip CI**, and newer runs for the same ref cancel the previous. See
+CI runs on **Linux**, **Windows/MinGW (MSYS2 MINGW64)**, and **macOS arm64**
+(Apple Clang, OpenGL/CGL): all three build, test, and enforce release benchmark
+budgets; Linux also runs lint, clang-tidy, and `scripts/check-package.sh`.
+Pull requests lint only affected TUs; full clang-tidy runs on main/`v*` pushes,
+manual dispatch, CD preflight, and **nightly at 03:17 UTC**. Native thirdparty
+usually comes from **`native-rolling`** assets on Linux/Windows (key, SHA-256,
+layout, and backend verified); macOS has no rolling asset and uses the Actions
+cache and a source build. Any miss falls back to a source build. Docs-only
+pushes and PRs (`**.md`, `docs/**`, `LICENSE`, issue templates) **skip CI**,
+and newer runs for the same ref cancel the previous. See
 [.github/workflows/ci.yml](.github/workflows/ci.yml) and
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -309,7 +318,7 @@ the release-verified default.
 | Windows x64 | **OpenGL / WGL** | default; CI-tested (MinGW); default + `windows-x64-gl` archives |
 | Windows x64 | **Vulkan** | CD-built payload; `windows-x64-vulkan` archive; local smoke test |
 | Windows x64 | **D3D12** | CD-built payload; `windows-x64-d3d12` archive; local smoke test |
-| macOS | OpenGL / CGL, Metal opt-in | experimental adapter shell; **not built in CI** |
+| macOS | OpenGL / CGL, Metal opt-in | CI-tested arm64 OpenGL/CGL build, headless tests and benchmarks; **no release payload**; Metal experimental and not CI |
 
 **Linux Vulkan is unavailable**: the pinned Tgfx revision has no X11
 `VulkanWindow`. D3D12 needs the `dcomp` and `d3dcompiler` import libraries;
@@ -326,8 +335,8 @@ variables, and the MinGW shader prelude.
 The version lives in `mcpp.toml`, is exposed as `lume::kLumeVersion`, and is
 reused by `--version` and the glog banner. Pushing a `v*` tag runs
 [.github/workflows/cd.yml](.github/workflows/cd.yml): `preflight` (version, ASCII,
-format, clang-tidy), the Linux+Windows build (tests, release benchmarks, Linux
-consumer check), `payloads` (Windows Vulkan/D3D12), then `release`, which requires
+format, clang-tidy), the Linux+Windows+macOS build (tests, release benchmarks,
+Linux consumer check), `payloads` (Windows Vulkan/D3D12), then `release`, which requires
 `docs/release-notes/v<version>.md` (no CHANGELOG fallback) and runs
 `scripts/package-matrix-release.sh`. Any failing leg stops the release.
 
@@ -344,7 +353,8 @@ archive name/SHA-256, platform, backend, marker, exclusions) and `SHA256SUMS`
 (default archive, four variants, descriptor, matrix). Variant archives embed one
 matching `thirdparty/_install` selected via `lume_backend.txt`; set
 `LUME_INSTALL_DIR=<extracted>/thirdparty/_install` for a separate checkout.
-**macOS and Linux Vulkan are excluded by design.**
+**macOS and Linux Vulkan are excluded by design.** macOS OpenGL/CGL is CI-tested
+but not packaged; Linux Vulkan is unavailable in the pinned Tgfx revision.
 
 The default archive remains the mcpp-index package (`weiwei201906.lume`); its Form
 A descriptor is prepared for [`mcpp-index`](https://github.com/mcpplibs/mcpp-index).

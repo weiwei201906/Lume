@@ -12,7 +12,7 @@ Lume 是用 **`mcpp`** 和 **GCC** 构建的 C++23 模块库。欢迎提交 issu
 ```
 
 ::: warning Windows 环境
-Windows 上请使用 **MSYS2 MINGW64** shell 与 mcpp MinGW GCC 16.2 工具链。如果 mcpp 工具链二进制不在 `PATH` 中，请设置 `CC` 和 `CXX`；如果 CMake 找不到 `mingw32-make`，请设置 `CMAKE_MAKE_PROGRAM`。Windows CI 运行与 Linux 相同的无头测试。macOS 仍属实验性支持，没有 CI 作业；见[图形后端](./backends.md)。
+Windows 上请使用 **MSYS2 MINGW64** shell 与 mcpp MinGW GCC 16.2 工具链。如果 mcpp 工具链二进制不在 `PATH` 中，请设置 `CC` 和 `CXX`；如果 CMake 找不到 `mingw32-make`，请设置 `CMAKE_MAKE_PROGRAM`。Windows CI 运行与 Linux 相同的无头测试。macOS arm64 也在 CI 中构建并运行同样的无头测试（OpenGL/CGL，不是发布 payload）；见[图形后端](./backends.md)。
 :::
 
 ## 本地门禁

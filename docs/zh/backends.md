@@ -11,13 +11,13 @@ Lume 在配置原生第三方栈时选择**一个 Tgfx 后端**。后端记录�
 | Windows x64 | `vulkan` | Vulkan，MinGW GCC 16.2 | CD：原生 payload 构建与校验；运行时冒烟测试在本地 | `windows-x64-vulkan` |
 | Windows x64 | `d3d12` | D3D12，MinGW GCC 16.2 | CD：原生 payload 构建与校验；运行时冒烟测试在本地 | `windows-x64-d3d12` |
 | Linux | `vulkan` | 不可用：没有 X11 `VulkanWindow` | 配置阶段拒绝 | 已排除 |
-| macOS | `opengl` | CGL；实验性适配器骨架 | 无 | 无（实验性） |
-| macOS | `metal` | 显式启用；需要着色器 payload | 无 | 无（实验性） |
+| macOS arm64 | `opengl` | CGL/OpenGL | CI：原生构建、无头测试、基准测试 | 无（仅 CI，不发布） |
+| macOS arm64 | `metal` | 显式启用；需要着色器 payload | 无（实验性，不在 CI 中构建） | 无（实验性） |
 
 `thirdparty/CMakeLists.txt` 接受 `auto`、`opengl`、`vulkan`、`d3d12` 和 `metal`；**`auto` 在所有平台上都解析为 `opengl`**。它会在非 Apple Unix 上拒绝 `vulkan`、在 Windows 之外拒绝 `d3d12`、在 Apple 之外拒绝 `metal`。Linux Vulkan 在当前锁定的 Tgfx 版本中没有 X11 `VulkanWindow` 表面，因此 Linux 仍使用 EGL/OpenGL。
 
 ::: warning Linux Vulkan 与 macOS 支持
-**Linux Vulkan 不可用**，不发布相关产物。**macOS 仅属实验性支持**：不在 CI 中构建，发布包也不附带其 payload。详见[限制](#限制)。
+**Linux Vulkan 不可用**，不发布相关产物。**macOS OpenGL/CGL 已在 arm64 上由 CI 构建与测试**，但**不是发布 payload**，发布包也不附带其 payload（Metal 仍属实验性且不在 CI 中构建）。详见[限制](#限制)。
 :::
 
 ## 后端如何选择
@@ -26,29 +26,30 @@ Lume 在配置原生第三方栈时选择**一个 Tgfx 后端**。后端记录�
 
 在 MinGW 上，**非 OpenGL 构建会强制包含 `thirdparty/shims/mingw_prelude.h`**。Tgfx 假定 Microsoft SDK 的头文件包含顺序，而 MinGW 的 `<basetyps.h>` 和 `<rpc.h>` 宏会与 Tgfx 标识符冲突；MinGW 的 OpenGL 构建不使用该前置头文件。D3D12 还需要 `dcomp` 和 `d3dcompiler`：`scripts/build-thirdparty.sh` 会为 MinGW 定位 `libdcomp.a`，当标记为 `d3d12` 时 `build.mcpp` 会链接 `d3d12`、`dcomp` 和 `d3dcompiler`。
 
-Vulkan、D3D12 和 Metal 在运行时把 GLSL 转换为 SPIR-V/HLSL/MSL，并链接 **shaderc**（含 glslang 和 SPIRV-Tools）、**SPIRV-Cross**，以及（对 Vulkan）**Vulkan-Headers、volk 和 VulkanMemoryAllocator**。`scripts/fetch-backend-deps.sh <backend>` 把锁定版本的检出获取到 `thirdparty/tgfx/third_party/`；提交来自 `thirdparty/tgfx/DEPS`，shaderc 的嵌套依赖遵循其自身的 `DEPS`。`scripts/build-thirdparty.sh` 会为除 `opengl`/`auto` 以外的每个后端调用该脚本；OpenGL 和 `auto` 无需着色器 payload。
+Vulkan、D3D12 和 Metal 在运行时把 GLSL 转换为 SPIR-V/HLSL/MSL，并链接 **shaderc**（含 glslang 和 SPIRV-Tools）、**SPIRV-Cross**，以及（对 Vulkan）**Vulkan-Headers、volk 和 VulkanMemoryAllocator**。`scripts/fetch-backend-deps.sh <backend>` 把锁定版本的检出获取到 `thirdparty/tgfx/third_party/`；提交来自 `thirdparty/tgfx/DEPS`，shaderc 的嵌套依赖遵循其自身的 `DEPS`。该脚本还会为**每个**后端（包括 `opengl`/`auto`）把 Tgfx 的 **FreeType** 锁定版本（`2.14.3`，`0a0221a1`）获取到 `thirdparty/tgfx/third_party/freetype`；Lume 没有独立的 `thirdparty/freetype` 子模块。`scripts/build-thirdparty.sh` 会为每个后端调用该脚本，而 OpenGL/`auto` 无需着色器 payload。Tgfx 从该锁定目录编译其 FreeType 矢量后端；FreeType 2.14.3 在 Apple Clang `-Werror` 下可干净编译（旧版针对 `FTPath.cpp` 的 `-Wno-error` 规避已移除）。
 
 ## CI/CD 覆盖范围
 
 | 工作流 | 触发条件 | 覆盖范围 |
 | --- | --- | --- |
-| `ci.yml` -> `build.yml` | 非文档改动推送/PR、夜间计划、手动 | Linux + Windows OpenGL：原生栈、Lume 构建、测试、发布基准测试；Linux `check-package.sh` |
+| `ci.yml` -> `build.yml` | 非文档改动推送/PR、夜间计划、手动 | Linux + Windows + macOS arm64 OpenGL：原生栈、Lume 构建、测试、发布基准测试；Linux `check-package.sh` |
 | `ci.yml` `sandbox-consistency` | 推送 `main`、`v*` 标签、手动 | 在全新 mcpp home 中验证 Linux + Windows 公共默认包；发布前输出 `SKIP` |
-| `cd.yml` `build` -> `build.yml` | CD | Linux + Windows OpenGL；上传 `lume-linux-payload` 和 `lume-windows-payload`；Linux `check-package.sh` |
+| `cd.yml` `build` -> `build.yml` | CD | Linux + Windows + macOS arm64 OpenGL；Linux/Windows 上传 `lume-linux-payload` 和 `lume-windows-payload`，macOS 不上传；Linux `check-package.sh` |
 | `cd.yml` `payloads` -> `backend-payloads.yml` | CD | Windows Vulkan + D3D12 原生栈；校验标记和着色器归档；上传 `lume-payload-windows-x64-vulkan` 和 `lume-payload-windows-x64-d3d12` |
-| `payloads.yml` | 影响原生输入的 `main` 推送、手动 | 在 `native-rolling` 上为全部四个变体发布滚动 `native-<variant>.tar.zst`；仅构建 payload |
+| `payloads.yml` | 影响原生输入的 `main` 推送、手动 | 在 `native-rolling` 上为四个 Linux/Windows 变体发布滚动 `native-<variant>.tar.zst`；仅构建 payload（无 macOS 资源） |
 
-Linux/Windows OpenGL 环节失败**或** Windows Vulkan/D3D12 payload 环节失败，都**会阻止发布**。CD 不会为 Vulkan/D3D12 构建 Lume 或运行 Lume 测试：`backend-payloads.yml` 构建原生栈并校验其安装标记与归档，发布则打包这些目录树。PR CI 只运行 Linux/Windows OpenGL 矩阵。
+Linux、Windows 或 macOS OpenGL 环节失败**或** Windows Vulkan/D3D12 payload 环节失败，都**会阻止发布**。CD 不会为 Vulkan/D3D12 构建 Lume 或运行 Lume 测试：`backend-payloads.yml` 构建原生栈并校验其安装标记与归档，发布则打包这些目录树。PR CI 运行 Linux/Windows/macOS OpenGL 矩阵。macOS 没有滚动 payload，因此其环节始终使用 Actions 缓存或源码构建；其测试是无头的（假窗口 seam），不需要显示器或 GPU 呈现。
 
 ## 本地验证与自动化验证
 
 - **Linux 与 Windows OpenGL** 是自动化运行时路径：CI/CD 构建原生栈和 Lume，运行测试与基准测试；Linux 运行 `check-package.sh`；`sandbox-consistency` 在两个平台上使用公共默认包。它们是**经发布验证的默认后端**。
+- **macOS arm64 OpenGL/CGL** 由 CI 构建并验证（原生栈、Lume 构建、无头测试、基准测试，Apple Clang）；它是**仅 CI 的门禁**，不是发布 payload。测试使用无头假窗口 seam，因此 CI 不实际执行真实 Cocoa 窗口/表面呈现。适配器不再只是格式检查；Metal 仍属实验性且不在 CI 中构建。
 - **Windows Vulkan 与 D3D12** 原生栈由 CD 构建并校验。在 v0.2.1 迭代中，两者都使用锁定版本的 payload 与 MinGW 工具链构建，并在本地用库及其包使用方做了冒烟测试；**运行时冒烟测试仍只在本地进行**，不属于 PR CI。
-- **macOS** 没有 CI 作业，也没有 payload。`platform/macos.mm` 在 Linux 上做格式检查，并被排除在 clang-tidy 之外，但从未在真实 macOS 主机上运行；CGL/Metal 表面创建与呈现**尚未验证**。
+- **macOS** 有 CI 构建/测试环节，但没有 payload。`platform/macos.mm` 在 CI 中用 Apple Clang 编译并运行无头测试；真实窗口/表面呈现与 Metal 仍**尚未验证**。
 
 ## 构建
 
-前置条件为 mcpp 2026.12.18.1、GCC 16.2、CMake 3.20+ 与 Bash（Windows 上使用 MSYS2 MINGW64 或 Git Bash）。先构建原生栈，再让 Lume 使用同一安装树构建。
+前置条件为 mcpp 2026.12.18.1、GCC 16.2（Windows 上为 MinGW GCC 16.2）、CMake 3.20+ 与 Bash（Windows 上使用 MSYS2 MINGW64 或 Git Bash）。在 macOS 上请使用 Apple Silicon 主机，并准备 CMake 与 Xcode Command Line Tools；mcpp 的 macOS wheel 仅支持 arm64。先构建原生栈，再让 Lume 使用同一安装树构建。
 
 ::: tip 隔离非默认安装树
 **为非默认后端使用独立目录**，确保其 `lume_backend.txt` 标记绝不会与 OpenGL 混淆。
@@ -80,8 +81,8 @@ D3D12 使用相同步骤，只需把参数改为 `LUME_BACKEND=d3d12`、`thirdpa
 
 `LUME_PYTHON` 让 CMake 指向用于生成 shaderc 构建版本的 Python；**在 Windows 上构建非 OpenGL 后端时必须显式设置**。在 Linux/macOS 上，会自动找到 `PATH` 中的 `python3` 或 `python`。`LUME_BUILD_JOBS` 设置原生构建并行度（**默认：检测到的 CPU 数上限为 8**）。`scripts/check-package.sh` 会把 `LUME_INSTALL_DIR`/`LUME_THIRDPARTY_DIR` 传给其使用方。
 
-::: warning macOS 构建未经实机验证
-**macOS 仍属实验性支持，不在 CI 中构建**；以下命令是预期的配置方式，并非经过验证的运行结果。
+::: warning macOS 不是发布 payload
+**macOS arm64 OpenGL/CGL 已经过 CI 验证**（构建、无头测试、基准测试），但不是发布 payload，也没有滚动资源；其环节使用 Actions 缓存或源码构建。
 :::
 
 ```bash
@@ -94,5 +95,5 @@ D3D12 使用相同步骤，只需把参数改为 `LUME_BACKEND=d3d12`、`thirdpa
 
 - **Linux Vulkan 不可用。**当前锁定的 Tgfx 版本没有 X11 `VulkanWindow`；`thirdparty/CMakeLists.txt` 会在非 Apple Unix 上拒绝 `LUME_BACKEND=vulkan`。
 - **Vulkan 和 D3D12 是仅限 Windows 的适配器。**CD 会构建其原生 payload 并发布变体归档；运行时冒烟测试仍只在本地进行，OpenGL 仍是经发布验证的默认后端。
-- **macOS 为实验性支持。**没有 CI 作业，也没有内嵌 payload；`platform/macos.mm` 会做格式检查，但未在真实主机上验证。Metal 需要显式启用，共享 shaderc/SPIRV-Cross payload，且不在 CI 中构建。
+- **macOS 经 CI 测试但不发布。**OpenGL/CGL 在 arm64 CI 上构建并运行无头测试；不内嵌或发布 payload，也不实际执行真实窗口/表面呈现。Metal 需要显式启用，共享 shaderc/SPIRV-Cross payload，仍属实验性且不在 CI 中构建。
 - **发布排除项是有意为之。**Linux Vulkan、macOS OpenGL 和 macOS Metal 记录在 `release-matrix.json` 中；默认归档和 mcpp-index descriptor 保持 OpenGL，macOS 使用方需自带原生目录树。

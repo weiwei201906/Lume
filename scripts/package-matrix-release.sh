@@ -525,7 +525,10 @@ manifest = {
         {
             "platform": "macos",
             "backend": "opengl",
-            "reason": "Experimental adapter; not built in CI and no macOS payload is packaged.",
+            "reason": (
+                "CI-tested on arm64 (OpenGL/CGL) but not a released payload; "
+                "no macOS payload is packaged."
+            ),
         },
         {
             "platform": "macos",

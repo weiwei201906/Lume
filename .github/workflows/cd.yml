@@ -22,10 +22,12 @@ jobs:
   # Linux-only quality gate against the tag: version metadata, ASCII,
   # formatting, and clang-tidy (via scripts/check.sh --tidy, the same script CI
   # uses, so the glog header setup is not duplicated here). The native
-  # build, tests, performance budgets, and the Linux package/consumer check run
-  # in the reusable build workflow below; release depends on that workflow, on
-  # the Windows Vulkan/D3D12 payload workflow, and therefore on every required
-  # payload leg passing.
+  # build, tests, and performance budgets run on Linux, Windows, and macOS, and
+  # the Linux package/consumer check runs in the reusable build workflow below;
+  # release depends on that workflow, on the Windows Vulkan/D3D12 payload
+  # workflow, and therefore on every required leg passing. macOS is a
+  # build/test gate only: its leg uploads no payload and no macOS artifact is
+  # packaged or released.
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -54,6 +56,10 @@ jobs:
           fetch-depth: 0
       - name: Initialize submodules with retry
         run: ./scripts/bootstrap.sh
+      - name: Fetch pinned FreeType headers for tidy
+        # tidy includes <ft2build.h> from Tgfx's DEPS-pinned FreeType checkout,
+        # which is no longer a Lume submodule.
+        run: ./scripts/fetch-backend-deps.sh opengl
 
       - name: Install release gate tools
         run: |
@@ -90,12 +96,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Same reusable Linux+Windows build/test/bench workflow CI runs. Besides
-  # gating the release on both platforms' Lume build and tests, the legs upload
-  # their native OpenGL thirdparty install trees: the Linux tree as
+  # Same reusable Linux+Windows+macOS build/test/bench workflow CI runs. Besides
+  # gating the release on all three platforms' Lume build and tests, the Linux
+  # and Windows legs upload their native OpenGL thirdparty install trees: the Linux tree as
   # `lume-linux-payload` and the Windows tree as `lume-windows-payload` (the
   # existing artifact name). The release job below packages exactly those trees
   # as `_install` and `_install-windows`; neither OpenGL payload is rebuilt.
+  # The macOS leg (OpenGL/CGL, arm64) gates the release but uploads nothing:
+  # macOS is not part of the released payload matrix.
   build:
     needs: preflight
     uses: ./.github/workflows/build.yml

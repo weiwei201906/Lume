@@ -41,8 +41,9 @@ Pick a variant archive for one platform/backend:
 :::
 
 ::: warning Experimental surfaces
-**macOS** is an experimental adapter and is not built in CI. **Linux Vulkan**
-is unavailable in the pinned Tgfx revision. These exclusions are recorded in
+**macOS arm64 OpenGL/CGL** is built and headless-tested in CI but is not a
+released payload, and Metal remains experimental/not CI. **Linux Vulkan** is
+unavailable in the pinned Tgfx revision. These exclusions are recorded in
 `release-matrix.json`.
 :::
 

@@ -429,6 +429,7 @@ class Application {
 - `build.mcpp` 是**模块优先**的：它导入 `std`、类型化的 `mcpp` API 和 `mcpplibs.os`（没有 C 头文件或原始指令字符串）。平台选择使用 `mcpplibs::os::is_windows`/`is_linux`/`is_macos`；`LUME_*` 覆盖使用 `mcpplibs::os::env::get`；根目录来自 `mcpp::manifest_dir()`。`tools/mcpp-os-link` 是仅用于构建的辅助工具，用来绕过上游 mcpp 的一个 Windows 链接 flag 问题。
 - **第三方根目录：** `LUME_THIRDPARTY_DIR`；否则当 Lume 嵌套在 `<project>/thirdparty/Lume` 且包含 `tgfx/include` 时使用其父目录；否则使用 `<package>/thirdparty`。**安装树：** `LUME_INSTALL_DIR`；否则在 Windows 上若存在 `<thirdparty>/_install-windows` 则使用它，否则使用 `<thirdparty>/_install`；其他平台使用 `<thirdparty>/_install`。缺少 `<install>/lib` 时以非零退出，并指出该树和覆盖变量。
 - 后端来自 `<install>/lume_backend.txt`：不存在或为空表示 **OpenGL**；否则为 `opengl`、`vulkan`、`d3d12` 或 `metal`（未知值会失败并列出允许集合）。`LUME_BACKEND` 只配置原生栈；`scripts/build-thirdparty.sh` 构建 `thirdparty/_install`；`LUME_BUILD_DIR`/`LUME_INSTALL_DIR` 用于选择其他树。
+- **原生第三方依赖锁定：**`scripts/fetch-backend-deps.sh`（由 `scripts/build-thirdparty.sh` 为每个后端调用）把 **FreeType 2.14.3**（`0a0221a1`）从 `thirdparty/tgfx/DEPS` 获取到 `thirdparty/tgfx/third_party/freetype`；Lume 不再有独立的 `thirdparty/freetype` 子模块。着色器 payload（shaderc、SPIRV-Cross、Vulkan-Headers、volk、VulkanMemoryAllocator）仅为非 OpenGL 后端获取。新版 FreeType 在 Apple Clang `-Werror` 下可干净构建，因此移除了旧的 Apple `FTPath.cpp` `-Wno-error` 覆盖。
 - **Taitank 源码**在存在时从 `<thirdparty>/taitank/src` 编译，否则从 `<package>/taitank-src` 编译（归档布局）。**恰好编译一个窗口适配器**：`platform/win32.cpp`、`platform/linux.cpp`，或 `platform/macos_bridge.cpp` 加 `platform/macos.mm`；其他平台使用 `platform/stub.cpp`。`build.mcpp` 只输出**私有** include 目录和链接库；Tgfx 是实现细节。
 - 默认发布归档在 `_install` 中携带 Linux OpenGL，在 `_install-windows` 中携带 Windows MinGW OpenGL；每个变体携带一个匹配的 `_install` 及其后端标记。
 
@@ -445,11 +446,11 @@ class Application {
 
 - **`.github/workflows/ci.yml`** 在 push、PR、夜间定时（**每日 03:17 UTC**）和 `workflow_dispatch` 时触发。仅文档变更（`**.md`、`docs/**`、`LICENSE`、`.github/ISSUE_TEMPLATE/**`）在 push/PR 时跳过；定时任务始终运行。并发按 `(event, ref)` 组取消较旧的运行，因此 `main` 的夜间与推送运行不会互相取消。
 - **`lint`** 运行 `scripts/check.sh --fast`。**`tidy`** 分为两个并行分片（`LUME_TIDY_SHARD=0/2`、`1/2`，`LUME_TIDY_JOBS=4`），运行 `scripts/check.sh --tidy`。PR 设置 `LUME_TIDY_DIFF_BASE`，只 lint 受影响的 TU；push、tag、手动触发和夜间运行使用全集。
-- **`build`** 调用 `.github/workflows/build.yml`（Linux 与 Windows/MinGW OpenGL）：原生第三方依赖（先校验 key/SHA-256/布局/标记并使用滚动 payload，再回退到 Actions 缓存，最后回退到源码构建）、Lume 构建、`scripts/test.sh`、`scripts/bench.sh`；Linux 还运行 `scripts/check-package.sh`。CD 上传 `lume-linux-payload`/`lume-windows-payload`。
+- **`build`** 调用 `.github/workflows/build.yml`（Linux、Windows/MinGW 与 macOS arm64 OpenGL）：原生第三方依赖（Linux/Windows 先校验 key/SHA-256/布局/标记并使用滚动 payload，再回退到 Actions 缓存，最后回退到源码构建）、Lume 构建、`scripts/test.sh`、`scripts/bench.sh`；Linux 还运行 `scripts/check-package.sh`。CD 上传 `lume-linux-payload`/`lume-windows-payload`；macOS 环节不上传任何内容，也没有滚动资源（FreeType 2.14.3 修复 Apple Clang `-Werror` 问题后，macOS CI 已恢复，与 Linux/Windows 一同运行）。macOS 测试是无头的（假窗口 seam），因此 CGL 窗口呈现会被编译/链接，但不会在 CI 中实际展示。
 - **`sandbox-consistency`**（Linux、Windows）在推送到 `main`、`v*` 标签和手动触发后运行；PR、夜间运行和 CD preflight 会跳过它，因为公开包在发布前不可能存在。
 - **`.github/workflows/payloads.yml`** 在相关的 `main` 推送和手动触发时发布滚动 `native-{linux-x64-gl,windows-x64-gl,windows-x64-vulkan,windows-x64-d3d12}.tar.zst`、`native-payloads.json` 和 `SHA256SUMS`。发布任务串行执行；只有 `publish` job 拥有 `contents: write`，且仅在 `main` 上。
 - **`.github/workflows/backend-payloads.yml`** 可复用（`workflow_call`、`workflow_dispatch`），在隔离的 `_build-<backend>`/`_install-<backend>` 树中构建 Windows Vulkan 与 D3D12 payload，并上传 `lume-payload-windows-x64-vulkan` 和 `-d3d12`。
-- **`.github/workflows/cd.yml`** 在 `v*` 标签和带 tag 输入的手动触发时运行；并发不会取消进行中的运行。Job：`preflight`（版本、ASCII、格式、完整 tidy）、`build`（复用矩阵，包含两个 OpenGL payload 上传）、`payloads`（Windows Vulkan/D3D12）和 `release`（依赖前三者）。`release` 要求存在 `docs/release-notes/v<tag>.md`；`scripts/package-matrix-release.sh` 构建默认合并归档，以及 `-linux-x64-gl`、`-windows-x64-gl`、`-windows-x64-vulkan` 和 `-windows-x64-d3d12` 归档，并包含 `release-matrix.json`、Form A descriptor 和 `SHA256SUMS`，这些内容会被发布。**Linux Vulkan 与 macOS 按设计排除**；没有 macOS CI job。
+- **`.github/workflows/cd.yml`** 在 `v*` 标签和带 tag 输入的手动触发时运行；并发不会取消进行中的运行。Job：`preflight`（版本、ASCII、格式、完整 tidy）、`build`（复用矩阵，包含两个 OpenGL payload 上传）、`payloads`（Windows Vulkan/D3D12）和 `release`（依赖前三者）。`release` 要求存在 `docs/release-notes/v<tag>.md`；`scripts/package-matrix-release.sh` 构建默认合并归档，以及 `-linux-x64-gl`、`-windows-x64-gl`、`-windows-x64-vulkan` 和 `-windows-x64-d3d12` 归档，并包含 `release-matrix.json`、Form A descriptor 和 `SHA256SUMS`，这些内容会被发布。**Linux Vulkan 与 macOS 按设计排除在发布矩阵之外**；macOS OpenGL/CGL 仅作为 CI 构建/测试门禁（不发布 payload），Metal 仍属实验性且不在 CI 中构建。
 - **`.github/workflows/gitdiagram.yml`** 从 GitDiagram 的 Markdown 孪生版本刷新 README 与架构页面中生成的 Mermaid 流程图，**每日 04:23 UTC** 及手动触发，仅当块发生变化时提交。`GITDIAGRAM:MERMA:START`/`END` 之间的块是生成的；不要手动编辑。
 
 ::: info CI 与 CD 的定时和边界
@@ -506,6 +507,6 @@ class Application {
 - **Taitank 增量转换：** `DoLayout` 仍以整树 `ConvertLayoutResult()` 结尾，因此虽然 Lume 的边界刷新是增量的，总布局时间仍为 O(total nodes)（issue #66）。
 - **文本范围：** 仅单行 UTF-8；没有 Home/End、按词移动、剪贴板、撤销/重做、双击选择、bidi、HarfBuzz 整形、连字、kerning、字体回退链或多行绘制。
 - **`RenderThread::Wait()` 无界：** 没有超时或进程内逃逸；卡死的驱动需要终止进程或外部看门狗。
-- **macOS、DPI 与其他：** 没有 macOS CI job，适配器未在真实 macOS 主机上验证；macOS Retina 与 Linux/X11 缩放检测被延后（实际为 **1.0**）；Linux Vulkan 在固定的 Tgfx 版本中不可用，Windows Vulkan/D3D12 与 Metal 未在 CI 中做运行时测试（[图形后端](./backends.md)）。
+- **macOS、DPI 与其他：** macOS arm64 OpenGL/CGL 在 CI 中构建并运行无头测试，但不会在真实 macOS 主机上实际展示窗口，macOS Retina 缩放仍被延后（实际为 **1.0**）；Linux/X11 缩放检测同样被延后。Linux Vulkan 在固定的 Tgfx 版本中不可用，Windows Vulkan/D3D12 与 Metal 未在 CI 中做运行时测试（[图形后端](./backends.md)）。
 - **渲染范围：** 没有 transform、opacity、image、path、line 或 resource-handle 命令（只有第 10 节中的六种），没有帧槽或流水线；错过展示仍是致命错误。
 - **离屏视觉冒烟测试：** 尚不存在 64x64 离屏渲染测试。

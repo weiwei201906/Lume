@@ -99,10 +99,14 @@ A variant archive has the same source tree with **only** `thirdparty/_install/` 
 dependencies, only Taitank travels as source: `thirdparty/taitank/` is the full subtree without
 `.git`, and `taitank-src/` mirrors `thirdparty/taitank/src`. The remaining submodules do not travel
 as source; rebuilding the native stack from scratch needs a git checkout with submodules and the
-pinned shader payloads (see [backends.md](backends.md)).
+pinned Tgfx-DEPS payloads: FreeType for every backend, plus the shader payloads for non-OpenGL
+backends (see [backends.md](backends.md)). FreeType is fetched into
+`thirdparty/tgfx/third_party/freetype` at the commit `thirdparty/tgfx/DEPS` pins (2.14.3,
+`0a0221a1`); there is no separate `thirdparty/freetype` submodule.
 
 Each payload contains `lib/`, `include/`, and `lume_backend.txt`. `lib/` carries `tgfx.a`,
-`liblume_pathkit.a`, `liblume_skcms.a`, `liblume_hwy.a`, `libfreetype.a`, and `libglog.a`;
+`liblume_pathkit.a`, `liblume_skcms.a`, `liblume_hwy.a`, `libfreetype.a` (built from Tgfx's pinned
+FreeType 2.14.3), and `libglog.a`;
 non-OpenGL payloads also carry `libshaderc_combined.a` and the SPIRV-Cross archives. The Linux tree
 is augmented at packaging time with `X11/`, `GL/`, `EGL/`, `GLES2/`, `GLES3/`, and `KHR/` headers
 plus `libX11`, `libXext`, `libEGL`, `libGLESv2`, `libGL`, and `libcrypto` shared libraries, so a
@@ -306,11 +310,11 @@ mcpp build
 mcpp test
 ```
 
-**macOS** has no embedded payload. A macOS consumer must supply its own native macOS install tree
-and set `LUME_INSTALL_DIR` (and `LUME_THIRDPARTY_DIR` when the thirdparty root differs); without
-one, `build.mcpp` exits with the missing-tree error.
-**Do not reuse the Linux or Windows payload on macOS.** macOS is experimental and not built in CI;
-see [backends.md](backends.md).
+**macOS** has no embedded or published payload. A macOS consumer must supply its own native macOS
+install tree and set `LUME_INSTALL_DIR` (and `LUME_THIRDPARTY_DIR` when the thirdparty root differs);
+without one, `build.mcpp` exits with the missing-tree error.
+**Do not reuse the Linux or Windows payload on macOS.** macOS arm64 OpenGL/CGL is built and tested in
+CI (headless tests and benchmarks) but is not a released payload; see [backends.md](backends.md).
 
 The [v0.2.1 release notes](release-notes/v0.2.1.md) record that iteration's build, test, and
 packaging evidence.
@@ -358,7 +362,7 @@ consumer's environment; select the backend by naming a matching install tree. In
   checkout built with `scripts/build-thirdparty.sh` uses `thirdparty/_install`, the fallback when
   `_install-windows` is absent.
 - **macOS:** a source dependency needs a native macOS install tree; set `LUME_INSTALL_DIR` and, if
-  needed, `LUME_THIRDPARTY_DIR`. No payload is embedded.
+  needed, `LUME_THIRDPARTY_DIR`. No payload is embedded or published; macOS is CI-tested only.
 - **Other backends:** point `LUME_INSTALL_DIR` at a source-built `thirdparty/_install-vulkan` or
   `_install-d3d12`.
 
@@ -383,8 +387,9 @@ Without an install tree, `build.mcpp` exits nonzero with the missing-tree error 
 ## Limitations
 
 - **No prebuilt binary release.** Every release asset is a source archive; consumers compile Lume.
-- **macOS needs its own native tree.** No macOS payload is embedded, and macOS is experimental and
-  not built in CI. Consumers must set `LUME_INSTALL_DIR`; do not reuse Linux or Windows payloads.
+- **macOS needs its own native tree.** No macOS payload is embedded or published. macOS arm64
+  OpenGL/CGL is built and tested in CI, but consumers must build their own native tree and set
+  `LUME_INSTALL_DIR`; do not reuse Linux or Windows payloads.
 - **Linux Vulkan is unavailable.** The pinned Tgfx revision has no X11 `VulkanWindow`;
   `thirdparty/CMakeLists.txt` refuses `LUME_BACKEND=vulkan` on non-Apple Unix.
 - **Windows Vulkan/D3D12 runtime is not CI-tested.** CD builds and verifies their native payloads
@@ -392,7 +397,8 @@ Without an install tree, `build.mcpp` exits nonzero with the missing-tree error 
   default backend.
 - **A native rebuild needs the submodules.** The archive embeds OpenGL payloads plus Taitank
   sources, but not the other submodule sources; rebuilding the native stack needs a git checkout
-  with submodules and the network-fetched shader payloads on first use.
+  with submodules and the network-fetched Tgfx-DEPS payloads on first use (FreeType for every
+  backend; shader payloads for non-OpenGL backends).
 - **The archive is not a minimal consumer distribution.** It is committed `HEAD` plus payloads and
   Taitank, so it includes `.github/`, `docs/`, `scripts/`, and `tests/`.
 - **Release automation does not rebuild every variant in a clean consumer.** It validates archives,

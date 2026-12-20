@@ -235,14 +235,21 @@ auto main() -> int {
     mcpp::link_lib("crypto");
   }
   if constexpr (mcpplibs::os::is_macos) {
+    // Mirror tgfx's macOS TGFX_SHARED_LIBS (CMake does not propagate them
+    // here because Lume links the archive paths directly): ApplicationServices
+    // covers CoreGraphics/CoreText, and CoreMedia/CoreVideo back the Apple
+    // hardware-buffer and CGL/Metal texture paths.
     mcpp::link_flag("-Wl,-framework,Cocoa");
     mcpp::link_flag("-Wl,-framework,Foundation");
     mcpp::link_flag("-Wl,-framework,QuartzCore");
     mcpp::link_flag("-Wl,-framework,CoreGraphics");
+    mcpp::link_flag("-Wl,-framework,ApplicationServices");
+    mcpp::link_flag("-Wl,-framework,CoreMedia");
+    mcpp::link_flag("-Wl,-framework,CoreVideo");
     if (backend == "metal") {
       mcpp::link_flag("-Wl,-framework,Metal");
       mcpp::link_flag("-Wl,-framework,MetalKit");
-    } else {
+    } else if (backend == "opengl") {
       mcpp::link_flag("-Wl,-framework,OpenGL");
     }
   }

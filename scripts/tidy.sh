@@ -442,7 +442,7 @@ COMMON_ARGS=(
   -isystem "${ROOT}/thirdparty/tgfx/include"
   -isystem "${ROOT}/thirdparty/glog/src"
   -isystem "${ROOT}/thirdparty/_build/glog"
-  -isystem "${ROOT}/thirdparty/freetype/include"
+  -isystem "${ROOT}/thirdparty/tgfx/third_party/freetype/include"
   -isystem "${ROOT}/thirdparty/taitank/src"
   -DGLOG_USE_GLOG_EXPORT
   "${PROJECT_INCLUDE_ARGS[@]}"

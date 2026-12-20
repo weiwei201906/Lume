@@ -1,11 +1,12 @@
 name: build
 
-# Reusable native build/test/bench gate for Linux and Windows.
+# Reusable native build/test/bench gate for Linux, Windows, and macOS.
 #
 # CI calls this workflow for every push and pull request, and CD calls it to
-# validate a release tag. Both platforms run the same native build, tests,
-# performance budgets, and (on Linux) the mcpp package/consumer check, so a tag
-# release cannot ship unless the Windows Lume build and tests pass too.
+# validate a release tag. All three platforms run the same native build, tests,
+# and performance budgets, and Linux runs the mcpp package/consumer check, so a
+# tag release cannot ship unless the Windows and macOS Lume builds and tests
+# pass too. macOS is CI-only: no macOS payload is uploaded or released.
 #
 # When CD requests them, the native legs also upload their thirdparty install
 # trees: the Linux leg as `lume-linux-payload` and the Windows leg as
@@ -13,11 +14,15 @@ name: build
 # (as `_install` and `_install-windows`) instead of rebuilding them, so the
 # published archives contain exactly the trees this matrix built and tested.
 # The uploaded trees are either the rolling payloads extracted below or the
-# source builds, and both use the same thirdparty/_install layout.
+# source builds, and both use the same thirdparty/_install layout. The macOS leg
+# is a build/test gate only (OpenGL/CGL, arm64): it has no rolling payload asset,
+# so it always falls back to the Actions cache or a source build. Tests are
+# headless (the fake-window seam), so no display or GPU presentation is needed.
 #
 # The native thirdparty install tree (thirdparty/_install) is normally fetched
 # from the `native-rolling` prerelease that .github/workflows/payloads.yml
-# refreshes on relevant main pushes. The asset is used only when the manifest's
+# refreshes on relevant main pushes (Linux and Windows only; macOS has no
+# rolling asset). The asset is used only when the manifest's
 # payload key matches the key computed here from runner OS, backend,
 # compiler/CMake versions, build scripts, shims/stubs, and pinned submodule
 # commits; its SHA-256, archive layout, and OpenGL backend marker are verified
@@ -68,9 +73,12 @@ permissions:
 
 jobs:
   native:
-    # No macOS job: the pinned Tgfx revision does not build cleanly with Apple
-    # Clang's -Werror and platform/macos.mm is not exercised on a macOS host
-    # (issue #38). See the comment at the top of ci.yml.
+    # Three platforms build the OpenGL stack and run the Lume tests/benchmarks.
+    # macOS uses Tgfx's pinned FreeType (2.14.3), whose headers build cleanly
+    # under Apple Clang -Werror, so the former issue #38 -Wno-error workaround is
+    # gone. macOS is CI-tested with CGL/OpenGL but is not a released payload;
+    # Metal remains an explicit, non-CI opt-in. See the comment at the top of
+    # ci.yml and docs/backends.md.
     name: native (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -90,11 +98,19 @@ jobs:
             shell: msys2 {0}
             asset: native-windows-x64-gl.tar.zst
             build_jobs: 4
+          - name: macos
+            # Apple Silicon runner: mcpp-bin 2026.12.18.1 ships an arm64 macOS
+            # wheel only. macOS is CI-tested but has no rolling payload, so
+            # asset stays empty and the fetch step is skipped.
+            os: macos-latest
+            shell: bash
+            asset: ""
+            build_jobs: 4
     defaults:
       run:
         shell: ${{ matrix.shell }}
     env:
-      # Both platforms use the OpenGL backend, so key and build the cache for
+      # All platforms use the OpenGL backend, so key and build the cache for
       # the same backend explicitly instead of relying on "auto".
       LUME_BACKEND: opengl
       # GitHub-hosted runners have 4 vCPUs / 16 GB RAM. Each tgfx translation
@@ -125,6 +141,23 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: python3 -m pip install --user "mcpp-bin==2026.12.18.1"
+
+      # ---- macOS setup -----------------------------------------------------
+      # Xcode Command Line Tools (clang++, make) and CMake are preinstalled on
+      # the macOS runner; only Python 3.12 and mcpp are needed on top.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'macOS'
+        with:
+          python-version: "3.12"
+
+      - name: Install mcpp (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # The wheel is arm64-only (macosx_14_0_arm64), matching macos-latest.
+          python3 -m pip install "mcpp-bin==2026.12.18.1"
+          scripts_dir="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "${scripts_dir}" >> "$GITHUB_PATH"
 
       # ---- Windows setup ---------------------------------------------------
       - uses: actions/setup-python@v5
@@ -188,7 +221,12 @@ jobs:
       - name: Show toolchain
         run: |
           uname -s
-          g++ --version | head -n 1
+          uname -m
+          if command -v g++ >/dev/null 2>&1; then
+            g++ --version | head -n 1
+          else
+            clang++ --version | head -n 1
+          fi
           cmake --version | head -n 1
           command -v mcpp
           mcpp --version
@@ -203,9 +241,19 @@ jobs:
         run: |
           set -euo pipefail
           backend="${LUME_BACKEND:-opengl}"
-          compiler="$(g++ --version | head -n 1)"
+          if command -v g++ >/dev/null 2>&1; then
+            compiler="$(g++ --version | head -n 1)"
+          else
+            compiler="$(clang++ --version | head -n 1)"
+          fi
           cmake_version="$(cmake --version | head -n 1)"
           arch="$(uname -m)"
+          # macOS has shasum but not sha256sum; Linux and Windows have sha256sum.
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256_sum() { sha256sum "$@"; }
+          else
+            sha256_sum() { shasum -a 256 "$@"; }
+          fi
           # Every input that can change the installed binaries: the driver
           # scripts, the CMake project, the tracked shim/stub files, the
           # compiler and CMake versions, and all pinned (including nested)
@@ -213,8 +261,8 @@ jobs:
           native_inputs="$(git ls-files scripts/build-thirdparty.sh scripts/fetch-backend-deps.sh \
             thirdparty/CMakeLists.txt thirdparty/shims thirdparty/stubs)"
           files_hash="$(printf '%s\n' "${native_inputs}" | while IFS= read -r file; do
-            sha256sum "${file}"
-          done | sha256sum | awk '{print $1}')"
+            sha256_sum "${file}"
+          done | sha256_sum | awk '{print $1}')"
           material="$(mktemp)"
           {
             echo "format=v1"
@@ -226,7 +274,7 @@ jobs:
             echo "files=${files_hash}"
             git submodule status --recursive | awk '{print $1 " " $2}' | sort
           } > "${material}"
-          material_hash="$(sha256sum "${material}" | awk '{print $1}')"
+          material_hash="$(sha256_sum "${material}" | awk '{print $1}')"
           rm -f "${material}"
           key="thirdparty-v1-${{ runner.os }}-${backend}-${material_hash}"
           echo "key=${key}" >> "$GITHUB_OUTPUT"
@@ -240,6 +288,9 @@ jobs:
       # and the extracted tree against the layout build.mcpp expects.
       - name: Fetch rolling native payload
         id: thirdparty-asset
+        # macOS has no rolling asset; an empty matrix.asset skips this step so
+        # the cache/source fallback runs without touching the release manifest.
+        if: matrix.asset != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

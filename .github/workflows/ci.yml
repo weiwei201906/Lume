@@ -18,13 +18,13 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
   # Nightly full run on the default branch. Scheduled runs do not use the
   # differential tidy selection: they lint every translation unit and exercise
-  # the complete Linux+Windows build/test/bench matrix. paths-ignore does not
+  # the complete Linux+Windows+macOS build/test/bench matrix. paths-ignore does not
   # apply to the schedule trigger.
   schedule:
     - cron: "17 3 * * *"
   # Manual runs are how the public-package gate is exercised after a release's
   # mcpp-index entry is merged; see sandbox-consistency below. A manual run also
-  # exercises the reusable build workflow on both Linux and Windows and runs
+  # exercises the reusable build workflow on Linux, Windows, and macOS and runs
   # the full (non-differential) tidy set.
   workflow_dispatch:
 
@@ -36,12 +36,15 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-# macOS is intentionally not a CI job: the pinned Tgfx revision trips Apple
-# Clang's -Werror on FreeType pointer signedness, and the adapter shell in
-# platform/macos.mm has not been exercised on a real macOS host. The exclusion
-# is documented in docs/backends.md; re-enable a macos job once a fixed Tgfx
-# revision lands (issue #38). platform/macos.mm is still format-checked on
-# Linux by scripts/format.sh.
+# macOS is a CI build/test job again, restored because Tgfx now pins FreeType
+# 2.14.3 (thirdparty/tgfx/DEPS, 0a0221a1), whose headers build cleanly with
+# Apple Clang's -Werror; Lume's old -Wno-error workaround for FTPath.cpp is
+# removed. The macOS leg runs the same native build, headless tests, and
+# benchmarks as Linux/Windows with the OpenGL/CGL backend. macOS remains
+# CI-only: it has no rolling/release payload and is excluded from the release
+# matrix, and Metal is still an explicit, non-CI opt-in. The adapter is
+# format-checked and compiles in CI; window presentation on a real macOS host
+# is not exercised by the headless tests. See docs/backends.md.
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -75,6 +78,11 @@ jobs:
       - name: Initialize submodules with retry
         shell: bash
         run: ./scripts/bootstrap.sh
+      - name: Fetch pinned FreeType headers for tidy
+        shell: bash
+        # FreeType is no longer a Lume submodule; tidy includes <ft2build.h>
+        # from Tgfx's DEPS-pinned checkout, so fetch it before linting.
+        run: ./scripts/fetch-backend-deps.sh opengl
       - name: Install tools and Linux adapter headers
         run: |
           sudo apt-get update
@@ -102,8 +110,9 @@ jobs:
           retention-days: 7
 
   build:
-    # Reusable Linux+Windows build/test/bench workflow, shared with CD. The
-    # Linux leg also runs the mcpp package/consumer check. See build.yml.
+    # Reusable Linux+Windows+macOS build/test/bench workflow, shared with CD.
+    # The Linux leg also runs the mcpp package/consumer check. macOS is a
+    # CI-only gate (no payload upload). See build.yml.
     uses: ./.github/workflows/build.yml
 
   sandbox-consistency:

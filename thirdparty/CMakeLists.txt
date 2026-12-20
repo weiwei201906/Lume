@@ -1,9 +1,9 @@
 # Native thirdparty build for Lume.
 #
 # This is not the Lume build. mcpp owns Lume's modules; this project only
-# produces the static libraries that the embedder links: Tgfx, FreeType, and
-# the small vendor libraries Tgfx needs. Build output goes to _build/ and
-# _install/, both ignored by git.
+# produces the static libraries that the embedder links: Tgfx, the FreeType
+# revision pinned by Tgfx's DEPS, and the small vendor libraries Tgfx needs.
+# Build output goes to _build/ and _install/, both ignored by git.
 cmake_minimum_required(VERSION 3.20)
 
 project(lume_thirdparty LANGUAGES C CXX)
@@ -23,15 +23,22 @@ endif()
 set(LUME_VENDOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ---------------------------------------------------------------------------
-# FreeType (font rasterization; no optional image codecs).
+# FreeType (font rasterization; no optional image codecs). This is the revision
+# Tgfx pins in thirdparty/tgfx/DEPS, fetched into Tgfx's own third_party tree by
+# scripts/fetch-backend-deps.sh; Lume does not carry a separate submodule.
 # ---------------------------------------------------------------------------
+if(NOT EXISTS "${LUME_VENDOR_DIR}/tgfx/third_party/freetype/CMakeLists.txt")
+  message(FATAL_ERROR
+    "Tgfx's pinned FreeType is missing under thirdparty/tgfx/third_party/freetype; "
+    "run scripts/fetch-backend-deps.sh (or scripts/build-thirdparty.sh)")
+endif()
 set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 set(FT_ENABLE_ERROR_STRINGS OFF CACHE BOOL "" FORCE)
-add_subdirectory(freetype)
+add_subdirectory(tgfx/third_party/freetype)
 
 # ---------------------------------------------------------------------------
 # glog (structured logging for the application and engine). Runtime flags are
@@ -157,7 +164,22 @@ elseif(LUME_BACKEND STREQUAL "metal")
 endif()
 
 message(STATUS "LUME_BACKEND: ${LUME_BACKEND}")
-file(WRITE "${CMAKE_BINARY_DIR}/lume_backend.txt" "${LUME_BACKEND}\n")
+# The marker names both axes of the native install tree. build.mcpp checks
+# `platform` against mcpp::target_os() and rejects a tree built for another
+# platform, so a Windows consumer cannot silently link Linux archives (and the
+# reverse). The platform spelling matches mcpp::target_os().
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(LUME_MARKER_PLATFORM "windows")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(LUME_MARKER_PLATFORM "linux")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(LUME_MARKER_PLATFORM "macos")
+else()
+  message(FATAL_ERROR
+    "unsupported platform for the Lume backend marker: ${CMAKE_SYSTEM_NAME}")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/lume_backend.txt"
+  "platform=${LUME_MARKER_PLATFORM}\nbackend=${LUME_BACKEND}\n")
 set(TGFX_USE_FREETYPE ON CACHE BOOL "" FORCE)
 
 # Keep the OpenGL backend free of the shaderc/SPIRV-Cross toolchain.
@@ -265,23 +287,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(tgfx PRIVATE -fpermissive)
 endif()
 
-# Tgfx enables -Werror for Clang. Apple's FreeType headers use unsigned
-# pointer types where Tgfx's FreeType path code uses signed ones; these are
-# upstream warnings, not Lume errors, so keep them non-fatal on Apple.
-if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  target_compile_options(tgfx PRIVATE
-    -Wno-error
-    -Wno-sign-conversion
-    -Wno-pointer-sign
-    -Wno-incompatible-pointer-types)
-  # Source options are emitted after target options, so this reliably
-  # overrides Tgfx's -Werror for its FreeType path unit.
-  set_source_files_properties(
-    "${CMAKE_CURRENT_SOURCE_DIR}/tgfx/src/core/vectors/freetype/FTPath.cpp"
-    PROPERTIES COMPILE_OPTIONS
-    "-Wno-error;-Wno-pointer-sign;-Wno-incompatible-pointer-types")
-endif()
-
 # MinGW's dwrite_3.h does not declare the DirectWrite overload SystemFont.cpp
 # uses. Use the stub; Lume uses its own font loading path.
 if(MINGW)
@@ -325,6 +330,9 @@ if(LUME_BACKEND STREQUAL "vulkan" OR LUME_BACKEND STREQUAL "d3d12" OR
   )
 endif()
 install(DIRECTORY "${LUME_VENDOR_DIR}/tgfx/include/" DESTINATION include)
-install(DIRECTORY "${LUME_VENDOR_DIR}/freetype/include/" DESTINATION include)
+install(DIRECTORY
+  "${LUME_VENDOR_DIR}/tgfx/third_party/freetype/include/"
+  DESTINATION include
+)
 install(DIRECTORY "${LUME_VENDOR_DIR}/glog/src/glog/" DESTINATION include/glog)
 install(FILES "${CMAKE_BINARY_DIR}/lume_backend.txt" DESTINATION .)

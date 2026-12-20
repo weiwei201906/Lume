@@ -632,6 +632,12 @@ backend support: [packaging.md](packaging.md), [backends.md](backends.md).
   `d3d12`, or `metal` (unknown values fail naming the allowed set). `LUME_BACKEND` configures the native stack only;
   `scripts/build-thirdparty.sh` builds `thirdparty/_install`; `LUME_BUILD_DIR`/`LUME_INSTALL_DIR` select other
   trees.
+- **Native thirdparty pins:** `scripts/fetch-backend-deps.sh`, called by `scripts/build-thirdparty.sh` for every
+  backend, fetches **FreeType 2.14.3** (`0a0221a1`) from `thirdparty/tgfx/DEPS` into
+  `thirdparty/tgfx/third_party/freetype`; Lume has no separate `thirdparty/freetype` submodule. Shader payloads
+  (shaderc, SPIRV-Cross, Vulkan-Headers, volk, VulkanMemoryAllocator) are fetched only for non-OpenGL backends.
+  That newer FreeType builds cleanly under Apple Clang `-Werror`, so the old Apple `-Wno-error` override for
+  `FTPath.cpp` is removed.
 - **Taitank sources** compile from `<thirdparty>/taitank/src` when present, else `<package>/taitank-src` (archive
   layout). **Exactly one window adapter** compiles: `platform/win32.cpp`, `platform/linux.cpp`, or
   `platform/macos_bridge.cpp` plus `platform/macos.mm`; `platform/stub.cpp` elsewhere. `build.mcpp` emits
@@ -663,10 +669,13 @@ All scripts are bash except `scripts/emit-xpkg.py` and `scripts/refresh-gitdiagr
 - **`lint`** runs `scripts/check.sh --fast`. **`tidy`** is two parallel shards (`LUME_TIDY_SHARD=0/2`, `1/2`,
   `LUME_TIDY_JOBS=4`) running `scripts/check.sh --tidy`. PRs set `LUME_TIDY_DIFF_BASE` and lint only affected TUs;
   pushes, tags, manual dispatch, and nightly runs use the full set.
-- **`build`** calls `.github/workflows/build.yml` (Linux and Windows/MinGW OpenGL): native thirdparty (rolling
-  payload after key/SHA-256/layout/marker verification, Actions cache fallback, then source build), Lume build,
-  `scripts/test.sh`, `scripts/bench.sh`; Linux also runs `scripts/check-package.sh`. CD uploads
-  `lume-linux-payload`/`lume-windows-payload`.
+- **`build`** calls `.github/workflows/build.yml` (Linux, Windows/MinGW, and macOS arm64 OpenGL): native thirdparty
+  (rolling payload after key/SHA-256/layout/marker verification on Linux/Windows, Actions cache fallback, then
+  source build), Lume build, `scripts/test.sh`, `scripts/bench.sh`; Linux also runs
+  `scripts/check-package.sh`. CD uploads `lume-linux-payload`/`lume-windows-payload`; the macOS leg uploads
+  nothing and has no rolling asset (it builds with the Windows/Linux legs because macOS CI was restored once
+  FreeType 2.14.3 fixed the Apple Clang `-Werror` failure). The macOS tests are headless (fake-window seam), so
+  CGL window presentation is compiled/linked but not exercised.
 - **`sandbox-consistency`** (Linux, Windows) runs after pushes to `main`, `v*` tags, and manual dispatch; PRs,
   nightly runs, and CD preflight skip it because the public package cannot exist before publication.
 - **`.github/workflows/payloads.yml`** publishes rolling
@@ -682,7 +691,8 @@ All scripts are bash except `scripts/emit-xpkg.py` and `scripts/refresh-gitdiagr
   `docs/release-notes/v<tag>.md`; `scripts/package-matrix-release.sh` builds the default combined archive plus
   `-linux-x64-gl`, `-windows-x64-gl`, `-windows-x64-vulkan`, and `-windows-x64-d3d12` archives with
   `release-matrix.json`, the Form A descriptor, and `SHA256SUMS`, which are published. **Linux Vulkan and macOS are
-  excluded by design**; there is no macOS CI job.
+  excluded from the release matrix by design**; macOS OpenGL/CGL is a CI build/test gate only (no released
+  payload), and Metal remains experimental and not built in CI.
 - **`.github/workflows/gitdiagram.yml`** refreshes the generated Mermaid flowcharts in README and the architecture pages from GitDiagram's
   Markdown twin **daily at 04:23 UTC** and on manual dispatch, committing only when a block changed.
   The block between `GITDIAGRAM:MERMA:START`/`END` is generated; do not hand-edit it.
@@ -763,9 +773,10 @@ These are **not implemented and not part of the v0.2.1 contract**.
   bidi, HarfBuzz shaping, ligatures, kerning, font fallback chain, or multi-line paint.
 - **`RenderThread::Wait()` is unbounded:** no timeout or in-process escape; a wedged driver needs process
   termination or an external watchdog.
-- **macOS, DPI, and extras:** no macOS CI job and the adapter is unverified on a real macOS host; macOS Retina and
-  Linux/X11 scale detection are deferred (effective **1.0**); Linux Vulkan is unavailable in the pinned Tgfx
-  revision, and Windows Vulkan/D3D12 and Metal are not CI-runtime-tested ([backends.md](backends.md)).
+- **macOS, DPI, and extras:** macOS arm64 OpenGL/CGL builds and runs the headless tests in CI, but real window
+  presentation on a macOS host is not exercised and macOS Retina scaling is deferred (effective **1.0**); Linux/X11
+  scale detection is deferred too. Linux Vulkan is unavailable in the pinned Tgfx revision, and Windows
+  Vulkan/D3D12 and Metal are not CI-runtime-tested ([backends.md](backends.md)).
 - **Render scope:** no transform, opacity, image, path, line, or resource-handle commands (only the six in section
   10), no frame slots or pipelining; a missed presentation stays fatal.
 - **Offscreen visual smoke tests:** no 64x64 offscreen render test exists yet.
