@@ -54,10 +54,9 @@ auto SameBounds(const Bounds& lhs, const Bounds& rhs) -> bool {
 
 auto Report(const char* label, std::size_t index, const Bounds& actual, const Bounds& expected)
     -> void {
-  std::println(stderr,
-               "{}: node {} incremental=({}, {}, {}, {}) fresh=({}, {}, {}, {})", label, index,
-               actual.left, actual.top, actual.width, actual.height, expected.left, expected.top,
-               expected.width, expected.height);
+  std::println(stderr, "{}: node {} incremental=({}, {}, {}, {}) fresh=({}, {}, {}, {})", label,
+               index, actual.left, actual.top, actual.width, actual.height, expected.left,
+               expected.top, expected.width, expected.height);
 }
 
 // Builds the same tree into `nodes` in pre-order so the two trees can be
@@ -344,8 +343,8 @@ LUME_TEST(overflow_scroll_measures_content_with_unbounded_height) {
   // layout foundation ScrollView builds on.
   auto viewport = MakeColumn(300.0F, 200.0F);
   viewport->SetOverflow(Overflow::kScroll);
-  auto content = MakeColumn(std::numeric_limits<float>::quiet_NaN(),
-                            std::numeric_limits<float>::quiet_NaN());
+  auto content =
+      MakeColumn(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN());
   auto row_a = MakeNode(std::numeric_limits<float>::quiet_NaN(), 30.0F);
   auto row_b = MakeNode(std::numeric_limits<float>::quiet_NaN(), 30.0F);
   auto row_c = MakeNode(std::numeric_limits<float>::quiet_NaN(), 30.0F);

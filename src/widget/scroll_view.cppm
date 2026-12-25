@@ -27,6 +27,7 @@ class ScrollView : public Widget {
   // are refreshed without changing Taitank's relative layout.
   auto SetScrollOffset(float offset) -> ScrollView&;
   auto ScrollBy(float delta) -> ScrollView&;
+
   [[nodiscard]] auto ScrollOffset() const noexcept -> float {
     return scroll_offset_;
   }

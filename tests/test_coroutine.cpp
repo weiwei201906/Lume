@@ -660,9 +660,8 @@ auto main() -> int {
       !TestResumeUnregistered() || !TestResumeEmptyPromise() || !TestResumeFromOtherScheduler() ||
       !TestDoubleFrameRegistrationRefused() || !TestDoubleTimerRegistrationRefused() ||
       !TestDoubleExternalRegistrationRefused() || !TestFrameNodeRejectsOtherRegistrations() ||
-      !TestTimerNodeRejectsOtherRegistrations() ||
-      !TestExternalNodeRejectsOtherRegistrations() || !TestReadyNodeRejectsRegistrations() ||
-      !TestNullHandleRegistrationRefused()) {
+      !TestTimerNodeRejectsOtherRegistrations() || !TestExternalNodeRejectsOtherRegistrations() ||
+      !TestReadyNodeRejectsRegistrations() || !TestNullHandleRegistrationRefused()) {
     return 1;
   }
 

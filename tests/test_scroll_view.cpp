@@ -26,15 +26,14 @@ auto MakeFixture() -> Fixture {
     auto row = Options()
                    .WithWidth(200.0F)
                    .WithHeight(60.0F)
-                   .WithBackground(lume::Color::FromRgba8(
-                       static_cast<std::uint8_t>(30 + index * 60), 40, 50))
+                   .WithBackground(
+                       lume::Color::FromRgba8(static_cast<std::uint8_t>(30 + index * 60), 40, 50))
                    .WithOnClick([clicks = fixture.clicks, index] { ++(*clicks)[index]; })
                    .Build();
     fixture.rows.push_back(row);
   }
-  fixture.content = lume::Column::Build(
-      Options().WithWidth(200.0F).WithChildren(lume::Children(fixture.rows[0], fixture.rows[1],
-                                                               fixture.rows[2])));
+  fixture.content = lume::Column::Build(Options().WithWidth(200.0F).WithChildren(
+      lume::Children(fixture.rows[0], fixture.rows[1], fixture.rows[2])));
   fixture.scroll = lume::ScrollView::Build(
       Options().WithWidth(200.0F).WithHeight(100.0F).WithChildren(lume::Children(fixture.content)));
   return fixture;

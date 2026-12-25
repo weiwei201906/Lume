@@ -184,8 +184,8 @@ class BridgeSeamGuard {
 auto FakeBackendA(int surface_kind, void* surface_handle) -> std::shared_ptr<tgfx::Window> {
   if (g_bridge_state != nullptr) {
     ++g_bridge_state->factory_calls;
-    g_bridge_state->factory_surface = PlatformNativeSurface{
-        static_cast<NativeSurfaceKind>(surface_kind), surface_handle};
+    g_bridge_state->factory_surface =
+        PlatformNativeSurface{static_cast<NativeSurfaceKind>(surface_kind), surface_handle};
     g_bridge_state->factory_ran = true;
     g_bridge_state->factory_ran_on_window_thread = g_bridge_state->window_thread_calls != 0;
   }
@@ -197,8 +197,8 @@ auto FakeBackendA(int surface_kind, void* surface_handle) -> std::shared_ptr<tgf
 auto FakeBackendB(int surface_kind, void* surface_handle) -> std::shared_ptr<tgfx::Window> {
   if (g_bridge_state != nullptr) {
     ++g_bridge_state->factory_calls;
-    g_bridge_state->factory_surface = PlatformNativeSurface{
-        static_cast<NativeSurfaceKind>(surface_kind), surface_handle};
+    g_bridge_state->factory_surface =
+        PlatformNativeSurface{static_cast<NativeSurfaceKind>(surface_kind), surface_handle};
     g_bridge_state->factory_ran = true;
     g_bridge_state->factory_ran_on_window_thread = g_bridge_state->window_thread_calls != 0;
   }

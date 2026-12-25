@@ -90,13 +90,12 @@ auto EngineEventChannel::PushDroppable(SequencedDroppable event) -> bool {
 auto EngineEventChannel::Push(EngineEvent event) -> bool {
   const std::uint64_t sequence = next_sequence_++;
   if (IsMove(event)) {
-    return PushDroppable(
-        SequencedDroppable{sequence, EngineEventType::kPointer, 0, event.pointer});
+    return PushDroppable(SequencedDroppable{sequence, EngineEventType::kPointer, 0, event.pointer});
   }
   if (event.type == EngineEventType::kFramePresented) {
     // Advisory notice: the frame semaphore already signals replay completion.
-    return PushDroppable(SequencedDroppable{sequence, EngineEventType::kFramePresented,
-                                            event.frame_number, {}});
+    return PushDroppable(
+        SequencedDroppable{sequence, EngineEventType::kFramePresented, event.frame_number, {}});
   }
 
   SequencedEvent sequenced;

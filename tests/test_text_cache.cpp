@@ -231,8 +231,8 @@ LUME_TEST(reconciliation_refreshes_metrics_cache) {
 
   // UpdateFrom copies the new text and font size through the setters, which
   // invalidate the cache; the next layout re-measures the new configuration.
-  parent->ReconcileChildren(lume::Children(
-      lume::Text::Build(Options().WithText("second label").WithFontSize(24.0F))));
+  parent->ReconcileChildren(
+      lume::Children(lume::Text::Build(Options().WithText("second label").WithFontSize(24.0F))));
   LUME_CHECK_EQ(parent->Children().size(), std::size_t{1});
   LUME_CHECK(parent->Children().front() == first);
   LUME_CHECK_EQ(first->Value(), std::string{"second label"});
@@ -308,8 +308,7 @@ LUME_TEST(default_face_change_invalidates_cached_metrics) {
   LUME_CHECK_EQ(text->MetricsCacheHits(), std::size_t{3});
   const lume::TextMetrics back_metrics = Measured("face generation", 21.0F, "");
   if (repainted != nullptr) {
-    LUME_CHECK_EQ(repainted->rect.top,
-                  text->Bounds().top + lume::TopTextBaseline(back_metrics));
+    LUME_CHECK_EQ(repainted->rect.top, text->Bounds().top + lume::TopTextBaseline(back_metrics));
   }
 }
 

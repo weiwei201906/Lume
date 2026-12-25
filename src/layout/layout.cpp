@@ -120,8 +120,7 @@ class LumeTaitankNode final : public taitank::TaitankNode {
 
   // Mirrors TaitankNode::Layout() (constraint bootstrap, LayoutImpl, root
   // position, pixel conversion) with the selective conversion pass.
-  void LayoutIncremental(float parent_width, float parent_height,
-                         LayoutNode::LayoutStats* stats) {
+  void LayoutIncremental(float parent_width, float parent_height, LayoutNode::LayoutStats* stats) {
     if (isUndefined(style_.flex_basis_) &&
         !isUndefined(style_.dim_[taitank::kAxisDim[style_.flex_direction_]])) {
       style_.flex_basis_ = style_.dim_[taitank::kAxisDim[style_.flex_direction_]];
@@ -208,10 +207,8 @@ class LumeTaitankNode final : public taitank::TaitankNode {
     const float raw_abs_top = abs_top + top;
     const bool is_text = style_.node_type_ == taitank::NODETYPE_TEXT;
 
-    const float rounded_left =
-        taitank::RoundValueToPixelGrid(left, scale, false, is_text);
-    const float rounded_top =
-        taitank::RoundValueToPixelGrid(top, scale, false, is_text);
+    const float rounded_left = taitank::RoundValueToPixelGrid(left, scale, false, is_text);
+    const float rounded_top = taitank::RoundValueToPixelGrid(top, scale, false, is_text);
     const bool fractional_width = !taitank::FloatIsEqual(fmodf(width * scale, 1.0), 0.0) &&
                                   !taitank::FloatIsEqual(fmodf(width * scale, 1.0), 1.0);
     const bool fractional_height = !taitank::FloatIsEqual(fmodf(height * scale, 1.0), 0.0) &&

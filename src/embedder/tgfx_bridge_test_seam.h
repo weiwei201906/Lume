@@ -20,7 +20,7 @@ namespace lume::detail {
 // the global module fragment must not attach those module-owned types to the
 // global module, or their mangled names would stop matching the library.
 using TestTgfxWindowFactory = std::shared_ptr<tgfx::Window> (*)(int surface_kind,
-                                                               void* surface_handle);
+                                                                void* surface_handle);
 
 // Process-wide factory slot. Tests set it before creating a NativeWindow and
 // reset it with nullptr afterwards. It overrides only the backend bridge; the

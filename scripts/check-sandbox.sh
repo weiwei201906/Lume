@@ -316,6 +316,19 @@ def entry_field(body, field):
     return match.group(1) if match else None
 
 
+def entry_url(body):
+    # Current public descriptors write a mirror table:
+    #   url = { GLOBAL = "https://...", CN = "https://..." }
+    # Older entries use a plain URL string. The global/GitHub URL is the
+    # canonical one this check verifies and downloads.
+    match = re.search(r"\burl\s*=\s*\{(.*?)\}", body, re.S)
+    if match:
+        global_match = re.search(r"\bGLOBAL\s*=\s*\"([^\"]+)\"", match.group(1))
+        if global_match:
+            return global_match.group(1)
+    return entry_field(body, "url")
+
+
 for key, expected in (("namespace", namespace), ("name", name)):
     match = re.search(r"(?m)^[ \t]*" + key + r"[ \t]*=\s*\"([^\"]*)\"", text)
     if not match or match.group(1) != expected:
@@ -355,13 +368,13 @@ for os_name in ("linux", "windows", "macosx"):
     body = resolve(os_name)
     if body is None:
         fail(f"descriptor has no entry for version {version} on {os_name}, directly or by ref")
-    entry_url = entry_field(body, "url")
+    url = entry_url(body)
     digest = entry_field(body, "sha256")
-    if not entry_url or not digest:
+    if not url or not digest:
         fail(f"{os_name} entry for {version} is missing url or sha256")
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         fail(f"{os_name} sha256 for {version} is not a 64-character lowercase hex digest: {digest!r}")
-    resolved[os_name] = (entry_url, digest)
+    resolved[os_name] = (url, digest)
 if len(set(resolved.values())) != 1:
     fail(f"platform entries for {version} disagree: {resolved}")
 
