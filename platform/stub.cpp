@@ -52,6 +52,8 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow> {
   return std::make_unique<UnsupportedWindow>();
 }
 
-void PumpPlatformMainThread() {}
+// C ABI name shared with the non-module macOS adapter; Google naming does not apply.
+// NOLINTNEXTLINE(readability-identifier-naming)
+extern "C" void lume_pump_platform_main_thread() {}
 
 }  // namespace lume::detail

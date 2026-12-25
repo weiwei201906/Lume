@@ -797,7 +797,9 @@ using MacWindowHandle = MacWindow;
 
 namespace lume::detail {
 
-void PumpPlatformMainThread() {
+// C ABI name shared with platform.h; Google function naming does not apply.
+// NOLINTNEXTLINE(readability-identifier-naming)
+extern "C" void lume_pump_platform_main_thread() {
   if (![NSThread isMainThread]) {
     return;
   }

@@ -14,6 +14,7 @@ module;
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "tgfx/gpu/Window.h"
@@ -57,5 +58,26 @@ auto CreateTgfxWindow(PlatformWindow& platform) -> std::shared_ptr<tgfx::Window>
   });
   return window;
 }
+
+#if defined(__APPLE__)
+// The macOS backend bridge is a non-module Objective-C++ TU. A C-linkage
+// pointer handoff crosses the module boundary; the allocation itself is made in
+// that TU and released here.
+// C ABI name shared with the non-module macOS bridge; Google naming does not apply.
+// NOLINTNEXTLINE(readability-identifier-naming)
+extern "C" auto lume_create_macos_tgfx_window(const void* surface) -> void*;
+
+auto CreateBackendTgfxWindow(const PlatformNativeSurface& surface)
+    -> std::shared_ptr<tgfx::Window> {
+  auto* heap_window =
+      static_cast<std::shared_ptr<tgfx::Window>*>(lume_create_macos_tgfx_window(&surface));
+  if (heap_window == nullptr) {
+    return nullptr;
+  }
+  std::shared_ptr<tgfx::Window> window = std::move(*heap_window);
+  delete heap_window;
+  return window;
+}
+#endif
 
 }  // namespace lume::detail

@@ -64,7 +64,10 @@ auto CreatePlatformWindow() -> std::unique_ptr<PlatformWindow>;
 
 // Pumps the native main-thread event queue. Only macOS currently needs this;
 // other adapters implement it as a no-op so the UI loop can call it
-// unconditionally.
-void PumpPlatformMainThread();
+// unconditionally. C linkage keeps the symbol shared between the module TUs
+// that call it and the non-module Objective-C++ macOS adapter that defines it.
+// C ABI name shared with platform/macos.mm, so Google naming does not apply.
+// NOLINTNEXTLINE(readability-identifier-naming)
+extern "C" void lume_pump_platform_main_thread();
 
 }  // namespace lume::detail

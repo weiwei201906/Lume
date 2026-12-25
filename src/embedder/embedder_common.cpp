@@ -344,7 +344,7 @@ auto NativeWindow::PollEvents(std::vector<PointerEvent>& events, std::vector<Key
 }
 
 void NativeWindow::PumpMainThread() {
-  detail::PumpPlatformMainThread();
+  detail::lume_pump_platform_main_thread();
 }
 
 void NativeWindow::Close() {
