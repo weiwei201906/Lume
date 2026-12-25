@@ -187,11 +187,13 @@ Tgfx 对象持有指向原生窗口的句柄，因此 `NativeWindow::Close` 按�
 `WidgetTree` 拥有根 `shared_ptr`、焦点、点击目标、逐指针捕获、悬停组件、脏构建队列、绘制 `Generation()` 和所有者线程；`Application` 为传给 `Run` 的根拥有一个 `WidgetTree`。**其他线程调用公共树方法会被拒绝并计入 `ThreadViolations()`，且不会改变状态。** `Generation()` 按树独立；`GlobalSceneGeneration()`/`MarkPaintDirty()` 仍是循环读取的线程局部兼容纪元，旧的静态焦点/点击辅助函数只能看到调用线程的树以及一个线程局部分离槽位。`BuildableWidget` 构建单个子节点或子节点列表（`BuildWidget`/`Build`、`BuildWidgets`/`BuildChildren`）。
 
 - **构建调度：** `MarkNeedsBuild`/`SetState` 以每个组件 O(1) 的标记加入脏双端队列；`Build()` 运行一轮，并把构建期间的 `SetState` 延后到下一轮。**每轮最多 1024 次构建**；其余组件继续留在队列中。
-- **组件就是被保留的元素。** `ReconcileChildren` 按运行时类型 + `Key`（字符串或带符号 64 位整数；`SetKey`/`Key::FromIndex`/`Options::WithKey`）匹配重建的子节点：类型和 key 相同则复用保留的组件，通过 `UpdateFrom()` 刷新并协调其子节点。带 key 的子节点可以重排而无需卸载；不带 key 的子节点先按位置匹配，再匹配第一个未匹配的同类型无 key 兄弟；被移除的子节点卸载，新子节点挂载。
-- **重复的兄弟 key 会在变更前抛出 `std::invalid_argument`。** 抛出异常的构建（包括重复 key）会让组件保持脏并留在队列中，异常从 `WidgetTree::Build` 传出，并在后续轮次重试。
+- **组件就是被保留的元素。** `ReconcileChildren` 按 `Widget::TypeId()` + `Key`（字符串或带符号 64 位整数；`SetKey`/`Key::FromIndex`/`Options::WithKey`）匹配重建的子节点：类型和 key 相同则复用保留的组件，通过 `UpdateFrom()` 与 `OnUpdate()` 刷新并协调其子节点。`TypeId()` 返回每类型静态标签的地址（`Widget::TypeTag<T>()`），`IsBuildable()` 取代 `dynamic_cast`；协调与组件层都不依赖 RTTI。带 key 的子节点可以重排而无需卸载；不带 key 的子节点先按位置匹配，再匹配第一个未匹配的同 `TypeId()` 无 key 兄弟；被移除的子节点卸载，新子节点挂载。
+- **回调由保留对象采纳，绝不从临时壳复制。** `UpdateFrom()` 只复制非回调配置；随后在保留组件上运行 `OnUpdate()`：默认实现刷新由 `Options` 提供的声明式 `on_click`（省略时清除），而直接通过 `SetOnClick`、构造函数或 `OnMount` 安装的回调始终属于该存活实例。派生组件重写 `OnUpdate()` 来重绑自己的 `this` 回调，并与 `OnMount()` 配对完成首次安装。因此重建父组件不会留下指向已销毁壳的回调。
+- **无效子节点会被诊断，而不是静默丢弃。** null、自身、祖先、外来父节点、重复项、跨域 key 条目，以及匹配到的 `BuildableWidget` 壳上附带的子节点（它通过 `Build()` 拥有子节点），都会计入 `Widget::InvalidChildAttempts()`/`InvalidChildWarnings()` 并镜像到 `WidgetTree`。首次拒绝记录一条 WARNING，之后每 `Widget::kInvalidChildWarningInterval`（**64**）条拒绝才再警告一次。调试构建抛出 `std::invalid_argument`；release 构建记录诊断并只丢弃违规项。普通容器壳的构造函数子节点仍会被采纳并协调。
+- **构建错误在树边界 fail closed。** `WidgetTree::Mount()`/`Build()` 在调试构建中重新抛出（`BuildErrorsPropagate()` 为真）；release 构建捕获并把首个诊断锁存到 `BuildError()`/`BuildErrors()`，记录 ERROR，停止该轮并把组件留在队列中，通过 `BuildFailed()` 报告。`PaintErrorBar()` 绘制诊断条；`Application::Run` 用它代替损坏的树、停止循环并返回非零。之后成功的完整一轮（或 `Unmount()`）清除锁存，累计计数保留。重复兄弟 key 仍在变更前抛出，组件可重试。
 - `BuildableWidget` 拥有它构建的子节点（常规 `children_` 项）；`SetBuiltChild`/`SetBuiltChildren` 执行协调，并忽略无效或外来的项。重建后的 `TextField` 保留其文本/光标，除非新配置请求了不同的初始文本；子 State、焦点和动画都会保留。
 - `StatefulWidget` 拥有 `std::unique_ptr<StateBase>`：挂载时依次运行 `CreateState`、`InitState` 与首次构建。除非已挂载、已归树所有且已附加，否则 `StateBase::SetState` 是空操作；卸载会销毁 State，重新附加会创建新的 State。
-- **增量边界刷新：** 脏布局后，`UpdateBounds` 访问脏路径（dirty spine）以及绝对边界发生变化的子节点，**跳过干净子树**；`LastLayoutStats()` 报告 `visited`/`skipped_subtrees`。Taitank 的 `DoLayout` 仍以整棵树的 `ConvertLayoutResult()` 结尾，因此总布局仍包含第三方的干净子树项；Lume 的边界刷新与干净子树大小无关。
+- **增量边界刷新：** 脏布局后，`UpdateBounds` 访问脏路径（dirty spine）以及绝对边界发生变化的子节点，**跳过干净子树**；`LastLayoutStats()` 报告 `visited`/`skipped_subtrees`。Taitank 的缓存 `LayoutImpl` 重算脏路径，Lume 的选择性像素转换跳过干净且未移动的子树，不再调用整树 `ConvertLayoutResult()`；`LayoutNode::LastLayoutStats()` 报告 `recomputed`/`converted`/`skipped_subtrees`（第 11 节）。
 
 ### 6.3 输入路由、文本编辑与语义 {#63-input-routing-text-editing-and-semantics}
 
@@ -223,20 +225,20 @@ Tgfx 对象持有指向原生窗口的句柄，因此 `NativeWindow::Close` 按�
 6. **布局：** `root->Layout(viewport_width, viewport_height)`；树干净且视口未变时，O(1) 快速路径直接返回。
 7. **绘制：** 执行 `frame->BeginPass(config.command_budget)`，然后创建 `PaintContext` 并调用 `root->PaintTree(context)`。文本与字体路径进入帧的**按需增长文本 arena**：从 **4 KiB** 起步，按几何级数增长到 `Frame::text_arena_limit`（默认 `Frame::kTextArenaCap`，**16 MiB**），每次增长都会复制已用前缀并修复先前的视图。`DrawText` 把 `font_path` + 文本作为一个整体接纳：若 arena 上限或命令预算拒绝，则不复制任何内容，整段文本被完整丢弃，`dropped_text_bytes` 计入全部文本 + `font_path` 字节，预算拒绝还会递增 `dropped_commands`。`DropWarningLimiter` 记录**首个丢弃帧，之后每 60 个丢弃帧最多一条警告**；循环把丢弃汇总到 `Application::DroppedCommands()`/`DroppedTextBytes()`/`DropWarnings()`。
 8. **提交：** 先 `frame->MarkInFlight()`，再 `RenderThread::Submit(frame)`。若命令环已满或引擎正在停止，循环调用 `MarkPresented()`、泵送主线程、让出时间片，并在下一个 tick 重试，**不分配新帧**。
-9. **等待：** 等待渲染线程完成帧 N 的回放/提交并归还所有权。这是**回放/GPU 提交屏障，不是显示/vsync 栅栏**。以 **8 ms** 为片轮询 `WaitFrame`，片间泵送平台主循环。截止时间为 `Config::present_timeout_ms`（**默认 5000 ms；0 = 不设截止时间**；最大 600000）。若渲染线程停止，则退出循环；若其仍存活而截止时间已到，记录它是否已开始该帧（`HasStartedFrame`：回放/驱动停滞）或从未开始（队列/线程停滞），随后停止循环、设置**退出码 1**，并让该帧保持在途；它绝不会被替换或再次入队。
+9. **等待：** 等待渲染线程完成帧 N 的回放/提交并归还所有权。这是**回放/GPU 提交屏障，不是显示/vsync 栅栏**。以 **8 ms** 为片轮询 `WaitFrame`，片间泵送平台主循环。截止时间为 `Config::replay_timeout_ms`（**默认 5000 ms；0 = 不设截止时间**；最大 600000；旧的 `present_timeout_ms` / `--present_timeout_ms` 拼写已移除，CLI 会将其视为未知选项）。若渲染线程停止，则退出循环；若其仍存活而截止时间已到，记录它是否已开始该帧（`HasStartedFrame`：回放/驱动停滞）或从未开始（队列/线程停滞），随后停止循环、设置**退出码 1**、把原因写入 `Application::LastError()`，并让该帧保持在途；它绝不会被替换或再次入队。
 
 启动时，`Run` 校验配置与根，创建渲染线程，加载字体，挂载并构建根一次，按初始逻辑视口设定尺寸并布局；循环的首帧被强制绘制。
 
 ::: tip 帧预算与丢弃
-`command_budget` 是**单帧录制上限，不是队列容量**（默认 **16384**）；文本 arena 上限为 **16 MiB**。超限不会破坏帧状态：命令被整条丢弃并计数，通过 `DroppedCommands()`/`DroppedTextBytes()` 和限频警告暴露。调整预算后，仍须满足展示截止时间与稳态零分配。
+`command_budget` 是**单帧录制上限，不是队列容量**（默认 **16384**）；文本 arena 上限为 **16 MiB**。超限不会破坏帧状态：命令被整条丢弃并计数，通过 `DroppedCommands()`/`DroppedTextBytes()` 和限频警告暴露。调整预算后，仍须满足回放截止时间与稳态零分配。
 :::
 
 ### 7.2 渲染线程 {#72-render-thread}
 
 1. **轮询：** 泵送原生消息循环，把连续的相邻指针移动折叠到最新位置，并发布指针/按键事件和 resize 变化。
 2. **获取：** 弹出一个已提交的 `Frame`；若没有就绪帧，在 `frame_submitted` 上最多等待 **16 ms**，以保持原生消息与 resize 的响应性。
-3. **回放：** 调用普通函数 `RenderFrame(window, frame)`：开始帧、回放每条命令，然后由 `EndFrame` 刷新/提交。这不是协程任务。
-4. **发布：** 在释放 `frame_presented` 并发布仅作提示的 `FramePresented` 事件之前调用 `MarkPresented()`，这样 UI 线程下一次 `BeginPass` 不会与在途标记竞争。
+3. **回放：** 调用普通函数 `RenderFrame(window, frame)`：开始帧、回放每条命令，然后由 `EndFrame` 刷新/提交并返回 `BackendStatus`。这不是协程任务。非空客户区上的 `BeginFrame` 失败是 `kReplayFailed` 状态（零面积客户区是跳过帧）；`EndFrame` 失败可能是 `kNotReady`、`kReplayFailed`（没有录制到 GPU 工作）或 `kSubmitFailed`（后端拒绝提交）。
+4. **发布：** 成功后先调用 `MarkPresented()`，再释放 `frame_presented` 并发布携带帧号的仅作提示 `FramePresented` 事件，这样 UI 线程下一次 `BeginPass` 不会与在途标记竞争。后端失败时，渲染线程递增 `FramesFailed()` 而绝不递增 `FramesCompleted()`，发布带帧号与后端消息的 `kError`，使引擎故障并停止；失败帧保持在途，绝不会被当作已展示而归还。
 
 完成意味着回放与 `EndFrame` 的 GPU 提交都已完成；`EndFrame` 刷新并提交，**不等待屏幕展示**。`WaitFrame` 比较已提交/已完成计数器，因此已完成的帧可以返回 true，而停止/故障引起的释放从不会计入完成计数。**`RenderThread::Wait()` 无界**：没有超时、取消或进程内逃逸。`Stop()` 只设置停止标志并释放信号量；它无法中断阻塞在原生窗口或驱动调用（挂起的 swap、fence、GPU 提交）中的线程。若该线程永不返回，`Wait()`（以及 join、析构函数和 `Application::Run` 的清理）会无限阻塞；卡死的驱动需要终止进程或外部看门狗。
 
@@ -249,10 +251,10 @@ UI 线程拥有**一个 `Frame`**，并在展示后复用它；由于最多只�
 - `BeginPass` 清除命令/文本状态，预留命令下限，并把 arena 增长到此前的高水位；`PaintContext` 调用 `PrepareArena()`。`Frame::kTextArenaCap` 为 **16 MiB**；`Frame::kCommandBudgetDefault` 等于 `Config::kDefaultCommandBudget`（**16384**）。
 - **`frame->in_flight` 是所有权标记。** `MarkInFlight` 断言帧可复用；渲染线程在回放结束后调用 `MarkPresented`。`BeginPass` 与 `PaintContext` 拒绝在途帧并计入 **`reuse_violations`**；调试构建还会断言。
 - `RenderCommand::text` 与 `font_path` 视图指向帧的 `text_arena`；帧在回放期间拥有这些字节，`MarkInFlight` 保护它们直到 `MarkPresented`。
-- 没有帧槽或流水线：环携带 `std::shared_ptr<Frame>`，UI 只保留一个未完成帧。**错过展示是致命的**，不是延迟重试。
+- 没有帧槽或流水线：环携带 `std::shared_ptr<Frame>`，UI 只保留一个未完成帧。**回放超时是致命的**，不是延迟重试。
 
-::: warning 在途帧与展示超时
-**`frame->in_flight` 是所有权标记。** 在 `MarkPresented` 之前不要复用帧，也不要对在途帧调用 `BeginPass`/`PaintContext`。展示超时以退出码 1 结束，在途帧保持不动且绝不分配替代帧；`RenderThread::Wait()` 没有超时或取消，卡死的驱动只能靠终止进程或外部看门狗。
+::: warning 在途帧与回放超时
+**`frame->in_flight` 是所有权标记。** 在 `MarkPresented` 之前不要复用帧，也不要对在途帧调用 `BeginPass`/`PaintContext`。回放超时以退出码 1 结束，在途帧保持不动且绝不分配替代帧；`RenderThread::Wait()` 没有超时或取消，卡死的驱动只能靠终止进程或外部看门狗。
 :::
 
 ## 8. 引擎状态机 {#8-engine-state-machine}
@@ -281,7 +283,7 @@ UI 线程拥有**一个 `Frame`**，并在展示后复用它；由于最多只�
 2. 渲染线程停止，丢弃已排队帧但不展示，按第 5 节顺序关闭窗口，并发布 `kStopped`。
 3. UI 线程 join，排空剩余的终态事件（包括最后的 `kError` 或 `kStopped`），并计算退出码。队列和帧只在 join 之后销毁；一帧绝不会同时被两个线程访问。
 
-`Application::Run` 在重入调用、无效配置、空根、窗口创建失败、致命的展示超时或引擎 `kError` 时返回**非零退出码（1）**。可丢弃事件丢失（移动与帧通知）会记录为警告，本身不会导致运行失败。
+`Application::Run` 在重入调用、无效配置、空根、窗口创建失败、组件挂载/构建错误、边界异常、致命的回放超时或引擎 `kError`（包括后端回放/提交失败）时返回**非零退出码（1）**；`Application::LastError()` 保存上一次运行的首个致命诊断。可丢弃事件丢失（移动与帧通知）会记录为警告，本身不会导致运行失败。
 
 ## 9. SPSC 队列与背压 {#9-spsc-queues-and-backpressure}
 
@@ -314,7 +316,9 @@ Taitank 由 `lume.layout` 封装；导出的 Lume 模块中不出现任何 Taita
 
 - **每个 `Widget` 拥有一个 `LayoutNode`**，即 `Widget::Layout` 使用的 Taitank 根；不存在单独的布局树所有者。
 - **样式按差异更新。** `Widget` 缓存上一次的 Taitank 值，因此重复设置相等的值是空操作。`MarkNeedsLayout` 弄脏 Taitank 节点、设置布局标志、推进场景代数，并沿裸父链传播到根。
-- `Widget::Layout(width, height)` 调用 `AdoptChildren`（带缓存），树干净且视口未变时立即返回（**O(1) 快速路径**，不分配），否则从根运行 Taitank。首次布局或根约束变化会强制完整边界刷新；原地脏变更使用增量 `UpdateBounds`（第 6.2 节）。`LastLayoutStats()` 报告 `visited`/`skipped_subtrees`。
+- `Widget::Layout(width, height)` 调用 `AdoptChildren`（带缓存），树干净且视口未变时立即返回（**O(1) 快速路径**，不分配），否则从根运行 Taitank。首次布局或根约束变化会强制完整边界刷新；原地脏变更使用增量 `UpdateBounds`（第 6.2 节）。`Widget::LastLayoutStats()` 报告 `visited`/`skipped_subtrees`。
+- **增量 Taitank 布局与选择性转换。** 包装节点（`LumeTaitankNode`）运行 Taitank 带缓存的 `LayoutImpl`（只重算脏路径并复用干净兄弟），然后只把到达的子树转换到像素网格，而不是调用整树 `ConvertLayoutResult()`。干净且未移动的子树作为一个单元跳过；重算过的节点、转换后几何变化的节点或取整原点移动的节点继续向下。`LayoutNode::LastLayoutStats()` 报告最近一次 `Layout()` 的 `LayoutStats{recomputed, converted, skipped_subtrees}`。根尺寸变化会重算所有约束变化的节点。Taitank 自己的对齐流程仍可能改写重算容器的直接子节点缓存位置，因此这些子节点即使自身几何不变也会被转换；判断局部变更是否独立于无关子树大小，依据的是干净子树跳过。
+- **`Overflow::kScroll`** 把布局节点标记为滚动容器：Taitank 测量子节点时去掉父级主轴高度约束（列方向下每个子节点保持自然高度），而容器保持自己的确定视口高度。`ScrollView` 使用它，裁剪到自身边界，并通过 `Widget::ChildContentOffset()` 把 `-ScrollOffset()` 应用到子节点；`UpdateBounds`、绘制、语义与命中测试读取的是同一组平移后的绝对边界。`BeforeChildrenLayout()` 在新的内容/视口高度已知后钳制偏移。
 - **文本内容与字号会进入测量函数，并在 `Text` 上标记布局为脏。** `Button` 与 `TextField` 在固定布局高度上绘制标签，因此字号变化只使绘制失效（`TextField` 还会重置其光标宽度缓存）。测量回调使用 `FontMetrics`；缺失或无效字体会回退到确定性度量；字号在转换前校验（第 13 节）。
 - 布局写入绝对 `Bounds` 矩形，供绘制和命中测试读取。未变树路径（空闲 `Layout`、向复用的 `Frame` 执行 `PaintTree`）不分配；脏重布局可能在 Taitank 内部为 flex 行分配，这部分单独跟踪（第 17 节）。
 
@@ -325,7 +329,7 @@ Taitank 由 `lume.layout` 封装；导出的 Lume 模块中不出现任何 Taita
 - `Config::window_width/window_height` 是逻辑 DIP。请求 1280x720 时按 1280x720 逻辑单位布局，并打开物理客户区 **`round(1280 * DpiScale())` x `round(720 * DpiScale())`**（150% 时为 1920x1080，200% 时为 2560x1440）。
 - `PlatformWindow`（私有适配器）的 `Create(width, height, title)` 接受逻辑 DIP，通过 `Width()/Height()` 报告物理客户区大小，并暴露 `DpiScale()` = 每逻辑 DIP 的物理像素数。**不做 DPI 缩放的适配器返回 1.0**，因此 Linux/X11 与当前 macOS 适配器以物理像素运行。
 - 在 Windows 上，适配器启用**每显示器 DPI 感知 v2**，以 `GetDpiForWindow()/96` 计算缩放，用 `AdjustWindowRectExForDpi` 设定尺寸，并处理 `WM_DPICHANGED`（更新缩放、用 `SetWindowPos` 采用 OS 建议的外框矩形、重新布局并重绘）。
-- `NativeWindow` 负责转换：`Create` 接受逻辑 DIP；`Width()`/`Height()` 是物理像素；`PollEvents` 把原始物理指针坐标转换为逻辑 DIP。`BeginFrame` 清空物理表面并施加**一次 `DpiScale()` 的画布缩放**；`Draw*`、`ClipRect` 和 `font_size` 保持逻辑单位，由 Tgfx 映射到物理像素。`EndFrame` 用 `restoreToCount` 恢复。
+- `NativeWindow` 负责转换：`Create` 接受逻辑 DIP；`Width()`/`Height()` 是物理像素；`PollEvents` 把原始物理指针坐标转换为逻辑 DIP。`BeginFrame` 清空物理表面并施加**一次 `DpiScale()` 的画布缩放**；`Draw*`、`ClipRect` 和 `font_size` 保持逻辑单位，由 Tgfx 映射到物理像素。`EndFrame` 用 `restoreToCount` 恢复并返回 `BackendStatus`（第 7.2 节）。
 - `RenderThread` 在 **`Start()` 返回前**初始化逻辑 `ViewportWidth()/ViewportHeight()` 和 `DpiScale()`，并在物理客户区尺寸或 DPI 缩放变化时发布 `EngineEventType::kResize`。`EngineEvent::width/height` 是逻辑 DIP；`dpi_scale` 是本次 resize 时的缩放因子。仅缩放变化仍会发布 `kResize` 并重绘；最小化或零尺寸客户区不发布任何事件。
 - `Application` 根据实际初始逻辑视口和每次 `kResize` 设定根尺寸；**`Application::DpiScale()`** 只用于只读遥测或资源选择；**用户代码绝不把坐标乘以它。**
 
@@ -340,6 +344,7 @@ Taitank 由 `lume.layout` 封装；导出的 Lume 模块中不出现任何 Taita
 - 协程**只在 UI 线程运行**，不得阻塞、加锁或访问 Tgfx；`co_await NextFrame()` 是协程观察帧的唯一方式。
 - `Task<T>` 是惰性且仅可移动的；默认构造的 `Task` 没有帧，等待它以默认值完成。等待已移动/已释放/已消费的 task 或 awaiter，或在完成前恢复 awaiter，会递增 **`PromiseBase::AwaitViolations()`** 并返回 `T{}`（或默认值）；默认构造的 Task 不计入。
 - **无效的调度器恢复会递增 `CoroutineScheduler::ResumeViolations()` 且绝不改动等待列表**：包括在另一个调度器的 `RunReady` 内调用、没有 handle/owner 的节点，以及停在 `kFrame`/`kTimer` 的节点（例如尚未到期的定时器）。有效的 `Resume` 接受外部等待者（将其解链）或未入队/已就绪节点（就绪唤醒会合并）；被拒绝的节点仍可通过 `BeginFrame` 或之后一次有效的 `Resume` 唤醒。
+- **无效的等待者注册在所有构建中 fail closed。** `AddFrameWaiter`、`AddTimer`、`AddExternalWaiter` 以及内部入就绪队列只接受 handle 非空且处于 `kNone` 的节点。空 handle 或已排队/停在任何列表中的节点会被拒绝并计入 `CoroutineScheduler::WaiterViolations()`，且不改动列表、原有状态和注册字段；原注册仍按正常路径唤醒。有效注册从不递增该计数。
 - 调度器是侵入式的，预热后对就绪、帧、定时器和外部等待者**零分配**。动画**每个动画一个控制器**，由 `AnimationScheduler` 推进 tick，而不是每帧一个协程；手势识别器是状态机（尚无手势 awaiter）。
 - 在终止态控制器上，`AnimationController::Start` 会开始一轮新运行。**`Stop` 是终止性取消**（已完成后再调用是空操作）：它把控制器标记为已完成且已取消，唤醒每个等待者一次，跳过完成回调，并让调度器在下一次 tick 移除它；已处于终止态时 `Wait()` 立即返回。
 - `AnimationScheduler` 在 tick 前对控制器做快照；其析构函数和 `Clear()` 会取消并唤醒所保留的控制器。等待者持有弱调度器生命周期令牌；销毁 `CoroutineScheduler` 时会先分离外部等待者并销毁待处理的分离根，因此保留的控制器无法恢复已死的 promise。
@@ -351,16 +356,18 @@ v0.2.1 支持 **UTF-8 文本段、单行测量和简单的从左到右整形**�
 - **UI 线程用 `FontMetrics`（FreeType）测量；渲染线程拥有 Tgfx typeface/字体并绘制文本。** 在此 Tgfx 版本中，`TextBlob::MakeFrom` 按码点 1:1 映射，**没有 HarfBuzz 整形、kerning 或连字**；`FontMetrics` 与之镜像（每个码点一个 advance、无 kerning、未映射码点取 `size/2`、处理 UTF-8 尾部、按 face 比例计算行度量）。度量缓存键使用请求字号的**完整浮点位模式**，而不是截断后的整数。
 - `Text` 接受可选字体路径；空路径选择窗口默认字体（`Button`/`TextField` 始终使用默认字体）。失败的路径会被记住，并回退到默认字体或确定性度量。`Application::Run` 调用一次 `FontMetrics::Load(config.font_path)`；空路径会尝试 `kDefaultFontCandidates`，失败时记录警告并使用回退度量。
 - **度量缓存边界：** **4096 项**、**128 KiB** 保留键字节、每项最多 **4096 字节文本**。溢出时采用带小段 ghost 历史的双代考察/受保护（probation/protected）策略增量淘汰，直到两个限制都满足；更长的文本段会被测量但不缓存。
+- **每个 `Text` 缓存自己的 `TextMetrics`。** 缓存键是（文本、字号、字体路径）加上当前 `FontMetrics::Generation()`。布局测量与绘制复用该值，因此未变的 `Text` 每帧都不调用 `FontMetrics::Measure`，也不哈希字符串。`SetText`、`SetFontSize`、`SetFontPath` 只在真实变化时失效；`SetColor` 不影响。`Text::UpdateFrom` 通过这些 setter 刷新。`MetricsCacheHits()`/`MetricsCacheMisses()` 报告复用与重算。默认字体变化由下一次测量或绘制的 generation 检查惰性发现；仅绘制时使用新的 ascent，而不会强制一个本可 O(1) 跳过的布局过程。
 - **嵌入器缓存：** 每个请求路径一个 typeface，**包括失败的路径**，外加经过整形的 `TextBlob`，以解析后的 typeface 键、**完整浮点字号**和文本作为键。blob 缓存上限为 **256 项**、**128 KiB** 键字节、每个文本段 **4096 字节**，采用相同的增量淘汰与 ghost 历史。过长的文本段会被整形但不保留；未解析的 typeface 不绘制任何内容；窗口关闭时清空缓存。
 - **字号是逻辑 DIP，必须为 `[1, 4096]` 内的有限值。** 无效字号在任何浮点到整数转换之前被拒绝，在布局中使用确定性回退度量，且既不缓存也不整形/绘制。不存在回退链或双向整形（第 19 节）。
 
 ## 14. 错误处理 {#14-error-handling}
 
-- **框架 API 通过返回值而非异常报告失败**：`CreateConfig` 返回 `nullptr`；`ConfigError`/`ValidateConfig` 报告配置问题；`RenderThread::Start`/`Submit` 和 `LayoutNode::InsertChild` 返回 `bool`；`Application::Run` 返回非零退出码。`SpscRingQueue` 仅在容量超过最大值时抛出 `std::invalid_argument`；配置中的容量在构造前已校验。重复的兄弟 key 和无效的子节点附加会在变更前抛出 `std::invalid_argument`；抛异常的构建会重新入队。
+- **框架 API 通过返回值而非异常报告失败**：`CreateConfig` 返回 `nullptr`；`ConfigError`/`ValidateConfig` 报告配置问题；`RenderThread::Start`/`Submit` 和 `LayoutNode::InsertChild` 返回 `bool`；`Application::Run` 返回非零退出码。`SpscRingQueue` 仅在容量超过最大值时抛出 `std::invalid_argument`；配置中的容量在构造前已校验。重复的兄弟 key 和无效的子节点附加在调试构建中于变更前抛出 `std::invalid_argument`；release 构建在树边界捕获并锁存构建错误（`BuildFailed()`，第 6.2 节），而不是终止进程。
 - `Task` promise 在未处理异常时终止；可能跨协程边界失败的代码应返回状态值，而不是抛出异常。
 - **配置在两个边界校验：** `CreateConfig` 拒绝无效命令行值、记录原因并返回 null（用法错误退出码 2）；`ValidateConfig` 检查直接构造的 `Config`；`Application::Run` 校验配置与根，失败时返回 1。范围见第 15 节。
-- **故障按 fail closed 处理。** 故障（控制事件溢出、窗口创建失败、surface 初始化失败）使引擎转入 `Failed`、上报 `kError` 并停止接受帧；release 构建不会 `std::abort`。**调试构建断言不变量**；release 构建使用计数器和有定义的兜底行为。
-- **展示超时是致命的，不是延迟帧：** UI 停止、返回 1，并且绝不为渲染线程可能仍拥有的帧分配替代帧。对在途帧调用 `BeginPass`/`PaintContext` 会保持上一次 pass 不变并递增 `reuse_violations`；跨线程的 `WidgetTree` 调用会递增 `ThreadViolations()`。
+- **故障按 fail closed 处理。** 故障（控制事件溢出、窗口创建失败、surface 初始化失败或 `BackendStatus` 回放/提交失败）使引擎转入 `Failed`、上报 `kError` 并停止接受帧；release 构建不会 `std::abort`。失败帧递增 `FramesFailed()`，绝不计为已完成。**调试构建断言不变量**；release 构建使用计数器和有定义的兜底行为。
+- **回放超时是致命的，不是延迟帧：** UI 停止、返回 1、把原因写入 `Application::LastError()`，并且绝不为渲染线程可能仍拥有的帧分配替代帧。对在途帧调用 `BeginPass`/`PaintContext` 会保持上一次 pass 不变并递增 `reuse_violations`；跨线程的 `WidgetTree` 调用会递增 `ThreadViolations()`。`NativeWindow::EndFrame()` 通过 `BackendStatus`（`BackendErrorCode` + 消息）报告回放/提交失败，而不是返回 void。
+- **顶层应用失败会绘制诊断。** `WidgetTree::PaintErrorBar()` 把锁存的构建错误画成底部条；`Application::Run` 会在新的错误帧中绘制该条（或针对捕获异常、引擎错误、超时的等价诊断条）并返回非零。构建失败与捕获到的异常记录在 `Application::LastError()`。
 - **命令预算溢出、文本 arena 溢出和可丢弃事件丢失会被计数并记录**（警告限频，见第 7.1 节）。控制事件溢出会使引擎故障并上报合成的 `kError`；可丢弃事件丢失本身绝不会导致运行失败。
 
 ## 15. 公共 API 概览 {#15-public-api-sketch}
@@ -379,8 +386,8 @@ struct Config {
   static constexpr std::size_t kDefaultCommandBudget = 16 * 1024;
   std::size_t command_budget{kDefaultCommandBudget};
   std::size_t event_capacity{256};    // 控制事件环
-  static constexpr std::uint32_t kDefaultPresentTimeoutMs = 5000;
-  std::uint32_t present_timeout_ms{kDefaultPresentTimeoutMs};  // 0 = 不设截止时间
+  static constexpr std::uint32_t kDefaultReplayTimeoutMs = 5000;
+  std::uint32_t replay_timeout_ms{kDefaultReplayTimeoutMs};  // 0 = 不设截止时间
   std::string font_path;
 };
 
@@ -396,7 +403,7 @@ class Application {
   Application& operator=(const Application&) = delete;
 
   // 阻塞调用线程，该线程随后成为 UI 线程。
-  auto Run(std::shared_ptr<Widget> root) -> int;  // 输入无效、引擎错误或超时时返回 1
+  auto Run(std::shared_ptr<Widget> root) -> int;  // 输入无效、构建/引擎错误或超时时返回 1
   void AddAnimation(std::shared_ptr<AnimationController> controller);
   void Schedule(Task<void> task);
   void Stop();
@@ -404,7 +411,7 @@ class Application {
 }  // namespace lume
 ```
 
-`Application` 还导出只读遥测：`SubmittedFrames()`、`SkippedFrames()`、`DroppedCommands()`、`DroppedTextBytes()`、`DropWarnings()` 和 `DpiScale()`；`FrameGovernor` 与 `DropWarningLimiter` 从 `lume.app` 导出。组件是可变节点，拥有强引用子节点和弱引用父节点；`Widget::Options` 和 `Build()` 工厂负责配置它们。`Key`、`ReconcileChildren`、`BuildWidgets()`/`BuildChildren()` 和 `UpdateFrom()` 实现保留（第 6.2 节）；见[组件与输入](./widgets.md)。
+`Application` 还导出只读遥测：`SubmittedFrames()`、`SkippedFrames()`、`DroppedCommands()`、`DroppedTextBytes()`、`DropWarnings()`、`LastError()` 和 `DpiScale()`；`FrameGovernor` 与 `DropWarningLimiter` 从 `lume.app` 导出。组件是可变节点，拥有强引用子节点和弱引用父节点；`Widget::Options` 和 `Build()` 工厂负责配置它们。`Key`、`ReconcileChildren`、`BuildWidgets()`/`BuildChildren()`、`UpdateFrom()`/`OnUpdate()` 实现保留（第 6.2 节）；见[组件与输入](./widgets.md)。
 
 运行时 flag 由 `mcpplibs.cmdline` 解析：
 
@@ -415,7 +422,7 @@ class Application {
 | `render_queue_capacity` | `command_capacity` | **64**；`2..1048576` |
 | `command_budget` | `command_budget` | **16384**；`64..16777216` |
 | `event_queue_capacity` | `event_capacity` | **256**；`16..1048576` |
-| `present_timeout_ms` | `present_timeout_ms` | **5000**；`0`（不限制）到 `600000` |
+| `replay_timeout_ms` | `replay_timeout_ms` | **5000**；`0`（不限制）到 `600000` |
 | `font_path` | `font_path` | 空；适用平台候选字体 |
 
 窗口标识和尺寸由应用代码在 `CreateConfig` 返回的 `Config` 上设置，不通过 flag。`--help`/`--version` 退出码为 0；用法错误打印到 stderr 并退出码 2；语义范围错误由 `CreateConfig` 记录并返回 null。
@@ -427,10 +434,11 @@ class Application {
 ### 构建程序与第三方依赖 {#build-program-and-thirdparty}
 
 - `build.mcpp` 是**模块优先**的：它导入 `std`、类型化的 `mcpp` API 和 `mcpplibs.os`（没有 C 头文件或原始指令字符串）。平台选择使用 `mcpplibs::os::is_windows`/`is_linux`/`is_macos`；`LUME_*` 覆盖使用 `mcpplibs::os::env::get`；根目录来自 `mcpp::manifest_dir()`。`tools/mcpp-os-link` 是仅用于构建的辅助工具，用来绕过上游 mcpp 的一个 Windows 链接 flag 问题。
+- **`mcpp.toml` 设置 `dialect_cxxflags = ["-fno-rtti"]`**，因此预编译的 `std` BMI、所有库翻译单元与所有测试翻译单元都禁用 RTTI。测试使用基于 TypeId 的 `lume::test::Cast<T>` 辅助函数向下转型，而不是 `std::dynamic_pointer_cast`；库的协调流程不再使用 `typeid` 或 `dynamic_cast`。
 - **第三方根目录：** `LUME_THIRDPARTY_DIR`；否则当 Lume 嵌套在 `<project>/thirdparty/Lume` 且包含 `tgfx/include` 时使用其父目录；否则使用 `<package>/thirdparty`。**安装树：** `LUME_INSTALL_DIR`；否则在 Windows 上若存在 `<thirdparty>/_install-windows` 则使用它，否则使用 `<thirdparty>/_install`；其他平台使用 `<thirdparty>/_install`。缺少 `<install>/lib` 时以非零退出，并指出该树和覆盖变量。
-- 后端来自 `<install>/lume_backend.txt`：不存在或为空表示 **OpenGL**；否则为 `opengl`、`vulkan`、`d3d12` 或 `metal`（未知值会失败并列出允许集合）。`LUME_BACKEND` 只配置原生栈；`scripts/build-thirdparty.sh` 构建 `thirdparty/_install`；`LUME_BUILD_DIR`/`LUME_INSTALL_DIR` 用于选择其他树。
+- 平台与后端来自 `<install>/lume_backend.txt`。键值标记为两行 `platform=<os>` 与 `backend=<backend>`：`platform` 必须等于 `mcpp::target_os()`（`windows`、`linux`、`macos`），`backend` 必须在该平台有桥接（`windows=opengl/vulkan/d3d12`、`linux=opengl`、`macos=opengl/metal`）。缺少行、未知键/值、重复键或平台/后端不匹配都会失败并指出该标记。不存在或为空仍表示 **OpenGL**，旧的单行后端名仍可读取。标记选择匹配的桥接翻译单元和链接集：只有 `opengl` 链接 `opengl32`，只有 `d3d12` 链接 `d3d12`/`dcomp`/`d3dcompiler`/`dxgi`，Vulkan 两者都不链接。`scripts/check-backend-marker.sh <install-dir|marker-file> <platform> <backend>` 是独立检查。`LUME_BACKEND` 只配置原生栈；`scripts/build-thirdparty.sh` 构建 `thirdparty/_install`；`LUME_BUILD_DIR`/`LUME_INSTALL_DIR` 用于选择其他树。
 - **原生第三方依赖锁定：**`scripts/fetch-backend-deps.sh`（由 `scripts/build-thirdparty.sh` 为每个后端调用）把 **FreeType 2.14.3**（`0a0221a1`）从 `thirdparty/tgfx/DEPS` 获取到 `thirdparty/tgfx/third_party/freetype`；Lume 不再有独立的 `thirdparty/freetype` 子模块。着色器 payload（shaderc、SPIRV-Cross、Vulkan-Headers、volk、VulkanMemoryAllocator）仅为非 OpenGL 后端获取。新版 FreeType 在 Apple Clang `-Werror` 下可干净构建，因此移除了旧的 Apple `FTPath.cpp` `-Wno-error` 覆盖。
-- **Taitank 源码**在存在时从 `<thirdparty>/taitank/src` 编译，否则从 `<package>/taitank-src` 编译（归档布局）。**恰好编译一个窗口适配器**：`platform/win32.cpp`、`platform/linux.cpp`，或 `platform/macos_bridge.cpp` 加 `platform/macos.mm`；其他平台使用 `platform/stub.cpp`。`build.mcpp` 只输出**私有** include 目录和链接库；Tgfx 是实现细节。
+- **Taitank 源码**在存在时从 `<thirdparty>/taitank/src` 编译，否则从 `<package>/taitank-src` 编译（归档布局）。**恰好编译一个窗口适配器**：`platform/win32.cpp`、`platform/linux.cpp`，或 `platform/macos_bridge.cpp` 加 `platform/macos.mm`；其他平台使用 `platform/stub.cpp`。适配器只负责平台：返回不透明的 `PlatformNativeSurface`，从不包含 Tgfx。**恰好编译一个后端桥接**（`src/embedder/tgfx_bridge_<platform>_<backend>.cxx`）加 `tgfx_bridge.cpp`；公共桥接拥有兼容性表、校验 surface，并在平台窗口线程上创建 Tgfx 窗口。`build.mcpp` 只输出**私有** include 目录和链接库；Tgfx 是实现细节。
 - 默认发布归档在 `_install` 中携带 Linux OpenGL，在 `_install-windows` 中携带 Windows MinGW OpenGL；每个变体携带一个匹配的 `_install` 及其后端标记。
 
 ### 脚本与门禁 {#scripts-and-gates}
@@ -476,7 +484,7 @@ class Application {
 | 命令环溢出 | 压测中为 0 |
 | UI 线程唤醒到出帧 | <= 1.0 ms p99 |
 
-**增量布局**（`tests/test_bench_widget_incremental.cpp`）：对于 10k 节点、40 层深且只有一个脏叶子的树，边界刷新访问 **41 个组件并跳过 40 个干净子树**；计数**与干净子树大小无关**（128 到 32768 个叶子），并由确定性测试强制保证。总时间只作跟踪，因为 Taitank 的整树 `ConvertLayoutResult()` 仍留下 O(total nodes) 项（issue #66）。10k 节点叶子脏布局行保持 **<= 5.0 ms** 预算。
+**增量布局**（`tests/test_bench_widget_incremental.cpp`）：对于 10k 节点、40 层深且只有一个脏叶子的树，边界刷新访问 **41 个组件并跳过 40 个干净子树**；计数**与干净子树大小无关**（128 到 32768 个叶子），并由确定性测试强制保证。Lume 的像素转换也是选择性的（`LayoutNode::LastLayoutStats()`）：Taitank 带缓存的 `LayoutImpl` 重算脏路径后，干净且未移动的子树作为一个单元跳过。Taitank 自己的 flex 行分配与对齐工作仍属第三方开销；重算的容器可能改写其直接子节点的缓存位置，此时转换会访问这些子节点。10k 节点叶子脏布局行保持 **<= 5.0 ms** 预算。
 
 **零分配行：** 空闲布局、向复用的 `Frame` 执行 `PaintTree`，以及未变树帧路径（`test_bench_widget`）；10k 条命令的帧编码加回放（`test_bench_frame`）；协程热恢复（`test_bench_coroutine`）。组件叶子脏布局是**仅信息项**（Taitank 会重建 flex 行）。`tests/bench_alloc.h` 统计普通和数组 `new`；过度对齐的分配不计入。
 
@@ -504,7 +512,7 @@ class Application {
 - **手势竞技场与完整多点触控：** 一个 `GestureDetector` 只跟踪一个指针；没有手势竞技场或捏合/旋转识别器，适配器只发出指针 id 0（触摸/笔 id 尚未接线）。借助逐指针捕获，两个检测器已经可以同时拖动。
 - **OS 无障碍桥接：** 语义词汇和 `WidgetTree::Semantics()` 已存在，但 UIA/AT-SPI/NSAccessibility 桥接、动作分发、live-region 失效通知和树同步尚未接线。
 - **非 Win32 IME：** Win32 预编辑已接线；X11 XIM 预编辑、macOS marked text 和候选窗定位尚未接线。
-- **Taitank 增量转换：** `DoLayout` 仍以整树 `ConvertLayoutResult()` 结尾，因此虽然 Lume 的边界刷新是增量的，总布局时间仍为 O(total nodes)（issue #66）。
+- **增量布局限制：** Lume 的边界刷新与像素转换会跳过干净子树，但 Taitank 自己的 `LayoutImpl` 仍遍历脏路径，而其对齐流程可能触及重算容器的直接子节点。`ScrollView` 仅支持纵向，由 `SetScrollOffset`/`ScrollBy`/拖动驱动；尚无滚轮事件、横向滚动、滚动条或惯性动画。
 - **文本范围：** 仅单行 UTF-8；没有 Home/End、按词移动、剪贴板、撤销/重做、双击选择、bidi、HarfBuzz 整形、连字、kerning、字体回退链或多行绘制。
 - **`RenderThread::Wait()` 无界：** 没有超时或进程内逃逸；卡死的驱动需要终止进程或外部看门狗。
 - **macOS、DPI 与其他：** macOS arm64 OpenGL/CGL 在 CI 中构建并运行无头测试，但不会在真实 macOS 主机上实际展示窗口，macOS Retina 缩放仍被延后（实际为 **1.0**）；Linux/X11 缩放检测同样被延后。Linux Vulkan 在固定的 Tgfx 版本中不可用，Windows Vulkan/D3D12 与 Metal 未在 CI 中做运行时测试（[图形后端](./backends.md)）。

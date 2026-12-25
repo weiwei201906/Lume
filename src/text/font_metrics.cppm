@@ -77,6 +77,14 @@ class FontMetrics {
   [[nodiscard]] auto CacheHits() const noexcept -> std::size_t;
   [[nodiscard]] auto CacheMisses() const noexcept -> std::size_t;
 
+  // Monotonic counter of default-face changes. It advances whenever Load()
+  // selects a different default face, including the transition from fallback
+  // metrics (no face loaded) to a loaded face. Widgets that cache measurements
+  // store this value and re-measure when it changes, so a new default face
+  // invalidates their cached metrics without a per-frame lookup. Loading the
+  // already-selected default or a failed path leaves it unchanged.
+  [[nodiscard]] auto Generation() const noexcept -> std::uint64_t;
+
  private:
   FontMetrics();
 

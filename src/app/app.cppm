@@ -120,7 +120,11 @@ class Application {
   Application& operator=(const Application&) = delete;
 
   // Runs the UI loop until the native window closes. Must be called on the
-  // thread that will own the widget tree.
+  // thread that will own the widget tree. Returns 0 on a clean exit and 1 when
+  // the run fails closed: invalid configuration/root, window creation failure,
+  // a widget build/mount error, a caught boundary exception, an engine error
+  // published by the render thread (including a backend replay/submit
+  // failure), or a replay timeout.
   auto Run(std::shared_ptr<Widget> root) -> int;
 
   void AddAnimation(std::shared_ptr<AnimationController> controller);
@@ -154,6 +158,15 @@ class Application {
     return drop_warning_limiter_.Warnings();
   }
 
+  // First fatal diagnostic recorded by the last Run(): a widget build/mount
+  // error caught at the WidgetTree boundary, an exception caught at the
+  // Application::Run boundary, a render-thread engine error (for example a
+  // backend submit failure), or a replay timeout. Empty when the last Run
+  // ended without such an error. Reset at the start of every Run.
+  [[nodiscard]] auto LastError() const noexcept -> const std::string& {
+    return last_error_;
+  }
+
   // Physical device pixels per logical DIP of the current window: 1.0 at
   // 100%, 1.5 at 150%, 2.0 at 200%. Widget layout and input stay in logical
   // DIPs; the embedder applies this factor to the render target. Updated from
@@ -174,6 +187,7 @@ class Application {
   DropWarningLimiter drop_warning_limiter_;
   std::uint64_t dropped_commands_ = 0;
   std::uint64_t dropped_text_bytes_ = 0;
+  std::string last_error_;
   float dpi_scale_ = 1.0F;
   std::atomic<bool> stop_{false};
   bool running_ = false;

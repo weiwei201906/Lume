@@ -3,6 +3,11 @@
 // completion events. The UI thread waits on a semaphore released after each
 // frame replay completes; that is a GPU-submit/replay barrier, not a display
 // presentation or vsync fence.
+//
+// A frame that fails to replay or submit is never reported as completed: the
+// render thread counts it in FramesFailed(), publishes kError with the backend
+// status message, fails the engine, and stops. Application::Run then returns
+// nonzero instead of continuing with a dead backend.
 export module lume.engine.render;
 
 import std;
@@ -25,6 +30,8 @@ enum class EngineEventType : std::uint8_t {
 
 struct EngineEvent {
   EngineEventType type = EngineEventType::kFramePresented;
+  // Frame number for kFramePresented and the failing frame for kError;
+  // kStopped carries the completed-frame count. Zero for non-frame events.
   std::uint64_t frame_number = 0;
   PointerEvent pointer;
   KeyEvent key;
@@ -86,6 +93,8 @@ class EngineEventChannel {
   struct SequencedDroppable {
     std::uint64_t sequence = 0;
     EngineEventType type = EngineEventType::kPointer;
+    // Frame number for kFramePresented; zero for kPointer moves.
+    std::uint64_t frame_number = 0;
     PointerEvent pointer;
   };
 
@@ -148,6 +157,11 @@ class RenderThread {
   // Frames whose replay and GPU submit completed (ownership returned). This
   // counts replay completion, not on-screen presentation.
   [[nodiscard]] auto FramesCompleted() const noexcept -> std::uint64_t;
+
+  // Frames whose replay or submit failed. A failed frame is never counted in
+  // FramesCompleted(); the render thread publishes kError with the backend
+  // status message (and the frame number), fails the engine, and stops.
+  [[nodiscard]] auto FramesFailed() const noexcept -> std::uint64_t;
 
   [[nodiscard]] auto TryPopEvent(EngineEvent& event) -> bool;
   [[nodiscard]] auto Running() const noexcept -> bool;

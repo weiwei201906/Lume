@@ -88,6 +88,9 @@ class TextField : public Widget {
   void OnPointerCancel(const PointerEvent& event) override;
   auto OnKeyEvent(const KeyEvent& event) -> bool override;
 
+  // RTTI-free reconciliation identity for TextField; see Widget::TypeId().
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override;
+
   [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<TextField>;
 
   [[nodiscard]] auto Text() const noexcept -> const std::string& {
@@ -95,11 +98,15 @@ class TextField : public Widget {
   }
 
  protected:
-  // Copies placeholder, font size, callbacks, and base options onto a retained
-  // field. Text and cursor are treated as retained state: they are only
-  // replaced when the rebuilt configuration asks for a different initial text
-  // (see configured_text_).
+  // Copies placeholder, font size, and base configuration onto a retained
+  // field. Callbacks are not copied here (see OnUpdate()); text and cursor are
+  // treated as retained state and are only replaced when the rebuilt
+  // configuration asks for a different initial text (see configured_text_).
   void UpdateFrom(const Widget& next) override;
+  // Adopts declaratively configured on_changed/on_submit callbacks from a
+  // rebuilt shell (TextField::Build options) and leaves callbacks installed
+  // directly on the retained field untouched; see Widget::OnUpdate().
+  void OnUpdate(const Widget& next) override;
   void Paint(PaintContext& context) const override;
   void CollectSemantics(SemanticsNode& node) const override;
 
@@ -139,6 +146,12 @@ class TextField : public Widget {
   std::uint32_t drag_pointer_id_ = 0;
   std::function<void(std::string_view)> on_changed_;
   std::function<void(std::string_view)> on_submit_;
+  // True when the callback came from Widget::Options (TextField::Build) and is
+  // therefore declarative configuration that OnUpdate() may refresh. The
+  // SetOnChanged/SetOnSubmit setters clear the flag: those callbacks belong to
+  // this instance and are never replaced from a rebuilt shell.
+  bool on_changed_configured_ = false;
+  bool on_submit_configured_ = false;
 };
 
 }  // namespace lume

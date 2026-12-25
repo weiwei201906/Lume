@@ -32,11 +32,16 @@ class Button : public Widget {
   void OnPointerCancel(const PointerEvent& event) override;
   void OnHoverEvent(bool entered) override;
 
+  // RTTI-free reconciliation identity for Button; see Widget::TypeId().
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override;
+
   [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Button>;
 
  protected:
-  // Copies label, colors, font size, and base options onto a retained Button
-  // when a parent rebuild reuses it.
+  // Copies label, colors, font size, and base configuration onto a retained
+  // Button when a parent rebuild reuses it. Callbacks are not copied here: the
+  // base OnUpdate() adopts a declarative on_click from Options and an
+  // imperative callback (SetOnClick/SetOnHover) stays with the retained Button.
   void UpdateFrom(const Widget& next) override;
   // A Button without an on_click callback is disabled: it does not participate
   // in hit testing, so pointer events fall through to a clickable ancestor or

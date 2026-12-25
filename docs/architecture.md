@@ -220,13 +220,32 @@ loop, and legacy static focus/click helpers see only calling-thread trees plus a
 - **Build scheduling:** `MarkNeedsBuild`/`SetState` enqueue in the dirty deque with an O(1) per-widget marker;
   `Build()` runs one pass and defers `SetState` during a build to the next. **At most 1024 builds per pass**;
   remaining widgets stay queued.
-- **Widgets are the retained elements.** `ReconcileChildren` matches a rebuilt child by runtime type + `Key` (string
-  or signed 64-bit integer; `SetKey`/`Key::FromIndex`/`Options::WithKey`): same type+key reuses the retained widget,
-  refreshes it via `UpdateFrom()`, and reconciles its children. Keyed children reorder without unmounting; unkeyed
-  children match by position, then the first unmatched unkeyed same-type sibling; removed children unmount and new
-  ones mount.
-- **Duplicate sibling keys throw `std::invalid_argument` before mutation.** A throwing build (including duplicate
-  keys) leaves the widget dirty and queued, propagates out of `WidgetTree::Build`, and is retried on a later pass.
+- **Widgets are the retained elements.** `ReconcileChildren` matches a rebuilt child by `Widget::TypeId()` + `Key`
+  (string or signed 64-bit integer; `SetKey`/`Key::FromIndex`/`Options::WithKey`): same type+key reuses the retained
+  widget, refreshes it via `UpdateFrom()` and `OnUpdate()`, and reconciles its children. `TypeId()` returns the
+  address of a per-type static tag (`Widget::TypeTag<T>()`), and `IsBuildable()` replaces `dynamic_cast`; neither
+  reconciliation nor the widget layer depends on RTTI. Keyed children reorder without unmounting; unkeyed children
+  match by position, then the first unmatched unkeyed same-`TypeId()` sibling; removed children unmount and new ones
+  mount.
+- **Callbacks are adopted by the retained object, never copied from the shell.** `UpdateFrom()` copies only
+  non-callback configuration. `OnUpdate()` runs afterwards on the retained widget: the default refreshes a
+  declarative `on_click` supplied through `Options` (and clears it when omitted), while callbacks installed directly
+  on an instance through `SetOnClick`, a constructor, or `OnMount` stay with that live instance. Derived widgets
+  override `OnUpdate()` to rewire their own `this`-capturing callbacks and pair it with `OnMount()` for the first
+  wiring. Rebuilding a parent therefore never leaves a retained callback pointing at a destroyed shell.
+- **Invalid children are diagnosed, not silently dropped.** Null, self, ancestor, foreign-parent, duplicate and
+  cross-domain-key entries, plus children attached to a matched `BuildableWidget` shell (which owns its children
+  through `Build()`), are counted in `Widget::InvalidChildAttempts()`/`InvalidChildWarnings()` and mirrored on
+  `WidgetTree`. The first rejection logs one WARNING and further warnings are limited to one per
+  `Widget::kInvalidChildWarningInterval` (**64**) rejected entries. Debug builds throw `std::invalid_argument`;
+  release builds keep the diagnostic and drop only the offending entry. A plain container shell's constructor
+  children are adopted and reconciled as before.
+- **Build errors fail closed at the tree boundary.** `WidgetTree::Mount()`/`Build()` rethrow in debug builds
+  (`BuildErrorsPropagate()` is true). In release builds they catch, latch the first diagnostic in
+  `BuildError()`/`BuildErrors()`, log an ERROR, stop that pass, leave the widget queued, and report
+  `BuildFailed()`. `PaintErrorBar()` paints the diagnostic strip; `Application::Run` uses it instead of the broken
+  tree, stops, and returns nonzero. A later successful pass (or `Unmount()`) clears the latch while the cumulative
+  count remains. Duplicate sibling keys still throw before mutation and leave the widget retryable.
 - `BuildableWidget` owns its built children (normal `children_` entries); `SetBuiltChild`/`SetBuiltChildren`
   reconcile and ignore invalid or foreign entries. A rebuilt `TextField` keeps its text/cursor unless the new config
   requests different initial text; child State, focus, and animations survive.
@@ -235,8 +254,9 @@ loop, and legacy static focus/click helpers see only calling-thread trees plus a
   creates a fresh one.
 - **Incremental bounds refresh:** after a dirty layout, `UpdateBounds` visits the dirty spine and only children
   whose absolute bounds changed, **skipping clean subtrees**; `LastLayoutStats()` reports
-  `visited`/`skipped_subtrees`. Taitank's `DoLayout` still ends with a full-tree `ConvertLayoutResult()` pass, so
-  total layout keeps a third-party clean-subtree term; Lume's bounds refresh is independent of clean size.
+  `visited`/`skipped_subtrees`. Taitank's cached `LayoutImpl` recomputes the dirty spine, and Lume's selective
+  pixel conversion skips clean, unmoved subtrees instead of calling the full-tree `ConvertLayoutResult()`;
+  `LayoutNode::LastLayoutStats()` reports `recomputed`/`converted`/`skipped_subtrees`. See section 11.
 
 ### 6.3 Input routing, text editing, and semantics
 - `PointerEvent::pointer_id` identifies the pointer; **0 is the mouse and adapters currently emit only 0**. Capture
@@ -309,10 +329,12 @@ are normative.
    allocating a new frame**.
 9. **Wait:** wait for the render thread to finish replaying/submitting frame N and return ownership. This is a
    **replay/GPU-submit barrier, not a display/vsync fence**. Poll `WaitFrame` in **8 ms slices**, pumping the
-   platform main loop between slices. The deadline is `Config::present_timeout_ms` (**default 5000 ms; 0 = no
-   deadline**; max 600000). If the render thread stops, leave the loop. If the deadline expires while it is alive,
-   log whether it began the frame (`HasStartedFrame`: replay/driver stall) or never began it (queue/thread stall),
-   stop the loop, set **exit code 1**, and leave the frame in flight; it is never replaced or queued again.
+   platform main loop between slices. The deadline is `Config::replay_timeout_ms` (**default 5000 ms; 0 = no
+   deadline**; max 600000; the former `present_timeout_ms` / `--present_timeout_ms` spelling is removed and the
+   CLI rejects it as unknown). If the render thread stops, leave the loop. If the deadline expires while it is
+   alive, log whether it began the frame (`HasStartedFrame`: replay/driver stall) or never began it
+   (queue/thread stall), stop the loop, set **exit code 1**, record the reason in `Application::LastError()`, and
+   leave the frame in flight; it is never replaced or queued again.
 
 At startup, `Run` validates config and root, creates the render thread, loads fonts, mounts and builds the root
 once, sizes it from the initial logical viewport, and lays out; the first loop frame is forced.
@@ -323,9 +345,14 @@ once, sizes it from the initial logical viewport, and lays out; the first loop f
 2. **Acquire:** pop a submitted `Frame`; if none is ready, wait up to **16 ms** on `frame_submitted` so native
    messages and resizes stay responsive.
 3. **Replay:** call the plain function `RenderFrame(window, frame)`: begin the frame, replay every command, then
-   `EndFrame` flush/submit. This is not a coroutine task.
-4. **Publish:** `MarkPresented()` before releasing `frame_presented` and publishing the advisory `FramePresented`
-   event, so the next UI `BeginPass` cannot race the in-flight marker.
+   `EndFrame`, which returns a `BackendStatus`. This is not a coroutine task. `BeginFrame` failure on a non-empty
+   client is a `kReplayFailed` status (a zero-area client is a skipped frame); `EndFrame` failures are
+   `kNotReady`, `kReplayFailed` (no GPU work recorded), or `kSubmitFailed` (the backend rejected the submit).
+4. **Publish:** on success, `MarkPresented()` before releasing `frame_presented` and publishing the advisory
+   `FramePresented` event (with its frame number), so the next UI `BeginPass` cannot race the in-flight marker.
+   On a backend failure the render thread increments `FramesFailed()`, never `FramesCompleted()`, publishes
+   `kError` with the frame number and backend message, faults the engine, and stops; the failed frame stays
+   in flight and is never retired as presented.
 
 Completion means replay plus `EndFrame` GPU submit finished; `EndFrame` flushes and submits **without waiting for
 on-screen presentation**. `WaitFrame` compares submitted/completed counters, so an already-completed frame can
@@ -388,8 +415,10 @@ most one extra iteration.
    at once.
 
 `Application::Run` returns a **nonzero exit code (1)** for a re-entrant call, invalid configuration, null root,
-window creation failure, fatal presentation timeout, or engine `kError`. Droppable event loss (moves and frame
-notices) is logged as a warning and does not by itself fail the run.
+window creation failure, a widget mount/build error, a caught boundary exception, fatal replay timeout, or
+engine `kError` (including a backend replay/submit failure). `Application::LastError()` holds the first fatal
+diagnostic from the last run. Droppable event loss (moves and frame notices) is logged as a warning and does not
+by itself fail the run.
 
 ## 9. SPSC queues and backpressure
 `SpscRingQueue<T>` is a **runtime-capacity**, lock-free single-producer/single-consumer ring.
@@ -445,7 +474,22 @@ Taitank is wrapped by `lume.layout`; no Taitank type appears in exported Lume mo
 - `Widget::Layout(width, height)` calls `AdoptChildren` (cached), returns immediately when the tree is clean and the
   viewport unchanged (**O(1) fast path**, no allocation), else runs Taitank from the root. A first layout or changed
   root constraint forces a full bounds refresh; a dirty in-place change uses incremental `UpdateBounds` (section
-  6.2). `LastLayoutStats()` reports `visited`/`skipped_subtrees`.
+  6.2). `Widget::LastLayoutStats()` reports `visited`/`skipped_subtrees`.
+- **Incremental Taitank layout and selective conversion.** The wrapped node (`LumeTaitankNode`) runs Taitank's
+  cached `LayoutImpl` (which recomputes the dirty spine and reuses clean siblings) and then converts only the
+  reached subtrees to the pixel grid instead of calling Taitank's full-tree `ConvertLayoutResult()`. A clean,
+  unmoved subtree is skipped as one unit; a recomputed node, a changed converted geometry, or a moved rounding
+  origin descends. `LayoutNode::LastLayoutStats()` reports `LayoutStats{recomputed, converted, skipped_subtrees}`
+  for the latest `Layout()` call. A root resize recomputes every node whose constraints changed. Taitank's own
+  alignment pass can still rewrite the cached positions of a recomputed container's direct children, so those
+  children are converted even when their own geometry is unchanged; the clean-subtree skip is what makes a
+  localized change independent of unrelated subtree size.
+- **`Overflow::kScroll`** marks a layout node as a scroll container: Taitank measures its children without the
+  parent's main-axis height bound (for a column, each child keeps its natural height) while the container keeps its
+  definite viewport height. `ScrollView` uses this, clips to its own bounds, and applies `-ScrollOffset()` to its
+  children through `Widget::ChildContentOffset()`; `UpdateBounds`, paint, semantics, and hit testing all read the
+  same shifted absolute bounds. `BeforeChildrenLayout()` clamps the offset after the new content/viewport heights
+  are known.
 - **Text content and font size feed the measure function and mark layout dirty on `Text`.** `Button` and `TextField`
   paint labels at a fixed layout height, so font-size changes invalidate paint only (`TextField` also resets its
   caret-width cache). The measure callback uses `FontMetrics`; a missing or invalid font falls back to deterministic
@@ -470,7 +514,7 @@ units); no widget or layout code applies an implicit DPI scale; the embedder con
 - `NativeWindow` owns the conversions: `Create` takes logical DIPs; `Width()`/`Height()` are physical pixels;
   `PollEvents` converts raw physical pointers to logical DIPs. `BeginFrame` clears the physical surface and applies
   **one canvas scale of `DpiScale()`**; `Draw*`, `ClipRect`, and `font_size` stay logical and Tgfx maps them to
-  physical pixels. `EndFrame` restores with `restoreToCount`.
+  physical pixels. `EndFrame` restores with `restoreToCount` and returns a `BackendStatus` (section 7.2).
 - `RenderThread` initializes logical `ViewportWidth()/ViewportHeight()` and `DpiScale()` **before `Start()`
   returns**, and publishes `EngineEventType::kResize` whenever physical client size or DPI scale changes.
   `EngineEvent::width/height` are logical DIPs; `dpi_scale` is the factor at that resize. A scale-only change still
@@ -493,6 +537,11 @@ The coroutine model is specified in [coroutines.md](coroutines.md); the architec
   (e.g. a timer before its deadline). A valid `Resume` accepts an external waiter (unlinking it) or an
   unqueued/ready node (ready wake-ups coalesce); refused nodes still wake via `BeginFrame` or a later valid
   `Resume`.
+- **Invalid waiter registrations fail closed in every build.** `AddFrameWaiter`, `AddTimer`,
+  `AddExternalWaiter`, and the internal ready-queue push accept only a null-state (`kNone`) node with a handle.
+  A null handle or a node already queued/parked in any list is refused and counted in
+  `CoroutineScheduler::WaiterViolations()` without touching any list, the existing state, or the registration
+  fields; the original registration still wakes normally. Valid registrations never increment the counter.
 - The scheduler is intrusive and **allocation-free after warm-up** for ready, frame, timer, and external waiters.
   Animations use **one controller per animation**, ticked by `AnimationScheduler`, not one coroutine per frame;
   gesture recognizers are state machines (no gesture awaiter yet).
@@ -520,6 +569,13 @@ room for HarfBuzz and a fallback chain.
 - **Metrics cache bounds:** **4096 entries**, **128 KiB** of retained key bytes, at most **4096 text bytes** per
   entry. Overflow evicts incrementally (two-generation probation/protected with a small ghost history) until both
   limits hold; longer runs are measured but not cached.
+- **Each `Text` caches its own `TextMetrics`.** The cache key is the pair (text, font size, font path) plus the
+  current `FontMetrics::Generation()`. Layout measure and paint read the cached value, so an unchanged `Text`
+  never calls `FontMetrics::Measure` or hashes its string per frame. `SetText`, `SetFontSize`, and `SetFontPath`
+  invalidate only on a real change; `SetColor` does not. `Text::UpdateFrom` goes through those setters.
+  `MetricsCacheHits()`/`MetricsCacheMisses()` report reuse and recomputation. A changed default face is detected
+  lazily on the next measure or paint through the generation check; painting alone uses the fresh ascent without
+  forcing an O(1)-skipped layout pass.
 - **Embedder caches:** one typeface per requested path, **including failed paths**, plus shaped `TextBlob`s keyed by
   resolved typeface key, **full float font size**, and text. The blob cache is bounded by **256 entries**, **128
   KiB** of key bytes, and **4096 text bytes** per run, with the same incremental eviction and ghost history. Long
@@ -533,20 +589,27 @@ room for HarfBuzz and a fallback chain.
   `ConfigError`/`ValidateConfig` report config problems; `RenderThread::Start`/`Submit` and
   `LayoutNode::InsertChild` return `bool`; `Application::Run` returns a nonzero exit code. `SpscRingQueue` throws
   `std::invalid_argument` only for a capacity above its maximum; configured capacities are validated before
-  construction. Duplicate sibling keys and invalid child attachments throw `std::invalid_argument` before mutation;
-  a throwing build re-queues.
+  construction. Duplicate sibling keys and invalid child attachments throw `std::invalid_argument` before mutation
+  in debug builds; a throwing build re-queues. Release builds latch widget build errors at the tree boundary
+  (`BuildFailed()`, section 6.2) instead of letting them terminate the process.
 - `Task` promises terminate on an unhandled exception; code that can fail across a coroutine boundary should return
   a status value instead of throwing.
 - **Configuration is validated at two boundaries:** `CreateConfig` rejects invalid command-line values, logs the
   reason, and returns null (usage errors exit 2); `ValidateConfig` checks a directly constructed `Config`;
   `Application::Run` validates config and root and returns 1 on failure. Ranges are in section 15.
-- **Faults fail closed.** A fault (control-event overflow, window creation failure, surface initialization failure)
-  moves the engine to `Failed`, surfaces a `kError`, and stops accepting frames; release builds do not `std::abort`.
-  **Debug builds assert invariants**; release builds use counters and defined fallbacks.
-- **A presentation timeout is fatal, not a deferred frame:** the UI stops, returns 1, and never allocates a
-  replacement frame for a frame the render thread may still own. An in-flight `BeginPass`/`PaintContext` leaves the
-  previous pass intact and increments `reuse_violations`; off-thread `WidgetTree` calls increment
-  `ThreadViolations()`.
+- **Faults fail closed.** A fault (control-event overflow, window creation failure, surface initialization failure,
+  or a `BackendStatus` replay/submit failure) moves the engine to `Failed`, surfaces a `kError`, and stops accepting
+  frames; release builds do not `std::abort`. A failed frame incremented `FramesFailed()` and is never counted as
+  completed. **Debug builds assert invariants**; release builds use counters and defined fallbacks.
+- **A replay timeout is fatal, not a deferred frame:** the UI stops, returns 1, records `Application::LastError()`,
+  and never allocates a replacement frame for a frame the render thread may still own. An in-flight
+  `BeginPass`/`PaintContext` leaves the previous pass intact and increments `reuse_violations`; off-thread
+  `WidgetTree` calls increment `ThreadViolations()`. `NativeWindow::EndFrame()` reports submit/replay failure through
+  `BackendStatus` (`BackendErrorCode` + message) rather than returning void.
+- **Top-level application failures paint a diagnostic.** `WidgetTree::PaintErrorBar()` renders a latched widget
+  build error as a bottom strip; `Application::Run` paints that strip (or an equivalent diagnostic bar for a
+  caught exception, engine error, or timeout) in a fresh error frame and returns nonzero. Build and caught
+  exception failures are recorded in `Application::LastError()`.
 - **Command-budget overflow, text-arena overflow, and droppable-event loss are counted and logged** (warnings
   rate-limited, section 7.1). Control-event overflow faults the engine and surfaces a synthesized `kError`;
   droppable loss never fails the run by itself.
@@ -567,8 +630,8 @@ struct Config {
   static constexpr std::size_t kDefaultCommandBudget = 16 * 1024;
   std::size_t command_budget{kDefaultCommandBudget};
   std::size_t event_capacity{256};    // control event ring
-  static constexpr std::uint32_t kDefaultPresentTimeoutMs = 5000;
-  std::uint32_t present_timeout_ms{kDefaultPresentTimeoutMs};  // 0 = no deadline
+  static constexpr std::uint32_t kDefaultReplayTimeoutMs = 5000;
+  std::uint32_t replay_timeout_ms{kDefaultReplayTimeoutMs};  // 0 = no deadline
   std::string font_path;
 };
 
@@ -584,7 +647,7 @@ class Application {
   Application& operator=(const Application&) = delete;
 
   // Blocks the calling thread, which becomes the UI thread.
-  auto Run(std::shared_ptr<Widget> root) -> int;  // 1 on invalid input, engine error, or timeout
+  auto Run(std::shared_ptr<Widget> root) -> int;  // 1 on invalid input, build/engine error, or timeout
   void AddAnimation(std::shared_ptr<AnimationController> controller);
   void Schedule(Task<void> task);
   void Stop();
@@ -593,8 +656,8 @@ class Application {
 ```
 
 `Application` also exports read-only telemetry: `SubmittedFrames()`, `SkippedFrames()`, `DroppedCommands()`,
-`DroppedTextBytes()`, `DropWarnings()`, and `DpiScale()`; `FrameGovernor` and `DropWarningLimiter` are exported from
-`lume.app`. Widgets are mutable nodes with strong children and weak parents; `Widget::Options` and `Build()`
+`DroppedTextBytes()`, `DropWarnings()`, `LastError()`, and `DpiScale()`; `FrameGovernor` and `DropWarningLimiter`
+are exported from `lume.app`. Widgets are mutable nodes with strong children and weak parents; `Widget::Options` and `Build()`
 factories configure them. `Key`, `ReconcileChildren`, `BuildWidgets()`/`BuildChildren()`, and `UpdateFrom()`
 implement retention (section 6.2); see [widgets.md](widgets.md).
 
@@ -607,7 +670,7 @@ Runtime flags, parsed by `mcpplibs.cmdline`:
 | `render_queue_capacity` | `command_capacity` | **64**; `2..1048576` |
 | `command_budget` | `command_budget` | **16384**; `64..16777216` |
 | `event_queue_capacity` | `event_capacity` | **256**; `16..1048576` |
-| `present_timeout_ms` | `present_timeout_ms` | **5000**; `0` (unlimited) to `600000` |
+| `replay_timeout_ms` | `replay_timeout_ms` | **5000**; `0` (unlimited) to `600000` |
 | `font_path` | `font_path` | empty; platform candidates apply |
 
 Window identity and size are set by application code on the `Config` returned by `CreateConfig`, not by flags.
@@ -624,14 +687,23 @@ backend support: [packaging.md](packaging.md), [backends.md](backends.md).
   directive strings). Platform selection uses `mcpplibs::os::is_windows`/`is_linux`/`is_macos`; `LUME_*` overrides
   use `mcpplibs::os::env::get`; the root comes from `mcpp::manifest_dir()`. `tools/mcpp-os-link` is a build-only
   helper for an upstream mcpp Windows link-flag quirk.
+- **`mcpp.toml` sets `dialect_cxxflags = ["-fno-rtti"]`**, so the precompiled `std` BMI, every library TU, and every
+  test TU build without RTTI. Tests downcast with the TypeId-based `lume::test::Cast<T>` helper instead of
+  `std::dynamic_pointer_cast`; the library no longer uses `typeid` or `dynamic_cast` in reconciliation.
 - **Thirdparty root:** `LUME_THIRDPARTY_DIR`; else the parent directory when Lume is nested at
   `<project>/thirdparty/Lume` and contains `tgfx/include`; else `<package>/thirdparty`. **Install tree:**
   `LUME_INSTALL_DIR`; else on Windows `<thirdparty>/_install-windows` if present, else `<thirdparty>/_install`;
   elsewhere `<thirdparty>/_install`. A missing `<install>/lib` exits nonzero naming the tree and overrides.
-- The backend comes from `<install>/lume_backend.txt`: absent/empty means **OpenGL**; otherwise `opengl`, `vulkan`,
-  `d3d12`, or `metal` (unknown values fail naming the allowed set). `LUME_BACKEND` configures the native stack only;
-  `scripts/build-thirdparty.sh` builds `thirdparty/_install`; `LUME_BUILD_DIR`/`LUME_INSTALL_DIR` select other
-  trees.
+- The platform and backend come from `<install>/lume_backend.txt`. The keyed marker is two lines,
+  `platform=<os>` and `backend=<backend>`: `platform` must equal `mcpp::target_os()` (`windows`, `linux`, or
+  `macos`) and `backend` must have a bridge on that platform (`windows=opengl/vulkan/d3d12`, `linux=opengl`,
+  `macos=opengl/metal`). Missing or duplicate keys, unknown keys or values, and platform/backend mismatches fail
+  with a message naming the marker. Absent/empty still means **OpenGL**, and legacy single-line backend names are
+  accepted. The marker selects the matching bridge translation unit and link set: only `opengl` links
+  `opengl32`, only `d3d12` links `d3d12`/`dcomp`/`d3dcompiler`/`dxgi`, and Vulkan links neither.
+  `scripts/check-backend-marker.sh <install-dir|marker-file> <platform> <backend>` is the standalone check.
+  `LUME_BACKEND` configures the native stack only; `scripts/build-thirdparty.sh` builds `thirdparty/_install`;
+  `LUME_BUILD_DIR`/`LUME_INSTALL_DIR` select other trees.
 - **Native thirdparty pins:** `scripts/fetch-backend-deps.sh`, called by `scripts/build-thirdparty.sh` for every
   backend, fetches **FreeType 2.14.3** (`0a0221a1`) from `thirdparty/tgfx/DEPS` into
   `thirdparty/tgfx/third_party/freetype`; Lume has no separate `thirdparty/freetype` submodule. Shader payloads
@@ -640,8 +712,11 @@ backend support: [packaging.md](packaging.md), [backends.md](backends.md).
   `FTPath.cpp` is removed.
 - **Taitank sources** compile from `<thirdparty>/taitank/src` when present, else `<package>/taitank-src` (archive
   layout). **Exactly one window adapter** compiles: `platform/win32.cpp`, `platform/linux.cpp`, or
-  `platform/macos_bridge.cpp` plus `platform/macos.mm`; `platform/stub.cpp` elsewhere. `build.mcpp` emits
-  **private** include dirs and link libraries only; Tgfx is an implementation detail.
+  `platform/macos_bridge.cpp` plus `platform/macos.mm`; `platform/stub.cpp` elsewhere. Adapters are platform-only:
+  they return an opaque `PlatformNativeSurface` and never include Tgfx. **Exactly one backend bridge**
+  (`src/embedder/tgfx_bridge_<platform>_<backend>.cxx`) plus `tgfx_bridge.cpp` compiles; the common bridge owns
+  the compatibility table, validates the surface, and runs Tgfx window creation on the platform window thread.
+  `build.mcpp` emits **private** include dirs and link libraries only; Tgfx is an implementation detail.
 - The default release archive carries Linux OpenGL in `_install` and Windows MinGW OpenGL in `_install-windows`;
   each variant carries one matching `_install` plus its backend marker.
 
@@ -723,9 +798,11 @@ text benchmark measures a short ASCII line. `tests/bench_budget.h` restates each
 
 **Incremental layout** (`tests/test_bench_widget_incremental.cpp`): for the 10k-node, 40-deep tree with one dirty
 leaf, the bounds refresh visits **41 widgets and skips 40 clean subtrees**; counts are **independent of clean
-subtree size** (128 to 32768 leaves) and enforced deterministically. Total time is tracking-only because Taitank's
-full-tree `ConvertLayoutResult()` leaves an O(total nodes) term (issue #66). The 10k-node leaf-dirty row keeps the
-**<= 5.0 ms** budget.
+subtree size** (128 to 32768 leaves) and enforced deterministically. Lume's own pixel conversion is also
+selective (`LayoutNode::LastLayoutStats()`): a clean, unmoved subtree is skipped as one unit after Taitank's
+cached `LayoutImpl` recomputes the dirty spine. Taitank's own flex-line allocation and alignment work
+remain third-party terms; a recomputed container may rewrite its direct children's cached positions, in which
+case conversion visits those children. The 10k-node leaf-dirty row keeps the **<= 5.0 ms** budget.
 
 **Zero-allocation rows:** idle layout, `PaintTree` into a reused `Frame`, and the unchanged-tree frame path
 (`test_bench_widget`); frame encode plus replay for 10k commands (`test_bench_frame`); coroutine warm resume
@@ -767,8 +844,10 @@ These are **not implemented and not part of the v0.2.1 contract**.
   UIA/AT-SPI/NSAccessibility bridges, action dispatch, live-region invalidation, and tree sync are not wired.
 - **Non-Win32 IME:** Win32 preedit is wired; X11 XIM preedit, macOS marked text, and candidate-window placement are
   not.
-- **Taitank incremental conversion:** `DoLayout` still ends with a full-tree `ConvertLayoutResult()`, so total
-  layout time stays O(total nodes) though Lume's bounds refresh is incremental (issue #66).
+- **Incremental layout limits:** Lume's bounds refresh and pixel conversion skip clean subtrees, but Taitank's
+  own `LayoutImpl` still walks the dirty spine and its alignment pass may touch a recomputed container's direct
+  children. `ScrollView` is vertical and driven by `SetScrollOffset`/`ScrollBy`/drag; there is no wheel event,
+  horizontal scrolling, scrollbar, or fling animation yet.
 - **Text scope:** single-line UTF-8 only; no Home/End, word motion, clipboard, undo/redo, double-click selection,
   bidi, HarfBuzz shaping, ligatures, kerning, font fallback chain, or multi-line paint.
 - **`RenderThread::Wait()` is unbounded:** no timeout or in-process escape; a wedged driver needs process

@@ -47,9 +47,9 @@ LUME_TEST(typed_build_factories_and_children) {
   for (const auto& child : root->Children()) {
     LUME_CHECK(child->Parent() == root);
   }
-  auto title = std::dynamic_pointer_cast<lume::Text>(root->Children().at(0));
-  auto button = std::dynamic_pointer_cast<lume::Button>(root->Children().at(1));
-  auto field = std::dynamic_pointer_cast<lume::TextField>(root->Children().at(3));
+  auto title = lume::test::Cast<lume::Text>(root->Children().at(0));
+  auto button = lume::test::Cast<lume::Button>(root->Children().at(1));
+  auto field = lume::test::Cast<lume::TextField>(root->Children().at(3));
   LUME_CHECK(title != nullptr);
   LUME_CHECK(button != nullptr);
   LUME_CHECK(field != nullptr);
@@ -146,7 +146,7 @@ LUME_TEST(text_font_size_changes_measure) {
     auto root = lume::Column::Build(Options().WithChildren(
         lume::Children(lume::Text::Build(Options().WithText("Hello").WithFontSize(size)))));
     root->Layout(200.0F, 200.0F);
-    return std::dynamic_pointer_cast<lume::Text>(root->Children().at(0));
+    return lume::test::Cast<lume::Text>(root->Children().at(0));
   };
   auto small = make_text(12.0F);
   auto large = make_text(32.0F);

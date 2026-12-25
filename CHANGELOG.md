@@ -4,6 +4,50 @@ All notable changes to Lume are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `ScrollView`: vertical scroll container with natural-height Taitank content,
+  viewport clipping, clamped `SetScrollOffset`/`ScrollBy`, shifted bounds for
+  paint and hit testing, and drag-to-scroll that cancels the pending click.
+  `LayoutNode::SetOverflow(Overflow::kScroll)` exposes the layout foundation.
+- Release-build widget build-error boundary: `WidgetTree::BuildFailed()`,
+  `BuildErrors()`, `BuildError()`, `PaintErrorBar()`, and
+  `Application::LastError()`; `Run` paints the error bar and returns nonzero.
+- RTTI-free reconciliation via `Widget::TypeId()`/`TypeTag<T>()` and
+  `IsBuildable()`; callback adoption in `OnUpdate()` keeps `[this]` callbacks on
+  the retained widget; invalid child entries are counted and warned about.
+  `mcpp.toml` enables `-fno-rtti` for the `std` BMI, library, and tests; test
+  downcasts use the `TypeId`-based `lume::test::Cast<T>` helper.
+- `BackendStatus`/`BackendErrorCode`, fallible `NativeWindow::EndFrame()`, and
+  `RenderThread::FramesFailed()`; engine `kError` carries the failing frame
+  number and backend message. `EngineEvent::frame_number` now survives the
+  droppable `FramePresented` queue.
+- Incremental Taitank conversion: `LayoutNode::LastLayoutStats()` reports
+  `recomputed`/`converted`/`skipped_subtrees`, and clean unmoved subtrees are
+  skipped instead of running Taitank's full-tree `ConvertLayoutResult()`.
+- `Text` caches its `TextMetrics` per widget
+  (`MetricsCacheHits()`/`MetricsCacheMisses()`), so unchanged paints do not
+  hash the string through `FontMetrics::Measure`.
+- `CoroutineScheduler::WaiterViolations()` counts refused duplicate/null waiter
+  registrations in every build instead of relying on `assert`.
+- Platform-only adapters expose opaque `PlatformNativeSurface`; new
+  `tgfx_bridge_*` translation units own Tgfx window creation behind a fixed
+  backend compatibility table. `lume_backend.txt` accepts keyed
+  `platform=<os>` / `backend=<backend>` lines (legacy single-line backends are
+  still read) and triggers per-backend link libraries.
+
+### Changed
+
+- **Breaking:** `Config::present_timeout_ms` / `kDefaultPresentTimeoutMs` and
+  the `--present_timeout_ms` flag are renamed to `replay_timeout_ms` /
+  `kDefaultReplayTimeoutMs` / `--replay_timeout_ms`. The deadline covers
+  replay/GPU submit, not on-screen presentation, and there is no fence. The old
+  field and flag are removed.
+- `EndFrame()` is fallible and returns `BackendStatus`; a replay/submit failure
+  fails the engine and stops instead of counting the frame as completed.
+
 ## [0.2.1] - 2026-12-20
 
 ### CI and packaging

@@ -13,9 +13,9 @@ hero:
       link: https://github.com/weiwei201906/Lume
 features:
   - title: Retained, keyed widgets
-    details: Rebuilds reuse matching children by runtime type and key, keeping State, text, focus, and animations. The API stays small and explicit.
+    details: Rebuilds reuse matching children by RTTI-free TypeId and key, keeping State, text, focus, and animations. The API stays small and explicit.
   - title: Predictable frames
-    details: No mutex on the frame path, one in-flight frame, bounded text arena, and a configurable presentation deadline. Failures are counted or fail closed.
+    details: No mutex on the frame path, one in-flight frame, bounded text arena, and a configurable replay/submit deadline. Failures are counted or fail closed.
   - title: Real backend matrix
     details: Linux OpenGL, Windows OpenGL, Windows Vulkan, and Windows D3D12 payloads ship as separate release artifacts; Windows DPI is logical-DIP aware.
 ---
@@ -25,7 +25,7 @@ features:
 - **[Architecture](/architecture)** - layers, ownership, frame pipeline, input,
   text, DPI, limits, and CI/CD.
 - **[Widgets and input](/widgets)** - `Widget`, `WidgetTree`, keys, state,
-  focus, pointer routing, `TextField`, and accessibility semantics.
+  focus, pointer routing, `ScrollView`, `TextField`, and accessibility semantics.
 - **[Coroutines](/coroutines)** - the UI-thread scheduler and animation waits.
 - **[Packaging](/packaging)** - package identity, release artifacts, and the
   release pipeline.
@@ -54,7 +54,7 @@ The current release is **v0.2.1**. See the
 [CHANGELOG](https://github.com/weiwei201906/Lume/blob/main/CHANGELOG.md), or
 browse all [releases](https://github.com/weiwei201906/Lume/releases).
 
-- **61 tests pass** locally; full clang-tidy covers **64 translation units**.
+- **70 tests pass** locally; full clang-tidy covers **every translation unit**.
 - **mcpp 2026.12.18.1**, GCC 16.2, and `mcpplibs.os` drive the build.
 - **CD** publishes the default archive, four platform/backend variants,
   `release-matrix.json`, the `weiwei201906.lume.lua` Form A descriptor, and

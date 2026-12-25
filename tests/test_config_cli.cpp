@@ -131,9 +131,9 @@ auto ChildMain(int argc, char** argv) -> int {
   }
   std::println(
       "target_fps={} max_frames={} render_queue_capacity={} command_budget={} "
-      "event_queue_capacity={} font_path=[{}]",
+      "event_queue_capacity={} replay_timeout_ms={} font_path=[{}]",
       config->target_fps, config->max_frames, config->command_capacity, config->command_budget,
-      config->event_capacity, config->font_path);
+      config->event_capacity, config->replay_timeout_ms, config->font_path);
   return 0;
 }
 
@@ -162,7 +162,7 @@ auto main(int argc, char** argv) -> int {
     }
   };
 
-  // --help prints the usage and all six flags, and exits 0.
+  // --help prints the usage and all seven flags, and exits 0.
   {
     const RunResult result = RunChild(self, {"--help"}, out_path, err_path);
     check(result.exit_code == 0, "--help exits 0");
@@ -176,10 +176,16 @@ auto main(int argc, char** argv) -> int {
              "--render_queue_capacity",
              "--command_budget",
              "--event_queue_capacity",
+             "--replay_timeout_ms",
              "--font_path",
          }) {
       check(result.out.contains(flag), std::format("--help lists {}", flag));
     }
+    // The old presentation-flavoured name is gone: this is a breaking rename
+    // of a replay/submit deadline, not a display fence.
+    check(!result.out.contains("--present_timeout_ms"),
+          "--help does not mention the removed --present_timeout_ms");
+    check(result.out.contains("Replay deadline"), "--help describes the replay/submit deadline");
   }
 
   // --version prints exactly the single version string, and exits 0.
@@ -221,6 +227,7 @@ auto main(int argc, char** argv) -> int {
            "--target_fps=-1",
            "--max_frames=4294967296",
            "--render_queue_capacity=18446744073709551616",
+           "--replay_timeout_ms=abc",
        }) {
     const RunResult result = RunChild(self, {std::string{arguments}}, out_path, err_path);
     check(result.exit_code == 2, std::format("{} exits 2", arguments));
@@ -231,6 +238,28 @@ auto main(int argc, char** argv) -> int {
   {
     const RunResult result = RunChild(self, {"--target_fps=abc"}, out_path, err_path);
     check(result.err.contains("not `abc`"), "--target_fps=abc echoes the rejected value");
+  }
+
+  // The replay timeout flag parses like the other uint32 flags: 0 disables the
+  // deadline, a positive value sets it, and the old presentation name is now an
+  // unknown option (breaking rename in the next minor).
+  {
+    const RunResult result = RunChild(self, {"--replay_timeout_ms=1250"}, out_path, err_path);
+    check(result.exit_code == 0, "--replay_timeout_ms=1250 exits 0");
+    check(result.out.contains("replay_timeout_ms=1250"),
+          "--replay_timeout_ms sets the replay deadline");
+  }
+  {
+    const RunResult result = RunChild(self, {"--replay_timeout_ms=0"}, out_path, err_path);
+    check(result.exit_code == 0, "--replay_timeout_ms=0 exits 0");
+    check(result.out.contains("replay_timeout_ms=0"),
+          "--replay_timeout_ms=0 disables the deadline");
+  }
+  {
+    const RunResult result = RunChild(self, {"--present_timeout_ms=1250"}, out_path, err_path);
+    check(result.exit_code == 2, "--present_timeout_ms is rejected after the rename");
+    check(result.err.contains("unknown option: --present_timeout_ms"),
+          "--present_timeout_ms is reported as an unknown option");
   }
 
   // cmdline is POSIX-style: a long option needs two dashes. gflags also took
@@ -246,7 +275,8 @@ auto main(int argc, char** argv) -> int {
     const RunResult result = RunChild(self, {}, out_path, err_path);
     check(result.exit_code == 0, "no flags exits 0");
     check(result.out.contains("target_fps=60 max_frames=0 render_queue_capacity=64 "
-                              "command_budget=16384 event_queue_capacity=256 font_path=[]"),
+                              "command_budget=16384 event_queue_capacity=256 "
+                              "replay_timeout_ms=5000 font_path=[]"),
           "no flags keeps the documented defaults");
   }
 
@@ -297,6 +327,13 @@ auto main(int argc, char** argv) -> int {
     check(result.out.empty(), "semantic validation prints no configuration");
     check(result.err.contains("command budget must be at least 64"),
           "semantic validation logs ConfigError");
+  }
+  {
+    const RunResult result = RunChild(self, {"--replay_timeout_ms=600001"}, out_path, err_path);
+    check(result.exit_code == kChildConfigNull,
+          "replay timeout above the limit returns nullptr from CreateConfig");
+    check(result.err.contains("replay timeout must be at most 600000 ms"),
+          "replay timeout validation logs the replay timeout bound");
   }
 
   if (failures != 0) {

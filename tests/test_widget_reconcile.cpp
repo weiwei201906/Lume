@@ -83,6 +83,11 @@ class Probe : public lume::StatefulWidget {
     SetHeight(20.0F);
   }
 
+  // RTTI-free reconciliation identity; see Widget::TypeId().
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<Probe>();
+  }
+
   void AddToValue(int delta) {
     if (auto* state = StatePtr(); state != nullptr) {
       state->value += delta;
@@ -96,7 +101,9 @@ class Probe : public lume::StatefulWidget {
   }
 
   [[nodiscard]] auto StatePtr() -> ProbeState* {
-    return dynamic_cast<ProbeState*>(StateObject());
+    // The state created by CreateState() is always ProbeState; static_cast
+    // keeps the test itself buildable with -fno-rtti.
+    return static_cast<ProbeState*>(StateObject());
   }
 
   [[nodiscard]] auto Controller() -> lume::AnimationController* {
@@ -128,6 +135,10 @@ class Panel : public lume::StatefulWidget {
   explicit Panel(std::function<std::shared_ptr<lume::Widget>()> builder_fn)
       : builder(std::move(builder_fn)) {}
 
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<Panel>();
+  }
+
   void Rebuild() {
     if (auto* state = StatePtr(); state != nullptr) {
       state->SetState();
@@ -135,7 +146,7 @@ class Panel : public lume::StatefulWidget {
   }
 
   [[nodiscard]] auto StatePtr() -> PanelState* {
-    return dynamic_cast<PanelState*>(StateObject());
+    return static_cast<PanelState*>(StateObject());
   }
 
   [[nodiscard]] auto Builds() -> int {
@@ -175,17 +186,21 @@ class KeyedList : public lume::StatefulWidget {
     SetHeight(300.0F);
   }
 
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<KeyedList>();
+  }
+
   void Update(std::vector<int> next_order, bool next_with_label, std::string next_label) {
     order = std::move(next_order);
     with_label = next_with_label;
     label = std::move(next_label);
-    if (auto* state = dynamic_cast<KeyedListState*>(StateObject()); state != nullptr) {
+    if (auto* state = static_cast<KeyedListState*>(StateObject()); state != nullptr) {
       state->SetState();
     }
   }
 
   [[nodiscard]] auto Builds() -> int {
-    const auto* state = dynamic_cast<KeyedListState*>(StateObject());
+    const auto* state = static_cast<KeyedListState*>(StateObject());
     return state == nullptr ? -1 : state->builds;
   }
 
@@ -218,6 +233,10 @@ auto KeyedListState::BuildChildren() -> std::vector<std::shared_ptr<lume::Widget
 class PlainList : public lume::StatelessWidget {
  public:
   explicit PlainList(std::string label) : label_(std::move(label)) {}
+
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<PlainList>();
+  }
 
   void SetLabel(std::string label) {
     label_ = std::move(label);
@@ -259,15 +278,15 @@ LUME_TEST(ancestor_set_state_preserves_child_state_text_focus_and_animation) {
   });
   tree.Mount(panel);
   LUME_CHECK_EQ(tree.Build(), std::size_t{0});
-  auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
+  auto column = lume::test::Cast<lume::Column>(panel->BuiltChild());
   LUME_CHECK(column != nullptr);
   if (column == nullptr) {
     g_counters = nullptr;
     return;
   }
-  auto first = std::dynamic_pointer_cast<Probe>(ChildAt(column, 0));
-  auto field = std::dynamic_pointer_cast<lume::TextField>(ChildAt(column, 1));
-  auto last = std::dynamic_pointer_cast<Probe>(ChildAt(column, 2));
+  auto first = lume::test::Cast<Probe>(ChildAt(column, 0));
+  auto field = lume::test::Cast<lume::TextField>(ChildAt(column, 1));
+  auto last = lume::test::Cast<Probe>(ChildAt(column, 2));
   LUME_CHECK(first != nullptr && field != nullptr && last != nullptr);
   if (first == nullptr || field == nullptr || last == nullptr) {
     g_counters = nullptr;
@@ -280,7 +299,7 @@ LUME_TEST(ancestor_set_state_preserves_child_state_text_focus_and_animation) {
   last->AddToValue(7);
   LUME_CHECK_EQ(tree.Build(), std::size_t{2});
   LUME_CHECK_EQ(first->CurrentValue(), 41);
-  auto first_text = std::dynamic_pointer_cast<lume::Text>(first->BuiltChild());
+  auto first_text = lume::test::Cast<lume::Text>(first->BuiltChild());
   LUME_CHECK(first_text != nullptr);
   if (first_text != nullptr) {
     LUME_CHECK_EQ(first_text->Value(), std::string{"probe:41"});
@@ -364,16 +383,16 @@ LUME_TEST(keyed_reorder_insert_remove_preserves_state_text_and_focus) {
     return lume::Column::Build(Options().WithChildren(std::move(children)));
   });
   tree.Mount(panel);
-  auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
+  auto column = lume::test::Cast<lume::Column>(panel->BuiltChild());
   LUME_CHECK(column != nullptr);
   if (column == nullptr) {
     g_counters = nullptr;
     return;
   }
-  auto field = std::dynamic_pointer_cast<lume::TextField>(ChildAt(column, 0));
-  auto first = std::dynamic_pointer_cast<Probe>(ChildAt(column, 1));
-  auto second = std::dynamic_pointer_cast<Probe>(ChildAt(column, 2));
-  auto third = std::dynamic_pointer_cast<Probe>(ChildAt(column, 3));
+  auto field = lume::test::Cast<lume::TextField>(ChildAt(column, 0));
+  auto first = lume::test::Cast<Probe>(ChildAt(column, 1));
+  auto second = lume::test::Cast<Probe>(ChildAt(column, 2));
+  auto third = lume::test::Cast<Probe>(ChildAt(column, 3));
   LUME_CHECK(field != nullptr && first != nullptr && second != nullptr && third != nullptr);
   if (field == nullptr || first == nullptr || second == nullptr || third == nullptr) {
     g_counters = nullptr;
@@ -418,7 +437,7 @@ LUME_TEST(keyed_reorder_insert_remove_preserves_state_text_and_focus) {
   order = {4, 3, 1, 2};
   panel->Rebuild();
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
-  auto fourth = std::dynamic_pointer_cast<Probe>(ChildAt(column, 1));
+  auto fourth = lume::test::Cast<Probe>(ChildAt(column, 1));
   LUME_CHECK(fourth != nullptr);
   LUME_CHECK_EQ(counters.init, 4);
   LUME_CHECK_EQ(counters.dispose, 0);
@@ -450,7 +469,7 @@ LUME_TEST(keyed_reorder_insert_remove_preserves_state_text_and_focus) {
   order = {1, 4, 3};
   panel->Rebuild();
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
-  auto reinserted = std::dynamic_pointer_cast<Probe>(ChildAt(column, 1));
+  auto reinserted = lume::test::Cast<Probe>(ChildAt(column, 1));
   LUME_CHECK(reinserted != nullptr);
   LUME_CHECK(reinserted != first);
   LUME_CHECK_EQ(counters.init, 5);
@@ -493,9 +512,9 @@ LUME_TEST(unkeyed_children_match_by_position_and_type) {
     return std::shared_ptr<lume::Widget>(lume::Text::Build(Options().WithText("leaf")));
   });
   tree.Mount(panel);
-  auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
+  auto column = lume::test::Cast<lume::Column>(panel->BuiltChild());
   LUME_CHECK(column != nullptr);
-  auto probe = std::dynamic_pointer_cast<Probe>(ChildAt(column, 0));
+  auto probe = lume::test::Cast<Probe>(ChildAt(column, 0));
   LUME_CHECK(probe != nullptr);
   if (column == nullptr || probe == nullptr) {
     g_counters = nullptr;
@@ -525,7 +544,7 @@ LUME_TEST(unkeyed_children_match_by_position_and_type) {
   revision = 3;
   panel->Rebuild();
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
-  auto replacement = std::dynamic_pointer_cast<Probe>(ChildAt(column, 0));
+  auto replacement = lume::test::Cast<Probe>(ChildAt(column, 0));
   LUME_CHECK(replacement != nullptr && replacement != probe);
   LUME_CHECK_EQ(counters.init, 2);
   LUME_CHECK_EQ(replacement->CurrentValue(), 0);
@@ -535,7 +554,7 @@ LUME_TEST(unkeyed_children_match_by_position_and_type) {
   panel->Rebuild();
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
   LUME_CHECK(panel->BuiltChild() != column);
-  auto leaf = std::dynamic_pointer_cast<lume::Text>(panel->BuiltChild());
+  auto leaf = lume::test::Cast<lume::Text>(panel->BuiltChild());
   LUME_CHECK(leaf != nullptr);
   if (leaf != nullptr) {
     LUME_CHECK_EQ(leaf->Value(), std::string{"leaf"});
@@ -557,8 +576,8 @@ LUME_TEST(multi_child_build_reorders_and_rebuilds_children) {
   LUME_CHECK(list->BuiltChild() == list->Children().front());
   LUME_CHECK_EQ(list->BuiltChildren().size(), std::size_t{2});
   LUME_CHECK_EQ(counters.init, 2);
-  auto first = std::dynamic_pointer_cast<Probe>(list->Children().at(0));
-  auto second = std::dynamic_pointer_cast<Probe>(list->Children().at(1));
+  auto first = lume::test::Cast<Probe>(list->Children().at(0));
+  auto second = lume::test::Cast<Probe>(list->Children().at(1));
   LUME_CHECK(first != nullptr && second != nullptr);
   if (first == nullptr || second == nullptr) {
     g_counters = nullptr;
@@ -583,7 +602,7 @@ LUME_TEST(multi_child_build_reorders_and_rebuilds_children) {
   list->Update({2, 1}, true, "tail");
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
   LUME_CHECK_EQ(list->Children().size(), std::size_t{3});
-  auto label = std::dynamic_pointer_cast<lume::Text>(list->Children().at(2));
+  auto label = lume::test::Cast<lume::Text>(list->Children().at(2));
   LUME_CHECK(label != nullptr);
   if (label != nullptr) {
     LUME_CHECK_EQ(label->Value(), std::string{"tail"});
@@ -620,8 +639,8 @@ LUME_TEST(stateless_multi_child_build_reuses_children) {
   auto list = std::make_shared<PlainList>("first");
   tree.Mount(list);
   LUME_CHECK_EQ(list->Children().size(), std::size_t{2});
-  auto text = std::dynamic_pointer_cast<lume::Text>(list->Children().at(0));
-  auto button = std::dynamic_pointer_cast<lume::Button>(list->Children().at(1));
+  auto text = lume::test::Cast<lume::Text>(list->Children().at(0));
+  auto button = lume::test::Cast<lume::Button>(list->Children().at(1));
   LUME_CHECK(text != nullptr && button != nullptr);
   if (text == nullptr || button == nullptr) {
     return;
@@ -651,14 +670,14 @@ LUME_TEST(duplicate_keys_are_rejected_without_mutating_the_tree) {
     return lume::Column::Build(Options().WithChildren(std::move(children)));
   });
   tree.Mount(panel);
-  auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
+  auto column = lume::test::Cast<lume::Column>(panel->BuiltChild());
   LUME_CHECK(column != nullptr);
   if (column == nullptr) {
     g_counters = nullptr;
     return;
   }
-  auto first = std::dynamic_pointer_cast<Probe>(ChildAt(column, 0));
-  auto second = std::dynamic_pointer_cast<Probe>(ChildAt(column, 1));
+  auto first = lume::test::Cast<Probe>(ChildAt(column, 0));
+  auto second = lume::test::Cast<Probe>(ChildAt(column, 1));
   LUME_CHECK(first != nullptr && second != nullptr);
   if (first == nullptr || second == nullptr) {
     g_counters = nullptr;
@@ -675,6 +694,8 @@ LUME_TEST(duplicate_keys_are_rejected_without_mutating_the_tree) {
 
   // Duplicate sibling keys abort the build deterministically. Nothing was
   // unmounted or reordered, and the failed widget stays queued for a retry.
+  // Debug builds rethrow std::invalid_argument; release builds fail closed at
+  // the WidgetTree boundary and latch the diagnostic for Application.
   order = {2, 2};
   panel->Rebuild();
   bool threw = false;
@@ -683,7 +704,15 @@ LUME_TEST(duplicate_keys_are_rejected_without_mutating_the_tree) {
   } catch (const std::invalid_argument& error) {
     threw = std::string_view{error.what()}.contains("Duplicate key");
   }
-  LUME_CHECK(threw);
+  LUME_CHECK_EQ(threw, lume::WidgetTree::BuildErrorsPropagate());
+  if (lume::WidgetTree::BuildErrorsPropagate()) {
+    LUME_CHECK(!tree.BuildFailed());
+    LUME_CHECK_EQ(tree.BuildErrors(), std::size_t{0});
+  } else {
+    LUME_CHECK(tree.BuildFailed());
+    LUME_CHECK_EQ(tree.BuildErrors(), std::size_t{1});
+    LUME_CHECK(tree.BuildError().contains("Duplicate key"));
+  }
   LUME_CHECK_EQ(column->Children().size(), std::size_t{2});
   LUME_CHECK(ChildAt(column, 0) == second);
   LUME_CHECK(ChildAt(column, 1) == first);
@@ -696,10 +725,15 @@ LUME_TEST(duplicate_keys_are_rejected_without_mutating_the_tree) {
   // Fixing the list lets the queued build complete normally.
   order = {2, 1, 3};
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
+  // A later pass that builds everything queued clears the release latch;
+  // BuildErrors() stays cumulative for the tree.
+  LUME_CHECK(!tree.BuildFailed());
+  LUME_CHECK_EQ(tree.BuildErrors(),
+                lume::WidgetTree::BuildErrorsPropagate() ? std::size_t{0} : std::size_t{1});
   LUME_CHECK_EQ(column->Children().size(), std::size_t{3});
   LUME_CHECK(ChildAt(column, 0) == second);
   LUME_CHECK(ChildAt(column, 1) == first);
-  auto third = std::dynamic_pointer_cast<Probe>(ChildAt(column, 2));
+  auto third = lume::test::Cast<Probe>(ChildAt(column, 2));
   LUME_CHECK(third != nullptr);
   LUME_CHECK_EQ(counters.init, 3);
   LUME_CHECK_EQ(counters.dispose, 0);
@@ -728,15 +762,24 @@ LUME_TEST(duplicate_keys_on_first_mount_fail_then_recover) {
   } catch (const std::invalid_argument&) {
     threw = true;
   }
-  LUME_CHECK(threw);
+  LUME_CHECK_EQ(threw, lume::WidgetTree::BuildErrorsPropagate());
   LUME_CHECK(tree.IsMounted());
   LUME_CHECK(panel->BuiltChild() == nullptr);
   LUME_CHECK_EQ(counters.init, 0);
   LUME_CHECK_EQ(tree.PendingBuilds(), std::size_t{1});
+  if (lume::WidgetTree::BuildErrorsPropagate()) {
+    LUME_CHECK(!tree.BuildFailed());
+    LUME_CHECK_EQ(tree.BuildErrors(), std::size_t{0});
+  } else {
+    LUME_CHECK(tree.BuildFailed());
+    LUME_CHECK_EQ(tree.BuildErrors(), std::size_t{1});
+    LUME_CHECK(tree.BuildError().contains("Duplicate key"));
+  }
 
   order = {7};
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
-  auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
+  LUME_CHECK(!tree.BuildFailed());
+  auto column = lume::test::Cast<lume::Column>(panel->BuiltChild());
   LUME_CHECK(column != nullptr);
   if (column != nullptr) {
     LUME_CHECK_EQ(column->Children().size(), std::size_t{1});
@@ -767,13 +810,13 @@ LUME_TEST(reused_children_refresh_configuration) {
         Options().WithWidth(200.0F).WithHeight(200.0F).WithChildren(lume::Children(text, button)));
   });
   tree.Mount(panel);
-  auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
+  auto column = lume::test::Cast<lume::Column>(panel->BuiltChild());
   LUME_CHECK(column != nullptr);
   if (column == nullptr) {
     return;
   }
-  auto text = std::dynamic_pointer_cast<lume::Text>(ChildAt(column, 0));
-  auto button = std::dynamic_pointer_cast<lume::Button>(ChildAt(column, 1));
+  auto text = lume::test::Cast<lume::Text>(ChildAt(column, 0));
+  auto button = lume::test::Cast<lume::Button>(ChildAt(column, 1));
   LUME_CHECK(text != nullptr && button != nullptr);
   if (text == nullptr || button == nullptr) {
     return;
@@ -820,12 +863,12 @@ LUME_TEST(rebuilt_child_resets_align_self_when_unset) {
                                    .WithChildren(lume::Children(child)));
   });
   tree.Mount(panel);
-  auto column = std::dynamic_pointer_cast<lume::Column>(panel->BuiltChild());
+  auto column = lume::test::Cast<lume::Column>(panel->BuiltChild());
   LUME_CHECK(column != nullptr);
   if (column == nullptr) {
     return;
   }
-  auto text = std::dynamic_pointer_cast<lume::Text>(ChildAt(column, 0));
+  auto text = lume::test::Cast<lume::Text>(ChildAt(column, 0));
   LUME_CHECK(text != nullptr);
   if (text == nullptr) {
     return;

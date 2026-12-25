@@ -1,5 +1,12 @@
-// Private interface between the platform window adapters and the Tgfx
-// embedder. No tgfx header or platform header is included here.
+// Private interface between the native window adapters and the Lume embedder.
+//
+// This header is platform-only: it names no Tgfx type and includes no Tgfx
+// header, so an adapter can be compiled without seeing the graphics backend.
+// An adapter creates the OS window and reports an opaque PlatformNativeSurface;
+// the backend bridge under src/embedder/tgfx_bridge* is the only code that
+// turns that handle into a Tgfx window. The two axes therefore vary
+// independently: a platform adapter never branches on LUME_BACKEND_*, and a
+// bridge never knows how the native handle was created.
 #pragma once
 
 #include <functional>
@@ -8,6 +15,7 @@
 #include <vector>
 
 #include "platform_events.h"
+#include "platform_surface.h"
 
 namespace lume::detail {
 
@@ -27,7 +35,10 @@ class PlatformWindow {
   virtual auto PollEvents(std::vector<RawPointerEvent>& events, std::vector<RawKeyEvent>& keys)
       -> bool = 0;
   virtual void Close() = 0;
-  virtual auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> = 0;
+  // The native surface a backend bridge can turn into a Tgfx window. Creating
+  // that window is the bridge's job (src/embedder/tgfx_bridge.h), not the
+  // adapter's.
+  [[nodiscard]] virtual auto NativeSurface() const -> PlatformNativeSurface = 0;
   // Physical client area in device pixels: the size of the render target and
   // the coordinate space of RawPointerEvent.
   [[nodiscard]] virtual auto Width() const -> int = 0;

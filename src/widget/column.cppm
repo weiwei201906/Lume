@@ -15,6 +15,11 @@ class Column : public Widget {
     SetFlexDirection(FlexDirection::kColumn);
   }
 
+  // RTTI-free reconciliation identity for Column; see Widget::TypeId().
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<Column>();
+  }
+
   [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Column> {
     auto widget = std::make_shared<Column>();
     widget->Apply(options);

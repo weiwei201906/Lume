@@ -35,6 +35,15 @@ enum class FlexWrap : std::uint8_t {
   kWrapReverse,
 };
 
+// Content overflow behaviour for a layout node. kScroll marks a scroll
+// container: Taitank measures its children without a main-axis height bound
+// (the child's natural height is preserved instead of being shrunk to the
+// viewport) while the container itself keeps its definite viewport height.
+enum class Overflow : std::uint8_t {
+  kVisible,
+  kScroll,
+};
+
 // Owns one Taitank node. Widgets own a LayoutNode through shared_ptr and the
 // layout tree inserts raw Taitank pointers; the owning widget tree keeps them
 // alive.
@@ -70,6 +79,7 @@ class LayoutNode {
   void SetPadding(float padding);
   void SetMargin(float margin);
   void SetTextNode();
+  void SetOverflow(Overflow overflow);
 
   using MeasureFunction = std::function<Size(float max_width, float max_height)>;
   // Taitank only accepts a measure function on a leaf node; calling this on a
@@ -93,12 +103,42 @@ class LayoutNode {
   [[nodiscard]] auto Parent() const noexcept -> LayoutNode*;
   [[nodiscard]] auto ChildCount() const noexcept -> std::size_t;
 
+  // Lays out this node as a layout root with the given constraints.
+  //
+  // Taitank caches measure/layout results per node and clears a node's cache
+  // only when that node (or a descendant) is dirtied, so LayoutImpl recomputes
+  // just the dirty spine and returns cached sizes for clean siblings. Taitank's
+  // own DoLayout then ends in an unconditional full-tree
+  // ConvertLayoutResult() pass, which is O(total nodes) even when one leaf
+  // changed. Lume performs the same pixel-grid conversion selectively: a node
+  // is converted only when it was recomputed, when its converted geometry
+  // changed, or when its pixel origin moved; an untouched, unmoved clean
+  // subtree keeps its previous conversion and is skipped as one unit.
+  // LastLayoutStats() reports the resulting counters.
+  //
+  // Root resizes naturally recompute every node whose constraints changed;
+  // dirty ancestors are always re-run by Taitank because their children's
+  // sizes may have changed.
   void Layout(float width, float height);
 
   [[nodiscard]] auto Left() const noexcept -> float;
   [[nodiscard]] auto Top() const noexcept -> float;
   [[nodiscard]] auto Width() const noexcept -> float;
   [[nodiscard]] auto Height() const noexcept -> float;
+
+  // Work counters for the most recent Layout() call on this node.
+  struct LayoutStats {
+    // Taitank nodes that actually recomputed layout (cache miss).
+    std::size_t recomputed = 0;
+    // Nodes whose rounded layout result was visited/refreshed by the
+    // incremental conversion pass.
+    std::size_t converted = 0;
+    // Clean subtrees skipped by the conversion pass because neither the
+    // subtree nor any of its ancestors changed.
+    std::size_t skipped_subtrees = 0;
+  };
+
+  [[nodiscard]] auto LastLayoutStats() const noexcept -> const LayoutStats&;
 
  private:
   struct Impl;

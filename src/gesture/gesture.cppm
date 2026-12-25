@@ -20,6 +20,9 @@ class GestureDetector : public Widget {
       -> GestureDetector&;
   auto SetOnDragEnd(std::function<void()> callback) -> GestureDetector&;
 
+  // RTTI-free reconciliation identity for GestureDetector; see Widget::TypeId().
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override;
+
   auto OnPointerEvent(const PointerEvent& event) -> bool override;
   // Cancels an in-flight tap or drag without invoking on_tap or on_drag_end.
   void OnPointerCancel() override;
@@ -27,8 +30,10 @@ class GestureDetector : public Widget {
   void OnPointerCancel(const PointerEvent& event) override;
 
  protected:
-  // Copies callbacks and drag threshold onto a retained detector when a parent
-  // rebuild reuses it; the child is reconciled declaratively.
+  // Copies the drag threshold onto a retained detector when a parent rebuild
+  // reuses it; the child is reconciled declaratively. Callbacks are not copied:
+  // they belong to the retained detector (a fresh shell's `[this]` callback
+  // must never outlive the shell), so install them on the retained object.
   void UpdateFrom(const Widget& next) override;
   void CollectSemantics(SemanticsNode& node) const override;
 

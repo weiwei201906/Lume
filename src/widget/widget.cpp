@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <cmath>
+#include <glog/logging.h>
 
 module lume.widget;
 
@@ -108,6 +109,48 @@ auto RectsIntersect(const Rect& left, const Rect& right) noexcept -> bool {
          right.top < right.bottom && left.left < right.right && right.left < left.right &&
          left.top < right.bottom && right.top < left.bottom;
 }
+
+// Reasons a desired child entry was rejected by ReconcileChildren(). Kept as
+// counts so one call produces one clear diagnostic instead of one log line per
+// entry; debug builds throw the same detail as std::invalid_argument.
+struct ChildRejections {
+  std::size_t null_entries = 0;
+  std::size_t self_entries = 0;
+  std::size_t ancestor_entries = 0;
+  std::size_t foreign_parent_entries = 0;
+  std::size_t duplicate_entries = 0;
+  // Children attached to a matched BuildableWidget shell. Such a widget owns
+  // its children through its own Build(), so the shell's children cannot be
+  // adopted; they are rejected rather than silently discarded with the shell.
+  std::size_t buildable_shell_children = 0;
+
+  [[nodiscard]] auto Total() const noexcept -> std::size_t {
+    return null_entries + self_entries + ancestor_entries + foreign_parent_entries +
+           duplicate_entries + buildable_shell_children;
+  }
+
+  [[nodiscard]] auto Describe() const -> std::string {
+    std::string detail;
+    const auto append = [&detail](std::string_view name, std::size_t count) {
+      if (count == 0) {
+        return;
+      }
+      if (!detail.empty()) {
+        detail += ", ";
+      }
+      detail += name;
+      detail += '=';
+      detail += std::to_string(count);
+    };
+    append("null", null_entries);
+    append("self", self_entries);
+    append("ancestor", ancestor_entries);
+    append("foreign_parent", foreign_parent_entries);
+    append("duplicate", duplicate_entries);
+    append("attached_children_on_buildable_shell", buildable_shell_children);
+    return detail;
+  }
+};
 
 }  // namespace
 
@@ -282,8 +325,12 @@ auto Widget::SetKey(std::int64_t key) -> Widget& {
 
 void Widget::UpdateFrom(const Widget& next) {
   // Copy every base configuration value through the normal setters so equal
-  // values stay clean and changed ones raise the usual dirty flags. Derived
-  // widgets call this first and then copy their own fields.
+  // values stay clean and changed ones raise the usual dirty flags. Callbacks
+  // are deliberately not copied here: a callback set on the fresh shell may
+  // capture that shell's `this`, which dies once the build returns. OnUpdate()
+  // adopts declarative Options callbacks; callbacks set directly on the
+  // retained object stay there. Derived widgets call this first and then copy
+  // their own non-callback fields.
   SetWidth(next.style_width_);
   SetHeight(next.style_height_);
   SetMinWidth(next.style_min_width_);
@@ -313,11 +360,65 @@ void Widget::UpdateFrom(const Widget& next) {
   SetClipToBounds(next.clip_to_bounds_);
   SetBackground(next.background_);
   SetOpacity(next.opacity_);
-  SetOnClick(next.on_click_);
   SetSemanticLabel(next.semantic_label_);
   SetSemanticRole(next.semantic_role_);
   SetSemanticActions(next.semantic_actions_);
   SetSemanticFlags(next.semantic_flags_);
+}
+
+void Widget::OnUpdate(const Widget& next) {
+  // Callbacks are not configuration copied by UpdateFrom(). The only callback
+  // a rebuild may replace is one declared through Widget::Options (Build or
+  // Apply): it was created by the caller's build function, not by the fresh
+  // shell's constructor, so it cannot capture the shell's `this`. A callback
+  // installed directly on the retained widget (constructor SetOnClick, an
+  // imperative SetOnClick, or OnMount) is left untouched.
+  if (next.on_click_configured_) {
+    on_click_ = next.on_click_;
+    on_click_configured_ = true;
+  } else if (on_click_configured_) {
+    // The new configuration does not declare a callback; a declarative one
+    // from the previous build must not stick. Imperative callbacks are kept.
+    on_click_ = nullptr;
+    on_click_configured_ = false;
+  }
+}
+
+auto Widget::TypeId() const noexcept -> const void* {
+  return TypeTag<Widget>();
+}
+
+void Widget::ReportInvalidChildren(std::size_t count, const std::string& detail) {
+  if (count == 0) {
+    return;
+  }
+  invalid_child_attempts_ += count;
+  if (tree_ != nullptr) {
+    tree_->invalid_child_attempts_ += count;
+  }
+  // First rejected entry, then at most one warning per interval of rejected
+  // entries, so a build that keeps producing invalid children cannot flood the
+  // log on every frame.
+  const bool should_log =
+      invalid_child_warnings_ == 0 ||
+      invalid_child_attempts_ - last_invalid_child_warning_attempt_ >= kInvalidChildWarningInterval;
+  if (should_log) {
+    last_invalid_child_warning_attempt_ = invalid_child_attempts_;
+    ++invalid_child_warnings_;
+    if (tree_ != nullptr) {
+      ++tree_->invalid_child_warnings_;
+    }
+    LOG(WARNING) << "ReconcileChildren rejected " << count << " invalid child entr"
+                 << (count == 1 ? "y" : "ies") << " (" << detail
+                 << "); total rejected=" << invalid_child_attempts_
+                 << ", further warnings are limited to one every " << kInvalidChildWarningInterval
+                 << " rejected entries";
+  }
+  // Debug builds surface the programming error immediately; release builds
+  // keep the diagnostic above and continue fail-closed by dropping the entry.
+  if (WidgetTree::BuildErrorsPropagate()) {
+    throw std::invalid_argument("ReconcileChildren rejected invalid children: " + detail);
+  }
 }
 
 void Widget::TakeShellChildren(Widget& shell, std::vector<std::shared_ptr<Widget>>* out) {
@@ -339,14 +440,22 @@ void Widget::TakeShellChildren(Widget& shell, std::vector<std::shared_ptr<Widget
 
 auto Widget::ReconcileChildren(std::vector<std::shared_ptr<Widget>> desired) -> Widget& {
   // --- 1. Sanitise the desired list ---------------------------------------
-  // Invalid entries are ignored (the same policy SetBuiltChild has always
-  // used): null, self, an ancestor, a widget owned by another parent, and
-  // duplicate pointers. "Already mine" entries are retained nodes returned by
-  // the caller for reordering.
+  // Invalid entries are rejected and diagnosed instead of silently dropped:
+  // null, this widget itself, an ancestor, a widget owned by another parent,
+  // and duplicate pointers. "Already mine" entries are retained children
+  // returned by the caller for reordering and are valid (once each). Every
+  // rejection is counted, logged through a rate-limited WARNING, and throws in
+  // debug builds before any tree state is touched.
+  ChildRejections rejections;
   std::vector<std::shared_ptr<Widget>> incoming;
   incoming.reserve(desired.size());
   for (auto& candidate : desired) {
-    if (candidate == nullptr || candidate.get() == this) {
+    if (candidate == nullptr) {
+      ++rejections.null_entries;
+      continue;
+    }
+    if (candidate.get() == this) {
+      ++rejections.self_entries;
       continue;
     }
     bool is_ancestor = false;
@@ -357,15 +466,21 @@ auto Widget::ReconcileChildren(std::vector<std::shared_ptr<Widget>> desired) -> 
       }
     }
     if (is_ancestor) {
+      ++rejections.ancestor_entries;
       continue;
     }
     if (candidate->ParentRaw() != nullptr && candidate->ParentRaw() != this) {
+      ++rejections.foreign_parent_entries;
       continue;
     }
     if (std::ranges::find(incoming, candidate) != incoming.end()) {
+      ++rejections.duplicate_entries;
       continue;
     }
     incoming.push_back(std::move(candidate));
+  }
+  if (rejections.Total() != 0) {
+    ReportInvalidChildren(rejections.Total(), rejections.Describe());
   }
 
   // --- 2. Validate keys before touching anything ---------------------------
@@ -406,11 +521,17 @@ auto Widget::ReconcileChildren(std::vector<std::shared_ptr<Widget>> desired) -> 
   }
 
   // --- 3. Match each desired entry to a retained child -----------------------
-  std::vector<std::shared_ptr<Widget>> resolved;
+  // Matching is a separate pass from mutation so a diagnosed invalid entry
+  // (for example attached children on a matched BuildableWidget shell) fails
+  // before any retained widget is reconfigured.
+  std::vector<std::shared_ptr<Widget>> resolved(incoming.size());
+  std::vector<std::size_t> matched_index(incoming.size(), old.size());
   std::vector<std::shared_ptr<Widget>> added;
-  resolved.reserve(incoming.size());
+  const auto same_type = [](const Widget& left, const Widget& right) {
+    return left.TypeId() == right.TypeId();
+  };
   for (std::size_t index = 0; index < incoming.size(); ++index) {
-    std::shared_ptr<Widget> candidate = std::move(incoming[index]);
+    const std::shared_ptr<Widget>& candidate = incoming[index];
     if (candidate->ParentRaw() == this) {
       // An existing child returned for reordering: no configuration refresh,
       // no remount. It matches itself.
@@ -419,59 +540,85 @@ auto Widget::ReconcileChildren(std::vector<std::shared_ptr<Widget>> desired) -> 
       if (entry != old.end()) {
         entry->matched = true;
       }
-      resolved.push_back(std::move(candidate));
+      resolved[index] = candidate;
       continue;
     }
-    // Fresh shell: ParentRaw() is nullptr (foreign parents were filtered out).
-    std::size_t matched_index = old.size();
+    // Fresh shell: ParentRaw() is nullptr (foreign parents were rejected).
+    std::size_t match = old.size();
     if (candidate->GetKey().IsSet()) {
       const auto found = keyed_old.find(candidate->GetKey());
       if (found != keyed_old.end() && !old[found->second].matched &&
-          typeid(*old[found->second].widget) == typeid(*candidate)) {
-        matched_index = found->second;
+          same_type(*old[found->second].widget, *candidate)) {
+        match = found->second;
       }
     } else {
       // Unkeyed: prefer the same position, then the first unmatched unkeyed
-      // child of the same runtime type. This keeps a stateful child alive when
+      // child of the same TypeId. This keeps a stateful child alive when
       // siblings are inserted before or removed around it, while a type change
       // at a position still remounts that position.
-      const auto eligible = [&old, &candidate](std::size_t position) {
+      const auto eligible = [&old, &candidate, &same_type](std::size_t position) {
         return !old[position].matched && !old[position].widget->GetKey().IsSet() &&
-               typeid(*old[position].widget) == typeid(*candidate);
+               same_type(*old[position].widget, *candidate);
       };
       if (index < old.size() && eligible(index)) {
-        matched_index = index;
+        match = index;
       } else {
         for (std::size_t position = 0; position < old.size(); ++position) {
           if (eligible(position)) {
-            matched_index = position;
+            match = position;
             break;
           }
         }
       }
     }
-    if (matched_index == old.size()) {
+    if (match == old.size()) {
       // No retained counterpart: mount the fresh subtree below.
       added.push_back(candidate);
-      resolved.push_back(std::move(candidate));
+      resolved[index] = candidate;
       continue;
     }
-    // Reuse the retained widget: refresh its configuration and, for plain
-    // container widgets, adopt the shell's children declaratively. A
-    // BuildableWidget keeps the children of its own last build; the shell's
-    // children (normally none) are simply discarded with the shell.
-    old[matched_index].matched = true;
-    std::shared_ptr<Widget> retained = old[matched_index].widget;
-    if (dynamic_cast<BuildableWidget*>(retained.get()) == nullptr) {
+    old[match].matched = true;
+    matched_index[index] = match;
+  }
+
+  // A BuildableWidget owns its children through its own Build(); children
+  // attached to a matched fresh shell can be neither adopted nor preserved, so
+  // reject them through the same diagnostics instead of discarding them with
+  // the shell.
+  for (std::size_t index = 0; index < incoming.size(); ++index) {
+    if (matched_index[index] == old.size()) {
+      continue;
+    }
+    const Widget& retained = *old[matched_index[index]].widget;
+    if (retained.IsBuildable() && !incoming[index]->children_.empty()) {
+      rejections.buildable_shell_children += incoming[index]->children_.size();
+    }
+  }
+  if (rejections.buildable_shell_children != 0) {
+    ReportInvalidChildren(rejections.buildable_shell_children, rejections.Describe());
+  }
+
+  // Reuse the retained widget: refresh its configuration and callbacks and,
+  // for plain container widgets, adopt the shell's children declaratively. A
+  // BuildableWidget keeps the children of its own last build.
+  for (std::size_t index = 0; index < incoming.size(); ++index) {
+    if (matched_index[index] == old.size()) {
+      continue;
+    }
+    const std::shared_ptr<Widget>& candidate = incoming[index];
+    std::shared_ptr<Widget> retained = old[matched_index[index]].widget;
+    if (!retained->IsBuildable()) {
       std::vector<std::shared_ptr<Widget>> shell_children;
       shell_children.reserve(candidate->children_.size());
       TakeShellChildren(*candidate, &shell_children);
       retained->UpdateFrom(*candidate);
+      retained->OnUpdate(*candidate);
       retained->ReconcileChildren(std::move(shell_children));
     } else {
       retained->UpdateFrom(*candidate);
+      retained->OnUpdate(*candidate);
     }
-    resolved.push_back(std::move(retained));
+    resolved[index] = std::move(retained);
   }
 
   // Fast path: exact same retained objects in the same order and nothing new.
@@ -751,6 +898,9 @@ auto Widget::SetClipToBounds(bool clip_to_bounds) -> Widget& {
 
 auto Widget::SetOnClick(std::function<void()> callback) -> Widget& {
   on_click_ = std::move(callback);
+  // A callback installed directly on this instance belongs to this instance;
+  // reconciliation will never replace it with a rebuilt shell's callback.
+  on_click_configured_ = false;
   return *this;
 }
 
@@ -1041,14 +1191,21 @@ void Widget::UpdateBounds(float parent_left, float parent_top, bool force_full,
   if (stats != nullptr) {
     ++stats->visited;
   }
+  // A scroll container clamps its offset here, after this widget's new bounds
+  // (the viewport) and its children's new Taitank rects are known and before
+  // those children receive their absolute bounds below.
+  BeforeChildrenLayout();
+  const Point children_offset = ChildContentOffset();
+  const float children_left = left + children_offset.x;
+  const float children_top = top + children_offset.y;
   for (const auto& child : children_) {
     if (!force_full) {
       // Skip clean subtrees whose parent-relative position did not move: their
       // absolute bounds are unchanged, and nothing below them dirtied layout.
       // This is what makes a leaf-dirty pass proportional to the dirty path
       // rather than to the number of clean descendants.
-      const float child_left = left + child->layout_->Left();
-      const float child_top = top + child->layout_->Top();
+      const float child_left = children_left + child->layout_->Left();
+      const float child_top = children_top + child->layout_->Top();
       const Rect child_bounds = Rect::FromOriginSize(
           {child_left, child_top}, {child->layout_->Width(), child->layout_->Height()});
       if (!child->layout_dirty_ && child->bounds_ == child_bounds) {
@@ -1058,8 +1215,16 @@ void Widget::UpdateBounds(float parent_left, float parent_top, bool force_full,
         continue;
       }
     }
-    child->UpdateBounds(left, top, force_full, stats);
+    child->UpdateBounds(children_left, children_top, force_full, stats);
   }
+}
+
+auto Widget::ChildLayoutRect(const Widget& child) const noexcept -> Rect {
+  if (child.layout_ == nullptr) {
+    return {};
+  }
+  return Rect::FromOriginSize({child.layout_->Left(), child.layout_->Top()},
+                              {child.layout_->Width(), child.layout_->Height()});
 }
 
 void Widget::AdoptChildren() {
@@ -1214,7 +1379,19 @@ void WidgetTree::Mount(std::shared_ptr<Widget> root) {
   // Repair Parent() links for trees assembled inside constructors and
   // associate the whole subtree with this tree before any dispatch runs.
   root_->AdoptTree(this);
-  MountSubtree(root_.get());
+  try {
+    MountSubtree(root_.get());
+  } catch (const std::exception& error) {
+    if (BuildErrorsPropagate()) {
+      throw;
+    }
+    RecordBuildError(std::string{"widget mount failed: "} + error.what());
+  } catch (...) {
+    if (BuildErrorsPropagate()) {
+      throw;
+    }
+    RecordBuildError("widget mount failed: unknown exception");
+  }
 }
 
 void WidgetTree::Unmount() {
@@ -1225,6 +1402,10 @@ void WidgetTree::Unmount() {
 }
 
 void WidgetTree::UnmountInternal() {
+  // A new mount/unmount starts with a fresh build-error latch. BuildErrors()
+  // stays cumulative for the tree's lifetime; Mount() clears the latch at the
+  // start of every run, and Unmount() clears it when the tree is detached.
+  build_error_.clear();
   CancelAllPointers();
   pointers_.clear();
   // Clearing hover before focus/routing state lets a hovered Button drop its
@@ -1422,16 +1603,20 @@ auto WidgetTree::IsFocused(const Widget* widget) const noexcept -> bool {
 }
 
 void WidgetTree::SetClickTarget(Widget* widget) noexcept {
+  SetClickTarget(0U, widget);
+}
+
+void WidgetTree::SetClickTarget(std::uint32_t pointer_id, Widget* widget) noexcept {
   if (!CheckThread()) {
     return;
   }
-  auto* route = FindPointer(0);
+  auto* route = FindPointer(pointer_id);
   if (route != nullptr) {
     route->click_target = widget;
   } else if (widget != nullptr) {
-    // The constructor always creates the mouse route, so this only runs if a
-    // future change removes it; keep the assignment safe for that case.
-    pointers_.push_back(PointerState{0, nullptr, widget});
+    // The constructor always creates the mouse route, so this only runs for a
+    // future pointer id; keep the assignment safe for that case.
+    pointers_.push_back(PointerState{pointer_id, nullptr, widget});
   }
 }
 
@@ -1554,6 +1739,7 @@ auto WidgetTree::Build() -> std::size_t {
   static constexpr std::size_t kMaxBuildsPerPass = 1024;
   const std::size_t pass = std::min(dirty_.size(), kMaxBuildsPerPass);
   std::size_t built = 0;
+  bool failed = false;
   for (std::size_t index = 0; index < pass; ++index) {
     Widget* widget = dirty_.front();
     dirty_.pop_front();
@@ -1566,10 +1752,69 @@ auto WidgetTree::Build() -> std::size_t {
     if (widget->tree_ != this || !widget->IsBuildDirty()) {
       continue;
     }
-    widget->BuildDirty();
+    try {
+      widget->BuildDirty();
+    } catch (const std::exception& error) {
+      // Debug builds keep the throw so developers see the bad key at once.
+      // Release builds fail closed: latch the diagnostic, log it, stop this
+      // pass (the failed widget is re-queued by BuildNow), and let the caller
+      // observe BuildFailed().
+      if (BuildErrorsPropagate()) {
+        throw;
+      }
+      RecordBuildError(std::string{"widget build failed: "} + error.what());
+      failed = true;
+      break;
+    } catch (...) {
+      if (BuildErrorsPropagate()) {
+        throw;
+      }
+      RecordBuildError("widget build failed: unknown exception");
+      failed = true;
+      break;
+    }
     ++built;
   }
+  if (!failed && pass > 0 && built == pass) {
+    // A later pass built everything it queued: the caller fixed the build, so
+    // the latched failure is cleared. BuildErrors() stays cumulative.
+    build_error_.clear();
+  }
   return built;
+}
+
+void WidgetTree::RecordBuildError(std::string message) {
+  if (message.empty()) {
+    message = "widget build failed: unknown error";
+  }
+  // First error wins: BuildError() keeps the first diagnostic while later
+  // failures only increment the count and are logged with their own message.
+  if (build_error_.empty()) {
+    build_error_ = message;
+  }
+  ++build_errors_;
+  LOG(ERROR) << message;
+}
+
+void WidgetTree::PaintErrorBar(PaintContext& context, float width, float height) const {
+  if (build_error_.empty() || !(width > 0.0F) || !(height > 0.0F)) {
+    return;
+  }
+  // A full-width strip at the bottom of the viewport. It uses only DrawRect and
+  // DrawText, so it needs no widget, layout, or font metrics from the broken
+  // tree.
+  const float bar_height = std::min(48.0F, height);
+  const Rect bar{0.0F, height - bar_height, width, height};
+  context.DrawRect(bar, Color::FromRgba8(126, 26, 26));
+  std::string line = "Widget build error: ";
+  constexpr std::size_t kMaxDiagnosticBytes = 240;
+  if (build_error_.size() > kMaxDiagnosticBytes) {
+    line.append(build_error_, 0, kMaxDiagnosticBytes);
+    line += "...";
+  } else {
+    line += build_error_;
+  }
+  context.DrawText(line, {12.0F, bar.top + 14.0F}, 14.0F, Color::FromRgba8(255, 236, 236));
 }
 
 void WidgetTree::MarkNeedsBuild(Widget* widget) {
@@ -1850,7 +2095,11 @@ auto Widget::Apply(const Options& options) -> Widget& {
     SetOpacity(*options.opacity);
   }
   if (options.on_click.has_value()) {
-    SetOnClick(*options.on_click);
+    // Options callbacks are declarative configuration: they come from the
+    // caller's build function, not from the shell's constructor, so OnUpdate()
+    // may refresh them when the widget is rebuilt.
+    on_click_ = *options.on_click;
+    on_click_configured_ = true;
   }
   if (options.semantic_label.has_value()) {
     SetSemanticLabel(*options.semantic_label);

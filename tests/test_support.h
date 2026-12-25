@@ -51,6 +51,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "rtti_free_cast.h"
+
 namespace lume::test {
 
 // Counters are process-wide because a test binary is one process. They are

@@ -70,6 +70,20 @@ class CoroutineScheduler {
     return resume_violations_;
   }
 
+  // Counts refused waiter registrations on this scheduler: AddFrameWaiter,
+  // AddTimer, AddExternalWaiter, and the internal ready-queue push require a
+  // node in WaitState::kNone. A handle that is null or whose node is already
+  // queued or parked in any list (kReady, kFrame, kTimer, or kExternal) is
+  // refused and counted instead of being linked a second time; every list, the
+  // node's existing state, and its registration fields stay untouched, so the
+  // original registration still wakes the coroutine through its normal path.
+  // This is the registration-path counterpart of ResumeViolations() and is
+  // enforced in every build, not only under assert. Valid registrations are
+  // unchanged and never increment the counter.
+  [[nodiscard]] auto WaiterViolations() const noexcept -> std::size_t {
+    return waiter_violations_;
+  }
+
   // Starts a new frame. Expired timers and frame waiters are moved to the
   // ready queue before RunReady is called.
   void BeginFrame(std::chrono::nanoseconds timestamp) {
@@ -197,8 +211,17 @@ class CoroutineScheduler {
   template <typename Promise>
   void AddFrameWaiter(std::coroutine_handle<Promise> handle) {
     static_assert(std::is_base_of_v<PromiseBase, Promise>);
+    if (handle == nullptr) {
+      ++waiter_violations_;
+      return;
+    }
     PromiseBase::SchedulerNode& node = handle.promise().Node();
-    assert(node.state == PromiseBase::WaitState::kNone);
+    if (node.state != PromiseBase::WaitState::kNone) {
+      // Already queued or parked: linking the node into a second list would
+      // corrupt both. Fail closed and keep the original registration.
+      ++waiter_violations_;
+      return;
+    }
     node.handle = handle;
     node.owner = &handle.promise();
     node.next = frame_waiters_head_;
@@ -209,8 +232,18 @@ class CoroutineScheduler {
   template <typename Promise>
   void AddTimer(std::coroutine_handle<Promise> handle, std::chrono::nanoseconds delay) {
     static_assert(std::is_base_of_v<PromiseBase, Promise>);
+    if (handle == nullptr) {
+      ++waiter_violations_;
+      return;
+    }
     PromiseBase::SchedulerNode& node = handle.promise().Node();
-    assert(node.state == PromiseBase::WaitState::kNone);
+    if (node.state != PromiseBase::WaitState::kNone) {
+      // Already queued or parked: a second heap entry would wake the same
+      // promise twice and corrupt the heap. Fail closed and keep the original
+      // registration.
+      ++waiter_violations_;
+      return;
+    }
     node.handle = handle;
     node.owner = &handle.promise();
     node.deadline = timing_.timestamp + delay;
@@ -229,9 +262,19 @@ class CoroutineScheduler {
   void AddExternalWaiter(std::coroutine_handle<Promise> handle, PromiseBase::WaiterCleanup cleanup,
                          void* context) {
     static_assert(std::is_base_of_v<PromiseBase, Promise>);
+    if (handle == nullptr) {
+      ++waiter_violations_;
+      return;
+    }
     PromiseBase& promise = handle.promise();
     PromiseBase::SchedulerNode& node = promise.Node();
-    assert(node.state == PromiseBase::WaitState::kNone);
+    if (node.state != PromiseBase::WaitState::kNone) {
+      // Already queued or parked: linking the node into the external list
+      // would corrupt the other list and the external links. Fail closed and
+      // keep the original registration.
+      ++waiter_violations_;
+      return;
+    }
     node.handle = handle;
     node.owner = &promise;
     node.prev = external_tail_;
@@ -269,8 +312,18 @@ class CoroutineScheduler {
     }
   };
 
+  // Links a node into the ready queue. The caller must have unlinked the node
+  // from any other list and transitioned it to kNone first; a node that is
+  // already queued or parked is refused and counted rather than linked twice
+  // (which would build a cycle or hand the same promise to RunReady twice).
+  // The callers that transition nodes (BeginFrame, Schedule, Resume) have
+  // already checked their own preconditions, so a refusal here means internal
+  // state was corrupted; failing closed keeps the queue intact.
   void EnqueueReady(PromiseBase::SchedulerNode& node) {
-    assert(node.state == PromiseBase::WaitState::kNone);
+    if (node.state != PromiseBase::WaitState::kNone) {
+      ++waiter_violations_;
+      return;
+    }
     node.state = PromiseBase::WaitState::kReady;
     node.next = nullptr;
     if (ready_tail_ != nullptr) {
@@ -407,6 +460,7 @@ class CoroutineScheduler {
   bool has_frame_ = false;
   bool running_ = false;
   std::size_t resume_violations_ = 0;
+  std::size_t waiter_violations_ = 0;
   PromiseBase::SchedulerNode* ready_head_ = nullptr;
   PromiseBase::SchedulerNode* ready_tail_ = nullptr;
   PromiseBase::SchedulerNode* frame_waiters_head_ = nullptr;

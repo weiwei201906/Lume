@@ -5,7 +5,8 @@
 #   1. mcpp.toml [package].version
 #   2. src/config/config.cppm kLumeVersion (the runtime banner and --version)
 #   3. docs/release-notes/v<version>.md (the file the release uses as notes)
-#   4. the top section of CHANGELOG.md
+#   4. the current-version section of CHANGELOG.md (a leading Unreleased
+#      section is allowed, as Keep a Changelog recommends)
 #   5. the README "current release is" link
 #
 # Usage:
@@ -63,7 +64,7 @@ if [[ "$NOTES_HEADING" != "# Lume v${VERSION}" ]]; then
 fi
 ok "release notes ${NOTES}"
 
-CHANGELOG_VERSION="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
+CHANGELOG_VERSION="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | grep -v '^Unreleased$' | head -n 1)"
 if [[ "$CHANGELOG_VERSION" != "$VERSION" ]]; then
   fail "CHANGELOG.md" "top section is '${CHANGELOG_VERSION:-<missing>}', expected '${VERSION}'"
 fi

@@ -26,6 +26,5 @@ lume-mcpp-os-link = { path = "tools/mcpp-os-link" }
 [build]
 include_dirs = ["src"]
 cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wsign-conversion"]
-
-
+dialect_cxxflags = ["-fno-rtti"]
 

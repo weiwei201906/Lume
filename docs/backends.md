@@ -1,10 +1,12 @@
 # Graphics backends
 
-Lume selects **one Tgfx backend** when the native thirdparty stack is configured. The backend is
-recorded in `lume_backend.txt` in the selected install tree; `build.mcpp` reads that marker, defines
-`LUME_BACKEND_*` and `TGFX_USE_*`, and links the matching archives. `LUME_BACKEND` configures only the
-native stack, **not** the Lume module build. Start with the [support matrix](#support-matrix) or jump
-to [Build](#build); see [packaging.md](packaging.md) for install-tree resolution.
+Lume selects **one Tgfx backend** when the native thirdparty stack is configured. The platform and
+backend are recorded in `lume_backend.txt` in the selected install tree; `build.mcpp` reads that
+marker, defines `LUME_BACKEND_*` and `TGFX_USE_*`, and links only that backend's libraries.
+Platform adapters expose opaque native surfaces; the `tgfx_bridge_*` translation units own every
+Tgfx window type. `LUME_BACKEND` configures only the native stack, **not** the Lume module build.
+Start with the [support matrix](#support-matrix) or jump to [Build](#build); see
+[packaging.md](packaging.md) for install-tree resolution.
 
 ## Support matrix
 
@@ -26,17 +28,46 @@ Tgfx revision, so Linux stays on EGL/OpenGL.
 ## How the backend is selected
 
 `scripts/build-thirdparty.sh` and `thirdparty/CMakeLists.txt` read `LUME_BACKEND` and write the resolved
-value to `<install>/lume_backend.txt` (`LUME_INSTALL_DIR`, default `thirdparty/_install`). `build.mcpp`
-reads that marker, **never `LUME_BACKEND`**: an absent or empty marker means OpenGL, while an unknown
-non-empty marker is a build error naming the allowed values. To build Lume for a backend, pass the
-matching install tree with `LUME_INSTALL_DIR`; do not set `LUME_BACKEND` for `build.sh` or for a
-consumer. See [packaging.md](packaging.md#build-program-contract).
+value to `<install>/lume_backend.txt` (`LUME_INSTALL_DIR`, default `thirdparty/_install`). The keyed
+marker has two lines:
+
+```text
+platform=windows
+backend=d3d12
+```
+
+`build.mcpp` reads that marker, **never `LUME_BACKEND`**. `platform` must equal `mcpp::target_os()`
+(`windows`, `linux`, or `macos`), and `backend` must have a bridge for that platform
+(`windows=opengl/vulkan/d3d12`, `linux=opengl`, `macos=opengl/metal`). A missing line, unknown key,
+duplicate key, mismatched platform, or unsupported pair is a build error naming the offending marker.
+An absent or empty marker still means OpenGL; a legacy single-line backend name
+(`opengl`, `vulkan`, `d3d12`, or `metal`) is also accepted for old install trees. To build Lume for a
+backend, pass the matching install tree with `LUME_INSTALL_DIR`; do not set `LUME_BACKEND` for
+`build.sh` or for a consumer. The standalone `scripts/check-backend-marker.sh` check accepts an
+install directory or marker file plus the platform and backend, and applies the same checks outside
+the build program. See
+[packaging.md](packaging.md#build-program-contract).
 
 On MinGW, **non-OpenGL builds force-include `thirdparty/shims/mingw_prelude.h`**. Tgfx assumes Microsoft
 SDK include order, while MinGW's `<basetyps.h>` and `<rpc.h>` macros collide with Tgfx identifiers; the
-OpenGL MinGW build does not use the prelude. D3D12 also needs `dcomp` and `d3dcompiler`:
-`scripts/build-thirdparty.sh` locates `libdcomp.a` for MinGW, and `build.mcpp` links `d3d12`, `dcomp`,
-and `d3dcompiler` when the marker is `d3d12`.
+OpenGL MinGW build does not use the prelude. **Link libraries are selected per backend**: only
+`opengl` links `opengl32`; only `d3d12` links `d3d12`, `dcomp`, `d3dcompiler`, and `dxgi`; Vulkan
+uses volk's dynamic loader and links neither. All Windows backends share the common Win32/Tgfx
+import libraries. This keeps a missing `dcomp`/D3D12 archive from being hidden by another backend's
+link set.
+
+## Platform and backend bridge
+
+`platform/platform.h` declares a platform-only `PlatformWindow`; its `NativeSurface()` returns
+`PlatformNativeSurface{kind, handle}` (`platform/platform_surface.h`) and names no Tgfx type.
+`src/embedder/tgfx_bridge.cpp` validates the compiled backend against that surface's
+`NativeSurfaceKind` with one fixed compatibility table, then calls the backend translation unit
+selected by `build.mcpp` (`tgfx_bridge_<platform>_<backend>.cxx`). Window creation runs inside
+`PlatformWindow::RunOnWindowThread`, which macOS needs for AppKit. Unsupported pairs and missing
+handles fail closed with a log message before any Tgfx call. The include contract is explicit:
+bridge translation units include `tgfx/gpu/Window.h` in the global module fragment before the bridge
+headers, and tests can replace the backend factory through the private
+`embedder/tgfx_bridge_test_seam.h` without touching the platform fake.
 
 Vulkan, D3D12, and Metal translate GLSL to SPIR-V/HLSL/MSL at runtime and link **shaderc** (with glslang
 and SPIRV-Tools), **SPIRV-Cross**, and, for Vulkan, **Vulkan-Headers, volk, and VulkanMemoryAllocator**.

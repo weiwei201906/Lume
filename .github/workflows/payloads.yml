@@ -316,11 +316,7 @@ jobs:
           test -f "${stage}/_install/lib/tgfx.a"
           test -d "${stage}/_install/include"
           test -f "${stage}/_install/lume_backend.txt"
-          marker="$(tr -d '\r\n' < "${stage}/_install/lume_backend.txt")"
-          if [ "${marker}" != "${backend}" ]; then
-            echo "payload backend marker '${marker}' does not match LUME_BACKEND='${backend}'" >&2
-            exit 1
-          fi
+          ./scripts/check-backend-marker.sh "${stage}/_install" "${platform%%-*}" "${backend}"
           if [ "${backend}" != "opengl" ]; then
             for archive in libshaderc_combined.a libspirv-cross-core.a \
               libspirv-cross-glsl.a libspirv-cross-hlsl.a libspirv-cross-msl.a \

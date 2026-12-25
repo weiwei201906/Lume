@@ -608,14 +608,19 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // Reconciles this widget's children against a declarative list. Every entry
   // must be either a fresh widget (no parent) or an existing child of this
   // widget; null, self, ancestor, duplicate, and foreign-parent entries are
-  // ignored. A fresh entry reuses an existing child when its runtime type and
+  // rejected and diagnosed: they are counted in InvalidChildAttempts(), emit a
+  // rate-limited WARNING naming the reasons, and throw std::invalid_argument in
+  // debug builds. A fresh entry reuses an existing child when its TypeId() and
   // key match: the retained widget is kept (so its State, TextField text and
   // cursor, focus, and animations survive), its configuration is refreshed
-  // through UpdateFrom(), and its children are reconciled in turn. Entries that
-  // match nothing are mounted; old children that match no entry are unmounted.
-  // Keyed children may move to any position; unkeyed children are matched by
-  // position and runtime type. Duplicate keys among desired or existing
-  // children throw std::invalid_argument before anything is changed.
+  // through UpdateFrom(), its callbacks through OnUpdate(), and its children
+  // are reconciled in turn. Entries that match nothing are mounted; old
+  // children that match no entry are unmounted. Keyed children may move to any
+  // position; unkeyed children are matched by position and TypeId(). Duplicate
+  // keys among desired or existing children throw std::invalid_argument before
+  // anything is changed. A matched BuildableWidget shell must not carry
+  // attached children: it owns them through Build(), so attached children are
+  // rejected like other invalid child entries instead of being silently dropped.
   //
   // BuildableWidget uses this on every build; it is also available to plain
   // container widgets that want retained reconciliation outside Build().
@@ -623,6 +628,46 @@ class Widget : public std::enable_shared_from_this<Widget> {
 
   [[nodiscard]] auto HasOnClick() const noexcept -> bool {
     return static_cast<bool>(on_click_);
+  }
+
+  // RTTI-free reconciliation identity. Matching compares TypeId() instead of
+  // typeid; every concrete widget class returns the address of a per-type
+  // static tag via TypeTag<Self>(). The default is the plain Widget tag, so a
+  // custom subclass that does not override TypeId() shares its nearest
+  // overriding base's tag; override TypeId() in custom widgets so distinct
+  // custom types are never matched as the same type.
+  [[nodiscard]] virtual auto TypeId() const noexcept -> const void*;
+
+  template <typename T>
+  [[nodiscard]] static auto TypeTag() noexcept -> const void* {
+    static const char tag = 0;
+    return &tag;
+  }
+
+  // True for build-managed widgets (BuildableWidget and its StatefulWidget /
+  // StatelessWidget subclasses). Reconciliation uses this instead of
+  // dynamic_cast to decide whether a retained widget owns its children through
+  // its own Build().
+  [[nodiscard]] virtual auto IsBuildable() const noexcept -> bool {
+    return false;
+  }
+
+  // Rejected-child diagnostics from ReconcileChildren(): null, self, ancestor,
+  // foreign-parent, and duplicate entries, plus children attached to a matched
+  // BuildableWidget shell (which owns its children through Build()). Counts are
+  // cumulative for this widget; the owning tree mirrors them. The first
+  // rejected entry, then at most one per kInvalidChildWarningInterval rejected
+  // entries, emits a WARNING naming the reasons; debug builds throw
+  // std::invalid_argument. Matching entries that keep or reorder existing
+  // children are not rejections.
+  static constexpr std::size_t kInvalidChildWarningInterval = 64;
+
+  [[nodiscard]] auto InvalidChildAttempts() const noexcept -> std::size_t {
+    return invalid_child_attempts_;
+  }
+
+  [[nodiscard]] auto InvalidChildWarnings() const noexcept -> std::size_t {
+    return invalid_child_warnings_;
   }
 
   [[nodiscard]] auto ClipToBounds() const noexcept -> bool {
@@ -712,13 +757,50 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // for paint-only changes; layout changes go through MarkNeedsLayout().
   void MarkPaintDirty() noexcept;
 
+  // Extra translation applied to every child's absolute bounds after layout
+  // without changing Taitank's relative layout. ScrollView returns {0,
+  // -ScrollOffset()}. UpdateBounds recomputes the affected subtree when the
+  // offset changes; paint, semantics, and hit testing read Bounds(), so they
+  // follow the offset without a separate transform step. The default is
+  // {0, 0}.
+  [[nodiscard]] virtual auto ChildContentOffset() const noexcept -> Point {
+    return {};
+  }
+
+  // Called from UpdateBounds after this widget's Bounds() has been refreshed
+  // and before its children's bounds are recomputed. ScrollView uses it to
+  // clamp its offset once the new content and viewport heights are known.
+  virtual void BeforeChildrenLayout() noexcept {}
+
+  // The child's latest Taitank layout rectangle relative to this widget,
+  // before any ChildContentOffset() translation. Returns an empty rectangle
+  // for a null layout node. Intended for layout containers such as ScrollView.
+  [[nodiscard]] auto ChildLayoutRect(const Widget& child) const noexcept -> Rect;
+
   // Copies the configuration of a freshly built same-type widget onto this
   // retained widget during reconciliation. Base Widget copies every base
-  // option through the normal setters, so unchanged values stay clean. Derived
-  // widgets with configuration fields override this, call
-  // Widget::UpdateFrom(next), then copy their own fields. Implementations must
-  // copy configuration only; children are reconciled by ReconcileChildren().
+  // non-callback option through the normal setters, so unchanged values stay
+  // clean. Derived widgets with configuration fields override this, call
+  // Widget::UpdateFrom(next), then copy their own non-callback fields.
+  // Implementations must copy configuration only: callbacks are never copied
+  // here, because a callback set on the fresh shell may capture that shell's
+  // `this`, which is destroyed after the build. Callbacks are adopted by
+  // OnUpdate() or stay owned by the retained object. Children are reconciled
+  // by ReconcileChildren().
   virtual void UpdateFrom(const Widget& next);
+
+  // Callback adoption phase, run by reconciliation on the retained widget after
+  // UpdateFrom() with the freshly built same-type shell. The default adopts an
+  // on_click supplied declaratively through Widget::Options (Build/Apply) and
+  // clears a previously declarative on_click when the new configuration omits
+  // it. Callbacks installed directly on a widget (constructor, SetOnClick,
+  // OnMount) belong to the retained instance and are never replaced from the
+  // shell, so `[this]` callbacks keep referring to the live retained object.
+  // Derived widgets with declarative callbacks override this, call
+  // Widget::OnUpdate(next), then adopt their own fields. Custom widgets may
+  // override it to (re)wire callbacks against their own `this` using the new
+  // configuration; pair it with OnMount() for the initial wiring.
+  virtual void OnUpdate(const Widget& next);
 
   // Hit-test participation hook for a point already known to be inside
   // Bounds(). Returning false makes this widget itself transparent to hit
@@ -752,6 +834,10 @@ class Widget : public std::enable_shared_from_this<Widget> {
  private:
   void UpdateBounds(float parent_left, float parent_top, bool force_full, LayoutStats* stats);
   void AdoptChildren();
+  // Counts rejected child entries on this widget and its owning tree, emits
+  // the rate-limited WARNING for `detail`, and throws std::invalid_argument in
+  // debug builds.
+  void ReportInvalidChildren(std::size_t count, const std::string& detail);
   // Empties a freshly built (unmounted) shell widget: removes its layout
   // children and clears the back-pointers of the children moved out of it.
   void TakeShellChildren(Widget& shell, std::vector<std::shared_ptr<Widget>>* out);
@@ -812,6 +898,14 @@ class Widget : public std::enable_shared_from_this<Widget> {
   // tree: set by MarkNeedsBuild, cleared when popped, detached, or discarded.
   bool build_queued_ = false;
   std::function<void()> on_click_;
+  // True when on_click_ came from Widget::Options (Build/Apply) and is
+  // therefore declarative configuration that OnUpdate() may refresh from a
+  // rebuilt shell. SetOnClick() clears it: a callback set directly on an
+  // instance belongs to that instance.
+  bool on_click_configured_ = false;
+  std::size_t invalid_child_attempts_ = 0;
+  std::size_t invalid_child_warnings_ = 0;
+  std::size_t last_invalid_child_warning_attempt_ = 0;
   bool pressed_ = false;
   // Pointer that owns the current press. A second pointer pressing the same
   // widget is ignored until the first releases, so two simultaneous contacts
@@ -898,6 +992,60 @@ class WidgetTree {
     return thread_violations_.load(std::memory_order_relaxed);
   }
 
+  // --- Build / reconciliation error state (fail-closed boundary) -----------
+  // A widget build or reconciliation error (for example a duplicate or
+  // misspelled sibling key) is a programming error. In debug builds
+  // BuildErrorsPropagate() is true and WidgetTree::Build()/Mount() rethrow it.
+  // In release builds those boundaries catch it instead: the diagnostic and
+  // count are recorded here, an ERROR is logged, the build pass stops, and the
+  // failed widget stays queued. The first diagnostic wins (BuildError() keeps
+  // it and later failures only increment BuildErrors()). The latched failure
+  // is cleared by Mount()/Unmount() and by a later Build() pass that finishes
+  // everything it queued, so a caller that fixes the build can recover.
+  //
+  // Application::Run checks BuildFailed() after Mount() and Build(); when it is
+  // true it paints the fail-closed error bar with PaintErrorBar() instead of
+  // the broken tree, stops its loop, and returns a nonzero exit code.
+  [[nodiscard]] auto BuildFailed() const noexcept -> bool {
+    return !build_error_.empty();
+  }
+
+  [[nodiscard]] auto BuildErrors() const noexcept -> std::size_t {
+    return build_errors_;
+  }
+
+  [[nodiscard]] auto BuildError() const noexcept -> const std::string& {
+    return build_error_;
+  }
+
+  // True when build errors propagate to the caller (debug builds); false when
+  // WidgetTree::Build()/Mount() catch and latch them (release builds). Tests
+  // use this to assert the debug/release split.
+  [[nodiscard]] static constexpr auto BuildErrorsPropagate() noexcept -> bool {
+#ifdef NDEBUG
+    return false;
+#else
+    return true;
+#endif
+  }
+
+  // Paints the fail-closed error bar for the given viewport: a full-width red
+  // strip at the bottom carrying "Widget build error: <diagnostic>". Does
+  // nothing when no build error is latched. Application calls this with a
+  // fresh frame pass instead of root->PaintTree() once BuildFailed() is true.
+  void PaintErrorBar(PaintContext& context, float width, float height) const;
+
+  // Cumulative rejected-child entries recorded by widgets belonging to this
+  // tree and the rate-limited warnings actually emitted for them. Mirrors the
+  // per-widget Widget::InvalidChildAttempts()/InvalidChildWarnings() counters.
+  [[nodiscard]] auto InvalidChildAttempts() const noexcept -> std::size_t {
+    return invalid_child_attempts_;
+  }
+
+  [[nodiscard]] auto InvalidChildWarnings() const noexcept -> std::size_t {
+    return invalid_child_warnings_;
+  }
+
   // Production dispatch. Returns true when a widget handled the event.
   // Uncaptured mouse moves return true when the hovered widget changed.
   auto DispatchPointer(const PointerEvent& event) -> bool;
@@ -929,6 +1077,10 @@ class WidgetTree {
 
   // Click target selected on pointer down.
   void SetClickTarget(Widget* widget) noexcept;
+  // Per-pointer form used by widgets that cancel the pending click when a
+  // gesture becomes a drag (ScrollView). Passing nullptr clears the target for
+  // that pointer only without releasing its capture.
+  void SetClickTarget(std::uint32_t pointer_id, Widget* widget) noexcept;
   [[nodiscard]] auto ClickTarget() const noexcept -> Widget*;
 
   // Per-pointer click target and capture. The no-argument forms are the legacy
@@ -978,6 +1130,9 @@ class WidgetTree {
   [[nodiscard]] auto CheckThread() const noexcept -> bool;
   // Bumps this tree's generation and the thread-local compatibility epoch.
   void MarkPaintDirty() noexcept;
+  // Latches a release-build widget build error: keeps the first diagnostic,
+  // counts the failed pass, and logs it as ERROR.
+  void RecordBuildError(std::string message);
   void ClearFocusInternal() noexcept;
   void UnmountInternal();
 
@@ -1028,6 +1183,11 @@ class WidgetTree {
   // Atomic so a wrong-thread call can be counted safely; only the owner thread
   // mutates the rest of the tree.
   mutable std::atomic<std::size_t> thread_violations_{0};
+  // Release-build widget build error state; see BuildFailed().
+  std::string build_error_;
+  std::size_t build_errors_ = 0;
+  std::size_t invalid_child_attempts_ = 0;
+  std::size_t invalid_child_warnings_ = 0;
   // Liveness token shared with the compatibility registry entry, so a tree
   // destroyed on a foreign thread can never leave a dangling registry pointer.
   std::shared_ptr<int> alive_;
@@ -1070,6 +1230,12 @@ class BuildableWidget : public Widget {
  public:
   BuildableWidget() = default;
   ~BuildableWidget() override;
+
+  // Build-managed children: reconciliation keeps this widget's own built
+  // children and never adopts children attached to a fresh shell.
+  [[nodiscard]] auto IsBuildable() const noexcept -> bool override {
+    return true;
+  }
 
   auto SetBuiltChild(std::shared_ptr<Widget> child) -> BuildableWidget&;
   auto SetBuiltChildren(std::vector<std::shared_ptr<Widget>> children) -> BuildableWidget&;

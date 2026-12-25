@@ -128,18 +128,75 @@ WINDOWS_GL="$(resolve_dir "windows-x64-gl" "${LUME_PAYLOAD_WINDOWS_GL:-$ROOT/thi
 WINDOWS_VULKAN="$(resolve_dir "windows-x64-vulkan" "${LUME_PAYLOAD_WINDOWS_VULKAN:-$ROOT/thirdparty/_install-vulkan}")"
 WINDOWS_D3D12="$(resolve_dir "windows-x64-d3d12" "${LUME_PAYLOAD_WINDOWS_D3D12:-$ROOT/thirdparty/_install-d3d12}")"
 
+validate_marker() {
+  local label="$1" dir="$2" expected_platform="$3" expected_backend="$4"
+  local file="$dir/lume_backend.txt"
+  local line="" key="" value="" platform="" backend=""
+  local -a lines=()
+  if [[ ! -f "$file" ]]; then
+    echo "${label} has no lume_backend.txt: ${dir}" >&2
+    exit 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -n "$line" ]] && lines+=("$line")
+  done < "$file"
+  if (( ${#lines[@]} == 1 )) && [[ "${lines[0]}" != *=* ]]; then
+    # Legacy single-line marker: backend name only.
+    backend="${lines[0]}"
+  elif (( ${#lines[@]} == 2 )); then
+    for line in "${lines[@]}"; do
+      if [[ "$line" != *=* ]]; then
+        echo "${label}: invalid keyed marker line '${line}' in ${file}" >&2
+        exit 1
+      fi
+      key="${line%%=*}"
+      value="${line#*=}"
+      case "$key" in
+        platform) platform="$value" ;;
+        backend) backend="$value" ;;
+        *)
+          echo "${label}: unknown marker key '${key}' in ${file}" >&2
+          exit 1
+          ;;
+      esac
+    done
+    if [[ -z "$platform" || -z "$backend" ]]; then
+      echo "${label}: keyed marker needs both platform= and backend= in ${file}" >&2
+      exit 1
+    fi
+  else
+    echo "${label}: marker must be two keyed lines or one legacy backend name: ${file}" >&2
+    exit 1
+  fi
+  if [[ -n "$platform" && "$platform" != "$expected_platform" ]]; then
+    echo "${label}: marker platform '${platform}' does not match expected '${expected_platform}': ${file}" >&2
+    exit 1
+  fi
+  if [[ "$backend" != "$expected_backend" ]]; then
+    echo "${label}: marker backend '${backend}' does not match expected '${expected_backend}': ${file}" >&2
+    exit 1
+  fi
+  if [[ -n "$platform" ]]; then
+    echo "platform=${platform};backend=${backend}"
+  else
+    echo "legacy-backend=${backend}"
+  fi
+}
+
 validate_payload() {
   local variant="$1" dir="$2" backend="$3"
-  local marker="" rel=""
+  local expected_platform="linux" marker="" rel=""
+  if [[ "$variant" == windows-* ]]; then
+    expected_platform="windows"
+  fi
   if [[ ! -f "$dir/lume_backend.txt" ]]; then
     echo "payload ${variant} has no lume_backend.txt: ${dir}" >&2
     exit 1
   fi
-  marker="$(tr -d '\r\n' < "$dir/lume_backend.txt")"
-  if [[ "$marker" != "$backend" ]]; then
-    echo "payload ${variant} marker '${marker}' does not match expected backend '${backend}': ${dir}" >&2
-    exit 1
-  fi
+  marker="$(validate_marker "payload ${variant}" "$dir" "$expected_platform" "$backend")"
   local required=("lib/tgfx.a")
   if [[ "$backend" != "opengl" ]]; then
     required+=(
@@ -298,17 +355,16 @@ augment_linux_payload() {
 validate_package_tree() {
   local label="$1" tree="$2" backend="$3" with_windows_gl="$4" linux_payload="$5"
   local install="$tree/thirdparty/_install"
-  local marker="" wmarker="" rel=""
+  local expected_platform="linux" marker="" wmarker="" rel=""
+  if [[ "$label" == windows-* ]]; then
+    expected_platform="windows"
+  fi
   local installs=()
   if [[ ! -f "$install/lib/tgfx.a" || ! -d "$install/include" || ! -f "$install/lume_backend.txt" ]]; then
     echo "packaged ${label} archive is missing its thirdparty/_install payload" >&2
     exit 1
   fi
-  marker="$(tr -d '\r\n' < "$install/lume_backend.txt")"
-  if [[ "$marker" != "$backend" ]]; then
-    echo "packaged ${label} marker '${marker}' does not match expected backend '${backend}'" >&2
-    exit 1
-  fi
+  marker="$(validate_marker "packaged ${label}" "$install" "$expected_platform" "$backend")"
   if [[ "$backend" != "opengl" ]]; then
     for rel in libshaderc_combined.a libspirv-cross-core.a libspirv-cross-glsl.a \
                libspirv-cross-hlsl.a libspirv-cross-msl.a libspirv-cross-cpp.a \
@@ -345,11 +401,7 @@ validate_package_tree() {
       echo "packaged ${label} archive is missing its thirdparty/_install-windows payload" >&2
       exit 1
     fi
-    wmarker="$(tr -d '\r\n' < "$tree/thirdparty/_install-windows/lume_backend.txt")"
-    if [[ "$wmarker" != "opengl" ]]; then
-      echo "packaged ${label} Windows marker '${wmarker}' is not opengl" >&2
-      exit 1
-    fi
+    wmarker="$(validate_marker "packaged ${label} Windows" "$tree/thirdparty/_install-windows" "windows" "opengl")"
   else
     if (( ${#installs[@]} != 1 )) || [[ "${installs[0]}" != "$tree/thirdparty/_install" ]]; then
       echo "packaged ${label} archive must contain exactly one payload at thirdparty/_install" >&2

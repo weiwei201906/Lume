@@ -15,6 +15,11 @@ class Row : public Widget {
     SetFlexDirection(FlexDirection::kRow);
   }
 
+  // RTTI-free reconciliation identity for Row; see Widget::TypeId().
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<Row>();
+  }
+
   [[nodiscard]] static auto Build(Widget::Options options = {}) -> std::shared_ptr<Row> {
     auto widget = std::make_shared<Row>();
     widget->Apply(options);

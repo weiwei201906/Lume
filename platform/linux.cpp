@@ -15,8 +15,6 @@ module;
 #include <X11/Xutil.h>
 #endif
 
-#include "tgfx/gpu/opengl/egl/EGLWindow.h"
-
 module lume.embedder;
 
 #include "platform.h"
@@ -153,8 +151,8 @@ class LinuxWindow final : public PlatformWindow {
     return 1.0F;
   }
 
-  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
-    return tgfx::EGLWindow::MakeFrom(static_cast<EGLNativeWindowType>(window_));
+  [[nodiscard]] auto NativeSurface() const -> PlatformNativeSurface override {
+    return {NativeSurfaceKind::X11Window, reinterpret_cast<void*>(window_)};
   }
 
   [[nodiscard]] auto Width() const -> int override {

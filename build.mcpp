@@ -37,6 +37,184 @@ auto FindThirdpartyRoot(const std::filesystem::path& project_root) -> std::files
   return project_root / "thirdparty";
 }
 
+auto TrimMarkerText(std::string_view text) -> std::string {
+  const auto first = text.find_first_not_of(" \t\r\n");
+  if (first == std::string_view::npos) {
+    return {};
+  }
+  const auto last = text.find_last_not_of(" \t\r\n");
+  return std::string{text.substr(first, last - first + 1)};
+}
+
+auto IsKnownBackend(std::string_view backend) -> bool {
+  return backend == "opengl" || backend == "vulkan" || backend == "d3d12" || backend == "metal";
+}
+
+// Backends for which build.mcpp selects a bridge translation unit and which
+// the native stack can actually build. This mirrors the compatibility table in
+// src/embedder/tgfx_bridge.h and the platform checks in thirdparty/CMakeLists.txt:
+// Linux has an X11 EGL bridge only, Windows has WGL/Vulkan/D3D12 bridges, and
+// macOS has CGL/OpenGL and Metal bridges.
+auto BackendSupportedOnPlatform(std::string_view platform, std::string_view backend) -> bool {
+  if (platform == "windows") {
+    return backend == "opengl" || backend == "vulkan" || backend == "d3d12";
+  }
+  if (platform == "linux") {
+    return backend == "opengl";
+  }
+  if (platform == "macos") {
+    return backend == "opengl" || backend == "metal";
+  }
+  // Unknown/cross platforms use platform/stub.cpp and the stub bridge; only the
+  // OpenGL default is accepted there.
+  return backend == "opengl";
+}
+
+// Reads <install>/lume_backend.txt. The current format is two key=value lines:
+//   platform=windows
+//   backend=d3d12
+// A single legacy backend name (the old format) and an absent or empty file
+// still select OpenGL or the named backend for the build target. A keyed
+// marker must name a platform that matches `target_os`; every marker must name
+// a backend that has a bridge for its platform.
+auto ParseBackendMarker(const std::filesystem::path& path, const std::string& target_os,
+                        std::string& platform, std::string& backend, bool& legacy) -> bool {
+  platform = target_os;
+  backend = "opengl";
+  legacy = true;
+  std::ifstream marker_file(path);
+  if (!marker_file) {
+    if (std::filesystem::exists(path)) {
+      std::cerr << std::format("Cannot read the Lume backend marker: {}\n", path.string());
+      return false;
+    }
+    // No marker: the historical OpenGL default for this platform.
+    return true;
+  }
+  const std::string content{std::istreambuf_iterator<char>(marker_file),
+                            std::istreambuf_iterator<char>()};
+  if (marker_file.bad()) {
+    std::cerr << std::format("Cannot read the Lume backend marker: {}\n", path.string());
+    return false;
+  }
+  std::vector<std::string> lines;
+  std::size_t start = 0;
+  while (start <= content.size()) {
+    const std::size_t end = content.find('\n', start);
+    const std::string_view raw = end == std::string::npos
+                                     ? std::string_view{content}.substr(start)
+                                     : std::string_view{content}.substr(start, end - start);
+    std::string line = TrimMarkerText(raw);
+    if (!line.empty()) {
+      lines.push_back(std::move(line));
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+  if (lines.empty()) {
+    // An empty marker is the historical OpenGL default.
+    return true;
+  }
+  bool keyed = false;
+  for (const auto& line : lines) {
+    if (line.find('=') != std::string::npos) {
+      keyed = true;
+      break;
+    }
+  }
+  if (!keyed) {
+    if (lines.size() != 1) {
+      std::cerr << std::format(
+          "Invalid Lume backend marker in {}: expected two lines (`platform=<os>` and "
+          "`backend=<backend>`) or one legacy backend name, found {} non-empty lines.\n",
+          path.string(), lines.size());
+      return false;
+    }
+    backend = lines.front();
+    legacy = true;
+  } else {
+    bool saw_platform = false;
+    bool saw_backend = false;
+    for (const auto& line : lines) {
+      const std::size_t equals = line.find('=');
+      if (equals == std::string::npos) {
+        std::cerr << std::format(
+            "Invalid Lume backend marker in {}: '{}' is not a key=value line; use "
+            "`platform=<os>` and `backend=<backend>`.\n",
+            path.string(), line);
+        return false;
+      }
+      const std::string key = TrimMarkerText(std::string_view{line}.substr(0, equals));
+      const std::string value = TrimMarkerText(std::string_view{line}.substr(equals + 1));
+      if (key != "platform" && key != "backend") {
+        std::cerr << std::format(
+            "Invalid Lume backend marker in {}: unknown key '{}'; allowed keys are platform "
+            "and backend.\n",
+            path.string(), key);
+        return false;
+      }
+      if (value.empty()) {
+        std::cerr << std::format(
+            "Invalid Lume backend marker in {}: key '{}' has an empty value.\n", path.string(),
+            key);
+        return false;
+      }
+      if (key == "platform") {
+        if (saw_platform) {
+          std::cerr << std::format(
+              "Invalid Lume backend marker in {}: duplicate 'platform=' line.\n", path.string());
+          return false;
+        }
+        platform = value;
+        saw_platform = true;
+      } else {
+        if (saw_backend) {
+          std::cerr << std::format(
+              "Invalid Lume backend marker in {}: duplicate 'backend=' line.\n", path.string());
+          return false;
+        }
+        backend = value;
+        saw_backend = true;
+      }
+    }
+    if (!saw_platform || !saw_backend) {
+      std::cerr << std::format(
+          "Incomplete Lume backend marker in {}: missing the '{}' line; both platform=<os> "
+          "and backend=<backend> are required in a keyed marker (a single legacy backend name "
+          "is also accepted).\n",
+          path.string(), saw_platform ? "backend=" : "platform=");
+      return false;
+    }
+    legacy = false;
+  }
+  if (!IsKnownBackend(backend)) {
+    std::cerr << std::format(
+        "Unknown Lume backend marker '{}' in {}; allowed values are opengl, vulkan, d3d12, and "
+        "metal (leave the marker absent or empty for OpenGL).\n",
+        backend, path.string());
+    return false;
+  }
+  if (!legacy && platform != target_os) {
+    std::cerr << std::format(
+        "Lume backend marker platform '{}' in {} does not match the build target '{}'. The "
+        "marker belongs to a native install tree built for another platform; select a matching "
+        "tree with LUME_INSTALL_DIR or rebuild the native stack for '{}'.\n",
+        platform, path.string(), target_os, target_os);
+    return false;
+  }
+  if (!BackendSupportedOnPlatform(platform, backend)) {
+    std::cerr << std::format(
+        "Lume backend marker selects backend '{}' on platform '{}', which has no Tgfx bridge "
+        "in this build of Lume (supported: windows=opengl/vulkan/d3d12, linux=opengl, "
+        "macos=opengl/metal).\n",
+        backend, platform);
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 auto main() -> int {
@@ -77,24 +255,15 @@ auto main() -> int {
   mcpp::include_dir((install / "include").string().c_str());
   mcpp::include_dir((project_root / "platform").string().c_str());
 
+  const std::string target_os(mcpp::target_os());
+  std::string platform = target_os;
   std::string backend = "opengl";
+  bool legacy_marker = true;
   const std::filesystem::path backend_path = install / "lume_backend.txt";
-  {
-    std::ifstream backend_file(backend_path);
-    if (backend_file) {
-      std::getline(backend_file, backend);
-    } else if (std::filesystem::exists(backend_path)) {
-      std::cerr << std::format("Cannot read the Lume backend marker: {}\n", backend_path.string());
-      return 1;
-    }
+  if (!ParseBackendMarker(backend_path, target_os, platform, backend, legacy_marker)) {
+    return 1;
   }
-  // A CRLF marker is still the same backend, not an unknown one.
-  while (!backend.empty() && backend.back() == '\r') {
-    backend.pop_back();
-  }
-  if (backend.empty()) {
-    backend = "opengl";
-  }
+  (void)legacy_marker;
   mcpp::rerun_if_changed(backend_path.string().c_str());
   if (backend == "opengl") {
     mcpp::define("LUME_BACKEND_OPENGL");
@@ -152,6 +321,36 @@ auto main() -> int {
   mcpp::source(platform_source.string().c_str());
   mcpp::rerun_if_changed(platform_source.string().c_str());
 
+  // The Tgfx bridge is a second, independent axis: exactly one bridge
+  // translation unit is selected for the platform/backend pair, and the
+  // platform adapters above name no Tgfx type. The .cxx bridge units are
+  // outside mcpp's default src/**/*.cpp source glob (as are the macOS .mm
+  // units), so the selection here is what compiles them; adding only the
+  // matching unit keeps another backend's Tgfx headers and symbols out of this
+  // build. A platform without an adapter keeps the stub bridge.
+  std::filesystem::path bridge_source = project_root / "src" / "embedder" / "tgfx_bridge_stub.cxx";
+  if (platform == "windows") {
+    if (backend == "opengl") {
+      bridge_source = project_root / "src" / "embedder" / "tgfx_bridge_win32_wgl.cxx";
+    } else if (backend == "vulkan") {
+      bridge_source = project_root / "src" / "embedder" / "tgfx_bridge_win32_vulkan.cxx";
+    } else if (backend == "d3d12") {
+      bridge_source = project_root / "src" / "embedder" / "tgfx_bridge_win32_d3d12.cxx";
+    }
+  } else if (platform == "linux") {
+    if (backend == "opengl") {
+      bridge_source = project_root / "src" / "embedder" / "tgfx_bridge_linux_egl.cxx";
+    }
+  } else if (platform == "macos") {
+    if (backend == "opengl") {
+      bridge_source = project_root / "src" / "embedder" / "tgfx_bridge_macos_cgl.mm";
+    } else if (backend == "metal") {
+      bridge_source = project_root / "src" / "embedder" / "tgfx_bridge_macos_metal.mm";
+    }
+  }
+  mcpp::source(bridge_source.string().c_str());
+  mcpp::rerun_if_changed(bridge_source.string().c_str());
+
   // Static link order matters: tgfx first, then its vendor archives. Use the
   // archive paths directly because some targets (tgfx) do not carry the lib
   // prefix that -l expects.
@@ -182,26 +381,25 @@ auto main() -> int {
     // every module TU on MinGW. The tag is only used for type identification
     // (RTTI is enabled), so a single COMDAT selection is safe.
     mcpp::link_flag("-Wl,--allow-multiple-definition");
+    // Libraries every Windows build needs: the Win32 window adapter
+    // (user32/gdi32/dwmapi/imm32), Tgfx's Windows platform layer
+    // (windowscodecs/dwrite/ole32/bcrypt/ws2_32) and the import libraries its
+    // font and utility code expects (uuid/shlwapi).
+    for (const char* library : {"gdi32", "user32", "dwmapi", "imm32", "shlwapi", "ole32", "uuid",
+                                "windowscodecs", "dwrite", "bcrypt", "ws2_32"}) {
+      mcpp::link_lib(library);
+    }
+    // Backend-specific libraries are linked only for the backend that needs
+    // them, so a missing D3D12/DirectComposition archive cannot be hidden by
+    // another backend's link set. Vulkan loads the loader dynamically through
+    // volk and needs no Windows import library beyond the common set.
     if (backend == "opengl") {
       mcpp::link_lib("opengl32");
     }
-    mcpp::link_lib("gdi32");
-    mcpp::link_lib("user32");
-    mcpp::link_lib("dwmapi");
-    mcpp::link_lib("imm32");
-    mcpp::link_lib("shlwapi");
-    mcpp::link_lib("ole32");
-    mcpp::link_lib("uuid");
-    mcpp::link_lib("windowscodecs");
-    mcpp::link_lib("dwrite");
-    mcpp::link_lib("bcrypt");
-    mcpp::link_lib("ws2_32");
-    mcpp::link_lib("d3d11");
-    mcpp::link_lib("dxgi");
     if (backend == "d3d12") {
-      mcpp::link_lib("d3d12");
-      mcpp::link_lib("dcomp");
-      mcpp::link_lib("d3dcompiler");
+      for (const char* library : {"d3d12", "dcomp", "d3dcompiler", "dxgi"}) {
+        mcpp::link_lib(library);
+      }
     }
   }
   if constexpr (mcpplibs::os::is_linux) {

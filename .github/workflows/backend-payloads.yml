@@ -169,13 +169,10 @@ jobs:
       - name: Verify native payload
         run: |
           set -euo pipefail
-          marker="$(tr -d '\r\n' < "${LUME_INSTALL_DIR}/lume_backend.txt")"
-          if [ "${marker}" != "${LUME_BACKEND}" ]; then
-            echo "payload marker '${marker}' does not match LUME_BACKEND='${LUME_BACKEND}'" >&2
-            exit 1
-          fi
-          if [ "${marker}" != "vulkan" ] && [ "${marker}" != "d3d12" ]; then
-            echo "unexpected backend marker '${marker}'" >&2
+          platform="$(printf '%s' "${RUNNER_OS}" | tr '[:upper:]' '[:lower:]')"
+          ./scripts/check-backend-marker.sh "${LUME_INSTALL_DIR}" "${platform}" "${LUME_BACKEND}"
+          if [ "${LUME_BACKEND}" != "vulkan" ] && [ "${LUME_BACKEND}" != "d3d12" ]; then
+            echo "unexpected backend '${LUME_BACKEND}'" >&2
             exit 1
           fi
           test -f "${LUME_INSTALL_DIR}/lib/tgfx.a"

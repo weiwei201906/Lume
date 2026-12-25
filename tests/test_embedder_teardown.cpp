@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "embedder/native_window_teardown.h"
@@ -78,6 +79,9 @@ struct FakeWindowState {
   int run_on_window_thread_calls = 0;
   int window_thread_tasks_run = 0;
   bool render_ready = false;
+  // This file exercises the surface-hook path, so its render-ready fake opts
+  // out of headless frame replay and keeps the original BeginFrame behavior.
+  bool replay_frames = false;
   bool forward_window_thread_task = true;
   int width = 0;
   int height = 0;
@@ -131,6 +135,10 @@ class FakeTestPlatformWindow final : public lume::detail::TestPlatformWindow {
 
   [[nodiscard]] auto IsRenderReady() const -> bool override {
     return g_fake_state != nullptr && g_fake_state->render_ready;
+  }
+
+  [[nodiscard]] auto SupportsFrameReplay() const -> bool override {
+    return g_fake_state != nullptr && g_fake_state->render_ready && g_fake_state->replay_frames;
   }
 };
 
@@ -303,19 +311,37 @@ auto TestBeginFrameWithoutPlatformSkipsHook() -> bool {
   if (window.Create(320, 200, "Lume", "")) {
     return false;
   }
+  // Create's bridge runs the (failing) Tgfx window creation through the
+  // platform's window-thread hook once; BeginFrame itself must add no call.
+  const int calls_after_create = state.run_on_window_thread_calls;
+  if (calls_after_create != 1) {
+    return false;
+  }
   if (window.BeginFrame(lume::Color::FromRgba8(0, 0, 0))) {
     return false;
   }
-  return state.run_on_window_thread_calls == 0 && state.close_count == 1;
+  return state.run_on_window_thread_calls == calls_after_create && state.close_count == 1;
 }
 
 }  // namespace
 
 auto main() -> int {
-  const bool ok = TestTeardownOrder() && TestCreateFailureClosesPlatform() &&
-                  TestTgfxWindowFailureClosesPlatform() && TestCreateRetriesAfterFailure() &&
-                  TestCloseBeforeCreate() && TestSurfaceCreationUsesWindowThread() &&
-                  TestBeginFrameWithoutPlatformSkipsHook();
+  const std::array<std::pair<const char*, bool (*)()>, 7> tests = {{
+      {"teardown_order", &TestTeardownOrder},
+      {"create_failure_closes_platform", &TestCreateFailureClosesPlatform},
+      {"tgfx_window_failure_closes_platform", &TestTgfxWindowFailureClosesPlatform},
+      {"create_retries_after_failure", &TestCreateRetriesAfterFailure},
+      {"close_before_create", &TestCloseBeforeCreate},
+      {"surface_creation_uses_window_thread", &TestSurfaceCreationUsesWindowThread},
+      {"begin_frame_without_platform_skips_hook", &TestBeginFrameWithoutPlatformSkipsHook},
+  }};
+  bool ok = true;
+  for (const auto& [name, test] : tests) {
+    if (!test()) {
+      std::println(stderr, "test_embedder_teardown: {} failed", name);
+      ok = false;
+    }
+  }
   if (!ok) {
     return 1;
   }

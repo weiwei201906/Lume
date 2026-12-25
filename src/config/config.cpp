@@ -109,9 +109,9 @@ auto ConfigError(const Config& config) noexcept -> std::string_view {
   if (config.event_capacity > (1U << 20U)) {
     return "event queue capacity is unreasonably large";
   }
-  // 0 is a supported value: it disables the presentation deadline.
-  if (config.present_timeout_ms > 600'000) {
-    return "presentation timeout must be at most 600000 ms";
+  // 0 is a supported value: it disables the replay deadline.
+  if (config.replay_timeout_ms > 600'000) {
+    return "replay timeout must be at most 600000 ms";
   }
   return {};
 }
@@ -151,10 +151,12 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
       .takes_value()
       .value_name("N")
       .help("Stop after this many frames (0 = until the window closes).");
-  app.option("present_timeout_ms")
+  app.option("replay_timeout_ms")
       .takes_value()
       .value_name("MS")
-      .help("Wait this long for a submitted frame to finish replay (0 = unlimited).");
+      .help(
+          "Replay deadline for a submitted frame in milliseconds (0 = unlimited); "
+          "covers replay/submit, not display presentation.");
   app.option("render_queue_capacity")
       .takes_value()
       .value_name("N")
@@ -170,7 +172,7 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
     std::uint64_t render_queue_capacity = static_cast<std::uint64_t>(defaults.command_capacity);
     std::uint64_t command_budget = static_cast<std::uint64_t>(defaults.command_budget);
     std::uint64_t event_queue_capacity = static_cast<std::uint64_t>(defaults.event_capacity);
-    std::uint64_t present_timeout_ms = defaults.present_timeout_ms;
+    std::uint64_t replay_timeout_ms = defaults.replay_timeout_ms;
     constexpr std::uint64_t kUint32Max = std::numeric_limits<std::uint32_t>::max();
     constexpr std::uint64_t kUint64Max = std::numeric_limits<std::uint64_t>::max();
     if (!ReadUnsignedFlag(args, "target_fps", kUint32Max, target_fps) ||
@@ -178,7 +180,7 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
         !ReadUnsignedFlag(args, "render_queue_capacity", kUint64Max, render_queue_capacity) ||
         !ReadUnsignedFlag(args, "command_budget", kUint64Max, command_budget) ||
         !ReadUnsignedFlag(args, "event_queue_capacity", kUint64Max, event_queue_capacity) ||
-        !ReadUnsignedFlag(args, "present_timeout_ms", kUint32Max, present_timeout_ms)) {
+        !ReadUnsignedFlag(args, "replay_timeout_ms", kUint32Max, replay_timeout_ms)) {
       return 2;
     }
     parsed_config.target_fps = static_cast<std::uint32_t>(target_fps);
@@ -186,7 +188,7 @@ auto CreateConfig(int* argc, char*** argv) -> std::shared_ptr<Config> {
     parsed_config.command_capacity = NarrowCapacity(render_queue_capacity);
     parsed_config.command_budget = NarrowCapacity(command_budget);
     parsed_config.event_capacity = NarrowCapacity(event_queue_capacity);
-    parsed_config.present_timeout_ms = static_cast<std::uint32_t>(present_timeout_ms);
+    parsed_config.replay_timeout_ms = static_cast<std::uint32_t>(replay_timeout_ms);
     if (const std::optional<std::string> font_path = args.value("font_path")) {
       parsed_config.font_path = *font_path;
     }

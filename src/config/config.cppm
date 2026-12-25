@@ -16,12 +16,13 @@ struct Config {
   // truth: Config::command_budget, CreateConfig's flag defaults, and
   // Frame::kCommandBudgetDefault all derive from it.
   static constexpr std::size_t kDefaultCommandBudget = 16 * 1024;
-  // Default deadline for one submitted frame to finish replay on the render
-  // thread. It is deliberately generous: a software GL or CI renderer can be
-  // slower than a desktop GPU, and the wait covers replay submission, not a
-  // display vsync. 0 disables the deadline (wait until the frame completes or
-  // the render thread stops).
-  static constexpr std::uint32_t kDefaultPresentTimeoutMs = 5000;
+  // Default replay timeout: how long a submitted frame may take to finish
+  // replay and submit on the render thread before the application fails
+  // closed. It is deliberately generous: a software GL or CI renderer can be
+  // slower than a desktop GPU, and the wait covers replay/submit, not display
+  // presentation or a vsync fence. 0 disables the deadline (wait until the
+  // frame completes or the render thread stops).
+  static constexpr std::uint32_t kDefaultReplayTimeoutMs = 5000;
 
   std::string window_title{"Lume"};
   // Window client size in logical DIPs (96 DPI units), not physical pixels.
@@ -37,9 +38,10 @@ struct Config {
   std::size_t command_budget{kDefaultCommandBudget};
   std::size_t event_capacity{256};
   // Milliseconds Application::Run waits for a submitted frame to finish
-  // replay before failing closed. 0 means no deadline. The runtime flag is
-  // `present_timeout_ms`; values above 600000 ms are rejected by ConfigError.
-  std::uint32_t present_timeout_ms{kDefaultPresentTimeoutMs};
+  // replay and submit before failing closed (a replay timeout, not an
+  // on-screen presentation measurement). 0 means no deadline. The runtime flag
+  // is `replay_timeout_ms`; values above 600000 ms are rejected by ConfigError.
+  std::uint32_t replay_timeout_ms{kDefaultReplayTimeoutMs};
   std::string font_path;
 };
 

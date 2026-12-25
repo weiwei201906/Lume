@@ -28,6 +28,7 @@ auto main() -> int {
     config.command_capacity = 2;
     config.command_budget = 64;
     config.event_capacity = 16;
+    config.replay_timeout_ms = 0;
     if (!IsValid(config)) {
       return 1;
     }
@@ -41,6 +42,7 @@ auto main() -> int {
     config.command_budget = 1U << 24U;
     config.event_capacity = 1U << 20U;
     config.max_frames = 0xFFFFFFFFU;
+    config.replay_timeout_ms = 600000;
     if (!IsValid(config)) {
       return 1;
     }
@@ -122,6 +124,17 @@ auto main() -> int {
     lume::Config config;
     config.event_capacity = (1U << 20U) + 1U;
     if (!IsInvalid(config)) {
+      return 1;
+    }
+  }
+
+  // Replay timeout: 0 (unlimited) through 600000 ms is accepted; one past the
+  // limit is rejected with the replay-timeout wording.
+  {
+    lume::Config config;
+    config.replay_timeout_ms = 600001;
+    if (!IsInvalid(config) ||
+        lume::ConfigError(config) != "replay timeout must be at most 600000 ms") {
       return 1;
     }
   }

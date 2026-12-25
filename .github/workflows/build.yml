@@ -379,13 +379,9 @@ jobs:
               else
                 rm -rf thirdparty/_install
                 if zstd -dc "${work}/${PAYLOAD_ASSET}" | tar -xf - -C thirdparty; then
-                  marker=""
-                  if [ -f thirdparty/_install/lume_backend.txt ]; then
-                    marker="$(tr -d '\r' < thirdparty/_install/lume_backend.txt)"
-                  fi
                   if [ -f thirdparty/_install/lib/tgfx.a ] \
                     && [ -d thirdparty/_install/include ] \
-                    && [ "${marker}" = "opengl" ]; then
+                    && ./scripts/check-backend-marker.sh thirdparty/_install "${{ matrix.name }}" opengl >/dev/null; then
                     hit=true
                   else
                     reason="extracted ${PAYLOAD_ASSET} is incomplete or not the OpenGL layout"

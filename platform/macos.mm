@@ -1,16 +1,20 @@
 // platform/macos.mm: native macOS window adapter for the Lume embedder.
 //
 // This Objective-C++ translation unit owns every Cocoa call. It creates an
-// NSWindow with a custom NSView that Tgfx presents into: the CGL OpenGL path by
-// default, or a CAMetalLayer-backed view when LUME_BACKEND_METAL is defined.
+// NSWindow with a custom NSView that the graphics backend presents into: the
+// CGL OpenGL path by default, or a CAMetalLayer-backed view when
+// LUME_BACKEND_METAL is defined. It owns no Tgfx type; NativeSurface() exposes
+// the view or layer and src/embedder/tgfx_bridge_macos_*.mm creates the Tgfx
+// window from it.
 //
 // Threading: AppKit requires the main thread for windows, views, event
 // dispatch, and teardown, while Lume's embedder creates, polls, and closes the
 // platform window on its render thread. Every Cocoa entry point below checks
-// the calling thread and marshals to the main queue. Window and Tgfx window
-// creation run on the main thread, and surface creation (which creates the CGL
-// or Metal render target) is routed through PlatformWindow::RunOnWindowThread
-// so it runs there as well. Threads other than the main thread block with
+// the calling thread and marshals to the main queue. Window creation runs on
+// the main thread, and surface creation (which creates the CGL or Metal render
+// target) and the bridge's Tgfx window creation are routed through
+// PlatformWindow::RunOnWindowThread so they run there as well. Threads other
+// than the main thread block with
 // dispatch_sync, so the main thread must keep pumping the main queue while it
 // waits: Application::Run, RenderThread::Start, and the RenderThread join loop
 // do that through NativeWindow::PumpMainThread.
@@ -21,9 +25,10 @@
 // below implement that ownership for both ARC and manual reference counting.
 //
 // Build integration: build.mcpp compiles this file as a non-module
-// Objective-C++ TU and platform/macos_bridge.cpp provides the module-level
-// CreatePlatformWindow() bridge. CGL/OpenGL is the default backend; Metal is an
-// explicit opt-in.
+// Objective-C++ TU, platform/macos_bridge.cpp provides the module-level
+// CreatePlatformWindow() bridge, and src/embedder/tgfx_bridge_macos_cgl.mm or
+// tgfx_bridge_macos_metal.mm creates the Tgfx window. CGL/OpenGL is the default
+// backend; Metal is an explicit opt-in.
 
 #if defined(__APPLE__)
 
@@ -44,12 +49,6 @@
 #if defined(LUME_BACKEND_METAL)
 #include <Metal/Metal.h>
 #include <QuartzCore/QuartzCore.h>
-
-#include "tgfx/gpu/metal/MetalWindow.h"
-#else
-// Any non-Metal Apple build falls back to CGL, matching the upstream Tgfx
-// macOS sample in thirdparty/tgfx/mac/opengl.
-#include "tgfx/gpu/opengl/cgl/CGLWindow.h"
 #endif
 
 #include "platform.h"
@@ -187,7 +186,7 @@ class MacWindow final : public PlatformWindow {
 
   void Close() override;
 
-  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override;
+  [[nodiscard]] auto NativeSurface() const -> PlatformNativeSurface override;
 
   [[nodiscard]] auto DpiScale() const -> float override {
     return 1.0F;
@@ -443,37 +442,29 @@ void MacWindow::CloseOnMainThread() {
   }
 }
 
-auto MacWindow::CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> {
-  if (![NSThread isMainThread]) {
-    __block std::shared_ptr<tgfx::Window> result;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      result = CreateTgfxWindow();
-    });
-    return result;
-  }
-  if (view_ == nil) {
-    return nullptr;
-  }
-  // Tgfx creates the device and the platform window here, on the main thread.
-  // CGLWindow::onCreateRenderTarget() later runs inside Surface::MakeFrom() from
-  // the embedder's render loop; the embedder routes that call through
-  // PlatformWindow::RunOnWindowThread() above, so surface creation also runs on
-  // the main thread. Window and surface creation both happen on the main
-  // thread; only drawing and presentation run on the render thread.
-  std::shared_ptr<tgfx::Window> tgfx_window;
-  @autoreleasepool {
+auto MacWindow::NativeSurface() const -> PlatformNativeSurface {
+  // The bridge creates the Tgfx window on the main thread through
+  // PlatformWindow::RunOnWindowThread(); this accessor only reports which
+  // Cocoa object the window shell prepared for the compiled backend.
 #if defined(LUME_BACKEND_METAL)
-    if (layer_ != nil) {
-      tgfx_window = tgfx::MetalWindow::MakeFrom(layer_);
-    }
+  if (layer_ != nil) {
+#if defined(LUME_MACOS_ARC)
+    return {NativeSurfaceKind::MacOSMetalLayer, (__bridge void*)layer_};
 #else
-    tgfx_window = tgfx::CGLWindow::MakeFrom(view_);
+    return {NativeSurfaceKind::MacOSMetalLayer, static_cast<void*>(layer_)};
 #endif
   }
-  if (tgfx_window == nullptr) {
-    LOG(ERROR) << "platform/macos.mm: Tgfx could not create a window for the Cocoa view";
+  return {};
+#else
+  if (view_ != nil) {
+#if defined(LUME_MACOS_ARC)
+    return {NativeSurfaceKind::MacOSView, (__bridge void*)view_};
+#else
+    return {NativeSurfaceKind::MacOSView, static_cast<void*>(view_)};
+#endif
   }
-  return tgfx_window;
+  return {};
+#endif
 }
 
 void MacWindow::TeardownOnMainThread() {

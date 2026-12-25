@@ -52,10 +52,14 @@ void GestureDetector::UpdateFrom(const Widget& next) {
   const auto& source = static_cast<const GestureDetector&>(next);
   Widget::UpdateFrom(source);
   drag_threshold_ = source.drag_threshold_;
-  on_tap_ = source.on_tap_;
-  on_drag_start_ = source.on_drag_start_;
-  on_drag_update_ = source.on_drag_update_;
-  on_drag_end_ = source.on_drag_end_;
+  // Callbacks are intentionally not copied from the rebuilt shell: they may
+  // capture the shell's `this`, which dies after the build. Gesture callbacks
+  // are imperative (there are no Options setters for them), so the retained
+  // detector keeps the callbacks installed on it.
+}
+
+auto GestureDetector::TypeId() const noexcept -> const void* {
+  return TypeTag<GestureDetector>();
 }
 
 auto GestureDetector::OnPointerEvent(const PointerEvent& event) -> bool {

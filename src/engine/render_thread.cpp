@@ -28,9 +28,16 @@ struct WindowCloser {
   }
 };
 
-void RenderFrame(NativeWindow& window, Frame& frame) {
+auto RenderFrame(NativeWindow& window, Frame& frame) -> BackendStatus {
   if (!window.BeginFrame(frame.clear_color)) {
-    return;
+    // A zero-sized client area (for example a minimized window) has nothing to
+    // replay or submit; treat it as a skipped frame, not a backend failure.
+    // Every other BeginFrame failure means replay could not start.
+    if (window.Width() <= 0 || window.Height() <= 0) {
+      return BackendStatus::Success();
+    }
+    return BackendStatus::Failure(BackendErrorCode::kReplayFailed,
+                                  "backend could not begin frame (no render target)");
   }
 
   for (const RenderCommand& command : frame.commands) {
@@ -57,7 +64,7 @@ void RenderFrame(NativeWindow& window, Frame& frame) {
     }
   }
 
-  window.EndFrame();
+  return window.EndFrame();
 }
 
 constexpr std::size_t kDroppableEventCapacity = 32;
@@ -83,11 +90,13 @@ auto EngineEventChannel::PushDroppable(SequencedDroppable event) -> bool {
 auto EngineEventChannel::Push(EngineEvent event) -> bool {
   const std::uint64_t sequence = next_sequence_++;
   if (IsMove(event)) {
-    return PushDroppable(SequencedDroppable{sequence, EngineEventType::kPointer, event.pointer});
+    return PushDroppable(
+        SequencedDroppable{sequence, EngineEventType::kPointer, 0, event.pointer});
   }
   if (event.type == EngineEventType::kFramePresented) {
-    // Advisory notice: the frame semaphore already signals presentation.
-    return PushDroppable(SequencedDroppable{sequence, EngineEventType::kFramePresented, {}});
+    // Advisory notice: the frame semaphore already signals replay completion.
+    return PushDroppable(SequencedDroppable{sequence, EngineEventType::kFramePresented,
+                                            event.frame_number, {}});
   }
 
   SequencedEvent sequenced;
@@ -117,6 +126,7 @@ auto EngineEventChannel::Pop(EngineEvent& event) -> bool {
   if (has_staged_droppable_) {
     event = EngineEvent{};
     event.type = staged_droppable_.type;
+    event.frame_number = staged_droppable_.frame_number;
     event.pointer = staged_droppable_.pointer;
     has_staged_droppable_ = false;
     return true;
@@ -152,7 +162,7 @@ struct RenderThread::Impl {
   void PushEvent(EngineEvent event);
   void FailOnEventOverflow();
   void Publish(EngineEventType type, std::uint64_t frame_number);
-  void PublishError(std::string message);
+  void PublishError(std::string message, std::uint64_t frame_number = 0);
   void PublishPointer(const PointerEvent& pointer);
   void PublishKey(const KeyEvent& key);
   void PublishResize(float width, float height, float dpi_scale);
@@ -178,6 +188,9 @@ struct RenderThread::Impl {
   // was ever consumed.
   std::atomic<std::uint64_t> started_frame{kNoFrameStarted};
   std::atomic<std::uint64_t> frames_presented{0};
+  // Frames whose replay or submit failed. A failed frame is never counted in
+  // frames_presented and never has its in-flight claim cleared.
+  std::atomic<std::uint64_t> frames_failed{0};
   // Logical DIP viewport and DPI scale of the native window, published by the
   // render thread and read by the UI thread after Start() and on kResize.
   std::atomic<float> viewport_width{0.0F};
@@ -228,9 +241,10 @@ void RenderThread::Impl::Publish(EngineEventType type, std::uint64_t frame_numbe
   PushEvent(std::move(event));
 }
 
-void RenderThread::Impl::PublishError(std::string message) {
+void RenderThread::Impl::PublishError(std::string message, std::uint64_t frame_number) {
   EngineEvent event;
   event.type = EngineEventType::kError;
+  event.frame_number = frame_number;
   event.message = std::move(message);
   PushEvent(std::move(event));
 }
@@ -350,7 +364,25 @@ void RenderThread::Impl::Run(std::promise<bool> ready) {
       // Publish the frame number before replay starts so the UI thread can tell
       // "never consumed" from "consumed but not finished" on a deadline miss.
       started_frame.store(frame->number, std::memory_order_release);
-      RenderFrame(window, *frame);
+      const BackendStatus status = RenderFrame(window, *frame);
+      if (!status.Ok()) {
+        frames_failed.fetch_add(1, std::memory_order_acq_rel);
+        // A failed frame is never retired or replaced: it stays in flight, the
+        // engine fails closed, and the error event tells the UI thread why.
+        const std::string message =
+            std::format("frame {} backend error ({}): {}", frame->number,
+                        BackendErrorCodeName(status.ErrorCode()), status.Message());
+        LOG(ERROR) << "render thread " << message;
+        (void)Apply(EngineCommand::kFault);
+        PublishError(message, frame->number);
+        stop.store(true);
+        // Wake a UI thread waiting on this frame. WaitFrame checks the
+        // completed counter and Running(), so this wake-up is never mistaken
+        // for a completed frame.
+        frame_presented.Release();
+        frame_submitted.Release();
+        break;
+      }
       // Clear the in-flight claim before releasing the UI thread, so its next
       // BeginPass cannot race this marker.
       frame->MarkPresented();
@@ -490,6 +522,10 @@ auto RenderThread::HasStartedFrame(std::uint64_t frame_number) const noexcept ->
 
 auto RenderThread::FramesCompleted() const noexcept -> std::uint64_t {
   return impl_ == nullptr ? 0 : impl_->frames_presented.load(std::memory_order_acquire);
+}
+
+auto RenderThread::FramesFailed() const noexcept -> std::uint64_t {
+  return impl_ == nullptr ? 0 : impl_->frames_failed.load(std::memory_order_acquire);
 }
 
 auto RenderThread::TryPopEvent(EngineEvent& event) -> bool {

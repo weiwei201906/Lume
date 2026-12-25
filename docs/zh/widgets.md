@@ -11,7 +11,7 @@
 | 树、布局、分发 | `AddChild`, `RemoveChild`, `AdoptTree`, `Tree`, `Children`, `Parent`, `ParentRaw`, `Bounds`, `Layout`, `PaintTree`, `HitTest` |
 | 布局样式 | `SetWidth`, `SetHeight`, `SetMinWidth`, `SetMaxWidth`, `SetMinHeight`, `SetMaxHeight`, `SetFlexGrow`, `SetFlexShrink`, `SetFlexBasis`, `SetPadding`, `SetMargin`, `SetFlexDirection`, `SetFlexWrap`, `SetJustifyContent`, `SetAlignItems`, `SetAlignSelf`, `SetVisible` |
 | 绘制、焦点、输入 | `SetBackground`, `SetOpacity`, `SetClipToBounds`, `SetFocusable`, `SetOnClick`, `RequestFocus`, `ReleaseFocus`, `ClearFocus`, `Focused`, `IsFocused`, `SetClickTarget`, `ClickTarget`, `OnPointerEvent`, `OnPointerCancel`, `OnHoverEvent`, `OnKeyEvent` |
-| 身份与构建 | `SetKey`, `SetSemanticLabel`, `SetSemanticRole`, `SetSemanticActions`, `SetSemanticFlags`, `Apply`, `Options`, `Options::Build`, `ReconcileChildren`, `HasOnClick`, `ClipToBounds` |
+| 身份与构建 | `SetKey`, `TypeId`, `TypeTag<T>`, `IsBuildable`, `SetSemanticLabel`, `SetSemanticRole`, `SetSemanticActions`, `SetSemanticFlags`, `Apply`, `Options`, `Options::Build`, `ReconcileChildren`, `HasOnClick`, `ClipToBounds`, `InvalidChildAttempts`, `InvalidChildWarnings` |
 
 - **`AddChild`** 忽略 `nullptr`、自身、祖先节点和已有子节点；属于另一个父节点的子节点会被重新挂到新父节点。向已测量的叶子节点（如 `Text`）插入子节点会被忽略。重复的兄弟 `Key` 会在任何改动前抛出 `std::invalid_argument`。**`RemoveChild`** 会分离并卸载子树，销毁其 State。`AdoptTree(tree)` 关联一棵子树（`nullptr` 表示分离）。
 - 布局样式 setter 更新 Taitank 并标记布局为脏；**重复设置相等的值是空操作**（NaN 等于 NaN）。`SetBackground`、`SetOpacity`（钳制到 `[0, 1]`）和 `SetClipToBounds` 只影响绘制；裁剪需主动开启，`Button` 默认开启。`SetVisible(false)` 清除子树的焦点、悬停、点击目标和捕获，**但不会卸载 State**。
@@ -27,6 +27,7 @@
 | `lume.widget.button` | `Button` | `SetLabel`, `SetTextColor`, `SetCornerRadius`, `SetFontSize`, `SetOnHover`, `IsHovered`, `Build` |
 | `lume.widget.text_field` | `TextField` | `SetText`, `SetPlaceholder`, `SetFontSize`, `SetOnChanged`, `SetOnSubmit`，选区/预编辑/滚动 API，`Text`, `Build` |
 | `lume.widget.spacer` | `Spacer` | `Build(Options)`；构造函数设为 `flex-grow: 1` |
+| `lume.widget.scroll_view` | `ScrollView` | `SetChild`, `Child`, `SetScrollOffset`, `ScrollBy`, `ScrollOffset`, `ContentHeight`, `MaxScrollOffset`, `SetDragThreshold`, `Build`；见下文 ScrollView |
 | `lume.gesture` | `GestureDetector` | `SetChild`, `SetDragThreshold`, `SetOnTap`, `SetOnDragStart`, `SetOnDragUpdate`, `SetOnDragEnd` |
 
 ```cpp
@@ -40,6 +41,22 @@ TextField(std::string placeholder = "", float font_size = 16.0F);
 - `Button` 初始高度 44、内边距 12、圆角半径 8、字体大小 16，并且**默认裁剪**（`SetClipToBounds(true)`）。`SetLabel` 标记布局为脏；`SetTextColor`、`SetCornerRadius`（负值钳制为 0）和 `SetFontSize` 标记绘制为脏。设置 `on_click` 会让 `Button` **启用**：它会参与命中测试、消费按下/抬起，绘制按下和悬停状态，并在内部抬起时触发 `on_click`。**清除它会使 `Button` 禁用**：命中测试会跳过它，因此可点击的祖先或更早的兄弟节点会接收手势；它绝不捕获或消费按下/抬起。`SetOnHover` 接收进入/离开事件，不影响命中测试；`IsHovered()` 报告启用状态下的悬停。
 - `TextField` 初始高度 44、内边距 12、可聚焦，角色为 `kTextField`。`SetPlaceholder` 标记布局为脏；`SetFontSize` 标记绘制为脏并重置光标宽度缓存；`SetText` 总是发出通知。
 - `GestureDetector` 一次只跟踪一个指针。`SetChild` 替换其唯一子节点并标记布局为脏；`SetDragThreshold` 钳制为非负值（默认 6），与回调 setter 一样不会标记为脏。取消会重置跟踪，且不触发回调。
+
+### ScrollView {#scrollview}
+
+`ScrollView` 是纵向滚动容器：Taitank 节点是带 `Overflow::kScroll` 的列，子节点测量时去掉视口主轴高度约束并保持自然高度，视口保持确定高度。它裁剪到自身边界，并把每个子节点的绝对边界平移 `-ScrollOffset()`，因此绘制、语义与命中测试共享同一组几何，无需额外 transform。
+
+| API | 契约 |
+| --- | --- |
+| `Build(Options)` | 应用基础选项，再把 `Options::children` 作为滚动内容挂载（与 `Column::Build` 相同）。 |
+| `SetChild(child)`, `Child()` | 用单个内容组件替换全部子节点（`nullptr` 清空）；`Child()` 返回第一个子节点。 |
+| `SetScrollOffset(offset)`, `ScrollBy(delta)`, `ScrollOffset()` | 逻辑 DIP 的纵向偏移。非有限值被忽略；结果钳制到 `[0, MaxScrollOffset()]`；改变后标记布局为脏以刷新平移后的边界。 |
+| `ContentHeight()`, `MaxScrollOffset()` | 已布局内容高度（子节点 bottom 最大值）与 `max(0, ContentHeight() - Bounds().Height())`。 |
+| `SetDragThreshold(threshold)` | 拖动阈值（DIP，默认 **6**）；负值/非有限值被忽略。 |
+
+- 偏移改变后，下一次 `Widget::Layout` 会平移内容及全部后代；`BeforeChildrenLayout()` 在内容或视口高度变化后钳制偏移，因此隐藏/删除行或缩放视口会自动减小偏移。
+- 绘制带上视口 `Save`/`ClipRect`/`Restore`，视口外的部分被裁剪，完全离开视口的子节点被跳过；命中测试检查视口与平移后的子边界，视口外即使平移后的内容边界延伸也不算命中。
+- 拖动一次跟踪一个指针；纵向移动超过阈值后，清除该指针待定的点击目标（不释放捕获），继续按指针位移滚动，抬起结束且不点击子节点。未超过阈值的点按仍照常到达子节点。**尚无鼠标滚轮事件**；滚动来自编程接口或指针拖动。
 
 ## Options 与 `Build()` 工厂 {#options-and-build-factories}
 
@@ -137,21 +154,19 @@ auto BuildChildren() -> std::vector<std::shared_ptr<lume::Widget>> override {
 }
 ```
 
-`ReconcileChildren(desired)` 接受新组件或现有子节点以进行重排；`nullptr`、自身、祖先节点、来自其他父节点的子节点和重复指针条目都会被忽略。
+`ReconcileChildren(desired)` 接受新组件或现有子节点以进行重排。`nullptr`、自身、祖先节点、来自其他父节点的子节点和重复条目会被**拒绝并诊断**：计入 `InvalidChildAttempts()`，以限频 WARNING 说明原因，并在调试构建中抛出 `std::invalid_argument`；调试/release 语义由 `WidgetTree::BuildErrorsPropagate()` 区分。
 
 | 子节点 | 匹配规则 |
 | --- | --- |
-| 带 Key | 复用**运行时类型相同且 Key 相等**的保留子节点；它可以移动。带 Key 与不带 Key 的子节点绝不互相匹配。 |
-| 不带 Key | 若同一位置是未匹配的同类型无 Key 子节点则优先复用；否则取第一个未匹配的同类型无 Key 兄弟节点。 |
+| 带 Key | 复用 **`TypeId()` 相同且 Key 相等**的保留子节点；它可以移动。带 Key 与不带 Key 的子节点绝不互相匹配。 |
+| 不带 Key | 若同一位置是未匹配的同 `TypeId()` 无 Key 子节点则优先复用；否则取第一个未匹配的同 `TypeId()` 无 Key 兄弟节点。 |
 | 无匹配 | 新子节点挂载；未匹配的旧子节点卸载，销毁其 State 并清除路由。 |
 
-复用会保留原对象：`UpdateFrom()` 通过 setter 复制基础配置和组件专属配置，因此相等的值不会弄脏。普通容器壳会接管并协调子节点；`BuildableWidget` 保留自己的子节点。`Text`、`Button`、`TextField` 和 `GestureDetector` 实现了 `UpdateFrom`；保留的 `TextField` 会保留文本/光标，除非其已配置的初始文本发生变化。从 `Build()`/`SetBuiltChild()` 返回**同一节点**会让它保持挂载。
+复用会保留原对象：`UpdateFrom()` 只通过 setter 复制**非回调**配置，因此相等的值不会弄脏。回调绝不从临时壳复制：`OnUpdate()` 在保留组件上运行，默认采纳由 `Options` 提供的声明式 `on_click`（省略时清除）；通过 `SetOnClick`、构造函数或 `OnMount` 直接安装的回调仍属于存活实例，所以 `[this]` 永远指向存活对象。自定义组件重写 `OnUpdate()` 重绑自身回调，并与 `OnMount()` 配对首次安装。普通容器壳接管并协调子节点；`BuildableWidget` 保留自己的子节点，并拒绝匹配壳上附带的子节点（计数、警告、调试抛出），不再静默丢弃。`Text`、`Button`、`TextField` 和 `GestureDetector` 实现了 `UpdateFrom`；保留的 `TextField` 会保留文本/光标，除非其已配置的初始文本发生变化。从 `Build()`/`SetBuiltChild()` 返回**同一节点**会让它保持挂载。
 
-**重复的兄弟 Key 会在修改树之前抛出 `std::invalid_argument`**，无论在目标列表中还是现有子节点中；`AddChild` 和 `SetKey` 执行相同规则。抛出异常的 Build 会从 `WidgetTree::Build` 向外传播；旧子节点保持不变，该组件重新入队。
+**重复的兄弟 Key 会在修改树之前抛出 `std::invalid_argument`**，无论在目标列表中还是现有子节点中；`AddChild` 和 `SetKey` 执行相同规则。抛出异常的 Build 会从 `WidgetTree::Build` 向外传播；旧子节点保持不变，该组件重新入队。release 构建会在顶层 `WidgetTree::Mount()`/`Build()` 捕获构建错误，把首个诊断锁存到 `BuildFailed()`、`BuildErrors()`、`BuildError()`，记录 ERROR，停止该轮并把组件留在队列；`Application::Run` 绘制错误条并返回非零，而不是终止进程。之后成功的完整一轮或 `Unmount()` 清除锁存。`PaintErrorBar()` 与 `BuildErrorsPropagate()` 是公开接口，供测试和错误 UI 使用。
 
-::: warning Key 复用要点
-带 Key 的子节点只有在**运行时类型相同且 Key 相等**时才复用，并且可以在兄弟间移动；带 Key 与不带 Key 的子节点不会互相匹配。重复的兄弟 Key 会在树被修改前抛出 `std::invalid_argument`；构建抛错时旧子节点保持不变，该组件重新入队。
-:::
+**`TypeId()` 是不依赖 RTTI 的身份。** 默认返回 `TypeTag<Widget>()`；所有内置组件都以 `TypeTag<Self>()` 重写。自定义子类也必须重写 `TypeId()`，否则会共享最近基类的标签。`IsBuildable()` 是构建壳契约的虚谓词（基类为 false，`BuildableWidget` 及其 stateful/stateless 子类为 true）。
 
 ## TextField 选区、IME 预编辑与滚动 {#textfield-selection-ime-preedit-and-scrolling}
 
@@ -193,6 +208,7 @@ Win32 已映射 `WM_IME_COMPOSITION`（`GCS_COMPSTR`/`GCS_RESULTSTR`）和 `WM_I
 
 - 空路径选择窗口的默认字体（`Button`/`TextField` 使用它；只有 `Text` 暴露 `SetFontPath`/`WithFontPath` 和 `font_path`）。显式路径按需加载，**绝不改变默认字体**；失败时回退到默认字体或确定性的度量值。`Application::Run` 加载一次 `Config::font_path`，若没有字体加载成功则记录警告。
 - `FontMetrics` 度量缓存：**4096 项、键 128 KiB、每条文本 4096 字节**；采用带少量 ghost 历史的双代考察/受保护（probation/protected）策略；增量淘汰保留热点项；超大的文本段绕过缓存。
+- **`Text` 逐组件缓存：** 每个 `Text` 按（文本、字号、字体路径）加当前 `FontMetrics::Generation()` 保存上一个 `TextMetrics`。布局测量与绘制复用它，未变的 `Text` 不会每帧调用 `FontMetrics::Measure` 或哈希字符串。`SetText`、`SetFontSize`、`SetFontPath` 只在真实变化时失效；`SetColor` 不影响；`UpdateFrom` 通过这些 setter 刷新。默认字体变化由下一次测量或绘制的 generation 检查惰性发现。`MetricsCacheHits()` 与 `MetricsCacheMisses()` 是累计计数。
 - 嵌入方缓存：每个**请求路径缓存一个 typeface，包括失败项**；shaped blob 以解析后的 typeface 键、字号和文本为键，上限为 **256 项、键 128 KiB、每个文本段 4096 字节**，采用双代淘汰；过长的文本段会被 shaping 但不保留。两者在窗口关闭时清空。
 
 字号为**逻辑 DIP**；有效字号是有限值且位于 `[1, 4096]` 内。无效字号在布局中使用确定性的回退度量，被嵌入方跳过，且不进入缓存。`Text` 上的 `SetFontSize` 标记布局为脏；在 `Button`/`TextField` 上，固定高度使其只影响绘制（`TextField` 会重置光标缓存）。重复设置相同字号为空操作。见 [architecture.md](./architecture.md#13-text-and-fonts)。
@@ -216,8 +232,10 @@ Win32 已映射 `WM_IME_COMPOSITION`（`GCS_COMPSTR`/`GCS_RESULTSTR`）和 `WM_I
 | `TextField::SetText` | 总是调用 `on_changed` | 文本变化时标记布局为脏；否则在光标、选区或预编辑变化时标记绘制为脏 |
 | `TextField::SetSelection`、`SelectAll`、`ClearSelection`、`SetPreedit`、`ClearPreedit` | 空操作 | 标记绘制为脏 |
 | `TextField::CommitPreedit` | 预编辑为空：空操作 | 标记布局为脏并触发一次 `on_changed` |
+| `ScrollView::SetScrollOffset`, `ScrollBy` | 非有限值或钳制后相等：空操作 | 标记布局为脏；子节点绝对边界按新偏移平移 |
+| `ScrollView::SetDragThreshold` | 负值/非有限值被忽略 | 不标记为脏 |
 
-- `MarkNeedsLayout` 将 Taitank 节点标记为脏，设置布局标志，推进代数，并通过 `ParentRaw()` 传播到根节点。视口未变的干净树走 **O(1) 的 `Widget::Layout` 快速路径**；否则 Taitank 从根节点运行，`UpdateBounds` 跳过干净子树（`LastLayoutStats()` 报告 `visited` 和 `skipped_subtrees`）。`LayoutNode::InsertChild` 返回 `bool`，并拒绝越界索引、已测量的父节点、重复项和环；见 [architecture.md](./architecture.md#11-layout)。
+- `MarkNeedsLayout` 将 Taitank 节点标记为脏，设置布局标志，推进代数，并通过 `ParentRaw()` 传播到根节点。视口未变的干净树走 **O(1) 的 `Widget::Layout` 快速路径**；否则 Taitank 缓存布局从根运行，Lume 只转换到达的像素网格子树（`LayoutNode::LastLayoutStats()` 报告 `recomputed`、`converted`、`skipped_subtrees`），`UpdateBounds` 跳过干净子树（`Widget::LastLayoutStats()` 报告 `visited`、`skipped_subtrees`）。`ScrollView` 通过 `ChildContentOffset()`/`BeforeChildrenLayout()` 让平移后的子节点参与同一刷新。`LayoutNode::InsertChild` 返回 `bool`，拒绝越界索引、已测量父节点、重复项和环；见 [architecture.md](./architecture.md#11-layout)。
 - `PaintTree` 跳过不可见和视口外的组件。`SetClipToBounds(true)` 用 `Save` / `ClipRect(Bounds())` / `Restore` 包裹绘制和后代；嵌套裁剪取交集，完全被裁剪的子树会被跳过。透明背景不发出任何命令；不透明度缩放 alpha。按下的 `Button` 和聚焦的 `TextField` 状态会标记绘制为脏。`PaintContext` 记录有界的 `Frame` 和文本 arena；见 [architecture.md](./architecture.md#10-render-command-stream)。
 - `Application` 的 `FrameGovernor` 在首帧、被请求的帧（输入、尺寸变化、显式请求）、动画推进、协程恢复或代数变化时绘制；`Application` 在绘制前将根节点尺寸设为视口。隐藏会让 State 保持挂载；移除或卸载会销毁它。测试在挂载后调用 `root->Layout(width, height)`；等宽单元格使用 `SetFlexBasis(0.0F)`。
 
@@ -235,6 +253,6 @@ Win32 已映射 `WM_IME_COMPOSITION`（`GCS_COMPSTR`/`GCS_RESULTSTR`）和 `WM_I
 
 ## 子类化与注册表 {#subclassing-and-the-registry}
 
-组件子类在其构造函数中添加子节点，并可覆盖 `Paint`、`OnPointerEvent`、`OnKeyEvent`、`HitTestSelf`、`UpdateFrom`、`CollectSemantics` 或挂载钩子。会移除组件的回调必须对回调做快照，用 `weak_from_this().lock()` 固定对象，且返回后不再访问成员；`OnMount`/`OnUnmount` 必须幂等。
+组件子类在其构造函数中添加子节点，并可覆盖 `Paint`、`OnPointerEvent`、`OnKeyEvent`、`HitTestSelf`、`UpdateFrom`、`OnUpdate`、`CollectSemantics`、`TypeId` 或挂载钩子。自定义类型必须重写 `TypeId()` 返回 `TypeTag<Self>()`，避免协调混淆类型。`UpdateFrom` 只复制配置；在 `OnUpdate`/`OnMount` 中重绑 `[this]` 回调。会移除组件的回调必须对回调做快照，用 `weak_from_this().lock()` 固定对象，且返回后不再访问成员；`OnMount`/`OnUnmount` 必须幂等。布局容器可覆盖 `ChildContentOffset()` 与 `BeforeChildrenLayout()`（例如 `ScrollView`）；`ChildLayoutRect(child)` 返回未平移的 Taitank 矩形。
 
-通过 `WidgetRegistry::Instance().Register("Badge", [] { return std::make_shared<Badge>("new"); })` 注册创建函数，并用 `Create("Badge")` 创建。`Create`/`Contains` 使用异质查找（不产生临时 `string`）。`Register` 会覆盖；`RegisterIfAbsent` 保留已有项。`RegisterDefaultWidgets()` 通过 `RegisterIfAbsent` 注册 `Widget`、`Row`、`Column`、`Text`、`Button`、`TextField` 和 `Spacer`；`lume.widget.defaults` 重新导出所有组件并声明它。
+通过 `WidgetRegistry::Instance().Register("Badge", [] { return std::make_shared<Badge>("new"); })` 注册创建函数，并用 `Create("Badge")` 创建。`Create`/`Contains` 使用异质查找（不产生临时 `string`）。`Register` 会覆盖；`RegisterIfAbsent` 保留已有项。`RegisterDefaultWidgets()` 通过 `RegisterIfAbsent` 注册 `Widget`、`Row`、`Column`、`Text`、`Button`、`TextField`、`Spacer` 和 `ScrollView`；`lume.widget.defaults` 重新导出所有组件并声明它。

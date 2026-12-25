@@ -49,6 +49,9 @@ auto main() -> int {
   if (CreateConfigFrom({"test_config_invalid", "--event_queue_capacity=1048577"}) != nullptr) {
     return 1;
   }
+  if (CreateConfigFrom({"test_config_invalid", "--replay_timeout_ms=600001"}) != nullptr) {
+    return 1;
+  }
 
   // Null arguments are rejected before cmdline or logging are touched.
   char arg0[] = "test_config_invalid";

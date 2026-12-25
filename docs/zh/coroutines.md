@@ -81,6 +81,8 @@ Lume 协程用于表达跨帧的序列。`Task<T>`、`CoroutineScheduler` 和内
 
 `ResumeViolations()` 按调度器累计。合法的外部、就绪和 none 恢复不受影响；对于这些状态，在任何 `RunReady` 之外调用 `Resume` 都是合法的。`CoroutineScheduler::Current()`、`Timing()` 和 `Lifetime()` 分别暴露正在运行的调度器、当前时序和存活令牌。
 
+**等待注册在所有构建中 fail closed。** `NextFrame()`/`Sleep()`/外部等待者通过 `AddFrameWaiter`、`AddTimer`、`AddExternalWaiter` 注册 `SchedulerNode`；它们只接受非空句柄且节点处于 `WaitState::kNone`。空句柄或已在任何列表中排队/停靠的节点会被拒绝并计入 **`CoroutineScheduler::WaiterViolations()`**，且不改动任何列表、节点状态或注册字段；原有注册仍按正常路径唤醒。有效注册从不递增该计数。此契约在 release 与 debug 构建中都成立，与 `ResumeViolations()` 分开。
+
 ## 等待器 {#awaiters}
 
 | 等待器 | 契约 |

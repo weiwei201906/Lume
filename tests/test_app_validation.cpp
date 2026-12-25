@@ -1,10 +1,11 @@
-// Application validation and presentation-deadline behavior.
+// Application validation and replay-deadline behavior.
 //
 // The slow-renderer tests use the private fake-platform seam with a
-// render-ready fake: Create succeeds without a GPU, BeginFrame reaches the
-// RunOnWindowThread surface hook, and the second frame is slow because the hook
-// sleeps. That lets the real Application loop, RenderThread, and frame wait run
-// headlessly while standing in for a slow software-GL or CI renderer.
+// render-ready fake: Create succeeds without a GPU, the fake backend replays
+// frames through BeginFrame/EndFrame, and a slow frame sleeps inside BeginFrame
+// (before its replay completes). That lets the real Application loop,
+// RenderThread, and frame wait run headlessly while standing in for a slow
+// software-GL or CI renderer, and lets a test inject an EndFrame submit failure.
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -25,9 +26,13 @@ struct FakeWindowState {
   bool render_ready = true;
   int create_count = 0;
   int close_count = 0;
+  int begin_count = 0;
+  int end_count = 0;
   int width = 0;
   int height = 0;
-  std::chrono::milliseconds surface_delay{0};
+  std::chrono::milliseconds frame_delay{0};
+  bool submit_failure = false;
+  std::string submit_message = "injected submit failure";
 };
 
 FakeWindowState* g_fake_state = nullptr;
@@ -61,15 +66,29 @@ class FakeTestPlatformWindow final : public lume::detail::TestPlatformWindow {
     return g_fake_state == nullptr ? 0 : g_fake_state->height;
   }
 
-  void RunOnWindowThread(const std::function<void()>& task) override {
-    // Stands in for a slow surface creation or driver submission on the render
-    // thread. It runs after the frame has been consumed, so a deadline miss
-    // here is the "began frame, did not finish replay" case.
-    if (g_fake_state != nullptr &&
-        g_fake_state->surface_delay > std::chrono::milliseconds::zero()) {
-      std::this_thread::sleep_for(g_fake_state->surface_delay);
+  auto BeginFrame() -> lume::detail::TestFrameResult override {
+    // Stands in for replay plus GPU submit on the render thread. The sleep runs
+    // after the frame has been consumed, so a deadline miss here is the "began
+    // frame, did not finish replay" case.
+    if (g_fake_state == nullptr) {
+      return lume::detail::TestFrameResult{false, "fake state is missing"};
     }
-    task();
+    ++g_fake_state->begin_count;
+    if (g_fake_state->frame_delay > std::chrono::milliseconds::zero()) {
+      std::this_thread::sleep_for(g_fake_state->frame_delay);
+    }
+    return {};
+  }
+
+  auto EndFrame() -> lume::detail::TestFrameResult override {
+    if (g_fake_state == nullptr) {
+      return lume::detail::TestFrameResult{false, "fake state is missing"};
+    }
+    ++g_fake_state->end_count;
+    if (g_fake_state->submit_failure) {
+      return lume::detail::TestFrameResult{false, g_fake_state->submit_message};
+    }
+    return {};
   }
 
   [[nodiscard]] auto IsRenderReady() const -> bool override {
@@ -98,13 +117,13 @@ class SeamGuard {
   SeamGuard& operator=(const SeamGuard&) = delete;
 };
 
-auto MakeConfig(std::uint32_t present_timeout_ms) -> std::shared_ptr<lume::Config> {
+auto MakeConfig(std::uint32_t replay_timeout_ms) -> std::shared_ptr<lume::Config> {
   auto config = std::make_shared<lume::Config>();
   config->window_width = 320;
   config->window_height = 200;
-  config->window_title = "Lume timeout test";
+  config->window_title = "Lume replay timeout test";
   config->max_frames = 1;
-  config->present_timeout_ms = present_timeout_ms;
+  config->replay_timeout_ms = replay_timeout_ms;
   return config;
 }
 
@@ -115,6 +134,29 @@ auto MakeRoot() -> std::shared_ptr<lume::Widget> {
   root->SetBackground(lume::Color::FromRgba8(20, 30, 40));
   return root;
 }
+
+// A build that throws from a StatelessWidget's Build() (the same boundary a
+// duplicate-key reconciliation error goes through).
+class ThrowingBuildWidget : public lume::StatelessWidget {
+ public:
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<ThrowingBuildWidget>();
+  }
+
+ protected:
+  auto Build() -> std::shared_ptr<lume::Widget> override {
+    throw std::runtime_error("injected widget build failure");
+  }
+};
+
+// A widget whose paint pass throws outside the WidgetTree build boundary, so
+// only Application::Run's top-level release-only catch can contain it.
+class ThrowingPaintWidget : public lume::Widget {
+ public:
+  void Paint(lume::PaintContext& /*context*/) const override {
+    throw std::runtime_error("injected paint failure");
+  }
+};
 
 LUME_TEST(invalid_config_is_rejected_before_window_creation) {
   lume::Config invalid;
@@ -144,9 +186,9 @@ LUME_TEST(valid_config_passes_validation) {
 // application exits cleanly after max_frames.
 LUME_TEST(slow_renderer_within_default_timeout_completes) {
   FakeWindowState state;
-  state.surface_delay = std::chrono::milliseconds(320);
+  state.frame_delay = std::chrono::milliseconds(320);
   const SeamGuard guard(&state);
-  lume::Application app(MakeConfig(lume::Config::kDefaultPresentTimeoutMs));
+  lume::Application app(MakeConfig(lume::Config::kDefaultReplayTimeoutMs));
   const auto root = MakeRoot();
   const auto started = std::chrono::steady_clock::now();
   LUME_CHECK_EQ(app.Run(root), 0);
@@ -162,32 +204,117 @@ LUME_TEST(slow_renderer_within_default_timeout_completes) {
   LUME_CHECK_EQ(app.DroppedTextBytes(), std::uint64_t{0});
   LUME_CHECK_EQ(state.create_count, 1);
   LUME_CHECK_EQ(state.close_count, 1);
+  // The frame was really replayed and submitted through the fake backend, not
+  // silently skipped when a real surface was unavailable.
+  LUME_CHECK_EQ(state.begin_count, 1);
+  LUME_CHECK_EQ(state.end_count, 1);
 }
 
 // A zero timeout removes the deadline entirely: the wait still observes render
 // thread progress and completes normally once the slow frame finishes.
 LUME_TEST(zero_timeout_waits_for_slow_renderer_without_deadline) {
   FakeWindowState state;
-  state.surface_delay = std::chrono::milliseconds(120);
+  state.frame_delay = std::chrono::milliseconds(120);
   const SeamGuard guard(&state);
   lume::Application app(MakeConfig(0));
   LUME_CHECK_EQ(app.Run(MakeRoot()), 0);
   LUME_CHECK_EQ(app.SubmittedFrames(), std::uint64_t{1});
   LUME_CHECK_EQ(state.close_count, 1);
+  LUME_CHECK_EQ(state.end_count, 1);
 }
 
 // A real stall still fails closed: with a configured 25 ms deadline and a
-// 250 ms surface hook, the wait times out, the loop stops, and Run returns 1.
+// 250 ms replay, the wait times out, the loop stops, and Run returns 1.
 // The stalled frame stays in flight and teardown joins the render thread only
 // after its configured slow work returns.
 LUME_TEST(stalled_renderer_fails_closed_at_configured_timeout) {
   FakeWindowState state;
-  state.surface_delay = std::chrono::milliseconds(250);
+  state.frame_delay = std::chrono::milliseconds(250);
   const SeamGuard guard(&state);
   lume::Application app(MakeConfig(25));
   LUME_CHECK_EQ(app.Run(MakeRoot()), 1);
   LUME_CHECK_EQ(app.SubmittedFrames(), std::uint64_t{1});
   LUME_CHECK_EQ(state.create_count, 1);
+  LUME_CHECK_EQ(state.close_count, 1);
+  LUME_CHECK_EQ(state.begin_count, 1);
+  // Teardown waits for the in-flight slow frame to finish, so its EndFrame
+  // still runs after the UI already failed closed on the replay timeout.
+  LUME_CHECK_EQ(state.end_count, 1);
+}
+
+// An EndFrame submit failure is reported by the backend, counted by
+// RenderThread, published as an engine error, and fails the application closed:
+// the frame is not completed and Run returns 1 after tearing the window down.
+LUME_TEST(submit_failure_fails_closed) {
+  FakeWindowState state;
+  state.submit_failure = true;
+  const SeamGuard guard(&state);
+  lume::Application app(MakeConfig(lume::Config::kDefaultReplayTimeoutMs));
+  LUME_CHECK_EQ(app.Run(MakeRoot()), 1);
+  // The backend diagnostic reaches the Application error state (and the
+  // engine kError event it came from).
+  LUME_CHECK(app.LastError().contains("injected submit failure"));
+  LUME_CHECK(app.LastError().contains("submit_failed"));
+  LUME_CHECK_EQ(app.SubmittedFrames(), std::uint64_t{1});
+  LUME_CHECK_EQ(state.create_count, 1);
+  LUME_CHECK_EQ(state.close_count, 1);
+  LUME_CHECK_EQ(state.begin_count, 1);
+  LUME_CHECK_EQ(state.end_count, 1);
+}
+
+// A release build catches a widget build/mount error at the WidgetTree
+// boundary, paints the error bar in a fresh frame instead of the broken tree,
+// and exits nonzero. Debug builds keep the throw unchanged.
+LUME_TEST(widget_build_error_fails_closed_with_error_bar) {
+  FakeWindowState state;
+  const SeamGuard guard(&state);
+  lume::Application app(MakeConfig(lume::Config::kDefaultReplayTimeoutMs));
+  auto root = std::make_shared<ThrowingBuildWidget>();
+  root->SetWidth(320.0F);
+  root->SetHeight(200.0F);
+  if (lume::WidgetTree::BuildErrorsPropagate()) {
+    bool threw = false;
+    try {
+      (void)app.Run(root);
+    } catch (const std::exception& error) {
+      threw = true;
+      LUME_CHECK(std::string_view{error.what()}.contains("injected widget build failure"));
+    }
+    LUME_CHECK(threw);
+    return;
+  }
+  LUME_CHECK_EQ(app.Run(root), 1);
+  LUME_CHECK(app.LastError().contains("injected widget build failure"));
+  LUME_CHECK_EQ(state.begin_count, 1);
+  LUME_CHECK_EQ(state.end_count, 1);
+  LUME_CHECK_EQ(state.close_count, 1);
+}
+
+// An exception thrown while painting is outside the build boundary. Release
+// builds catch it at Application::Run, record the diagnostic, submit a final
+// frame with the error bar, and return 1; debug builds rethrow it unchanged.
+LUME_TEST(paint_exception_is_caught_at_run_boundary) {
+  FakeWindowState state;
+  const SeamGuard guard(&state);
+  lume::Application app(MakeConfig(lume::Config::kDefaultReplayTimeoutMs));
+  auto root = std::make_shared<ThrowingPaintWidget>();
+  root->SetWidth(320.0F);
+  root->SetHeight(200.0F);
+  if (lume::WidgetTree::BuildErrorsPropagate()) {
+    bool threw = false;
+    try {
+      (void)app.Run(root);
+    } catch (const std::exception& error) {
+      threw = true;
+      LUME_CHECK(std::string_view{error.what()}.contains("injected paint failure"));
+    }
+    LUME_CHECK(threw);
+    return;
+  }
+  LUME_CHECK_EQ(app.Run(root), 1);
+  LUME_CHECK(app.LastError().contains("injected paint failure"));
+  LUME_CHECK_EQ(state.begin_count, 1);
+  LUME_CHECK_EQ(state.end_count, 1);
   LUME_CHECK_EQ(state.close_count, 1);
 }
 

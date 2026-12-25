@@ -9,6 +9,7 @@ export import lume.widget.text;
 export import lume.widget.button;
 export import lume.widget.text_field;
 export import lume.widget.spacer;
+export import lume.widget.scroll_view;
 
 export namespace lume {
 

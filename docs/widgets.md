@@ -22,7 +22,7 @@ factories; the state layer adds `StatefulWidget`, `StatelessWidget`, and `State<
 | Tree, layout, dispatch | `AddChild`, `RemoveChild`, `AdoptTree`, `Tree`, `Children`, `Parent`, `ParentRaw`, `Bounds`, `Layout`, `PaintTree`, `HitTest` |
 | Layout style | `SetWidth`, `SetHeight`, `SetMinWidth`, `SetMaxWidth`, `SetMinHeight`, `SetMaxHeight`, `SetFlexGrow`, `SetFlexShrink`, `SetFlexBasis`, `SetPadding`, `SetMargin`, `SetFlexDirection`, `SetFlexWrap`, `SetJustifyContent`, `SetAlignItems`, `SetAlignSelf`, `SetVisible` |
 | Paint, focus, input | `SetBackground`, `SetOpacity`, `SetClipToBounds`, `SetFocusable`, `SetOnClick`, `RequestFocus`, `ReleaseFocus`, `ClearFocus`, `Focused`, `IsFocused`, `SetClickTarget`, `ClickTarget`, `OnPointerEvent`, `OnPointerCancel`, `OnHoverEvent`, `OnKeyEvent` |
-| Identity and build | `SetKey`, `SetSemanticLabel`, `SetSemanticRole`, `SetSemanticActions`, `SetSemanticFlags`, `Apply`, `Options`, `Options::Build`, `ReconcileChildren`, `HasOnClick`, `ClipToBounds` |
+| Identity and build | `SetKey`, `TypeId`, `TypeTag<T>`, `IsBuildable`, `SetSemanticLabel`, `SetSemanticRole`, `SetSemanticActions`, `SetSemanticFlags`, `Apply`, `Options`, `Options::Build`, `ReconcileChildren`, `HasOnClick`, `ClipToBounds`, `InvalidChildAttempts`, `InvalidChildWarnings` |
 
 - **`AddChild`** ignores null, self, an ancestor, and an existing child; a child
   with another parent is reparented. Inserting under a measured leaf (e.g. `Text`)
@@ -51,6 +51,7 @@ factories; the state layer adds `StatefulWidget`, `StatelessWidget`, and `State<
 | `lume.widget.button` | `Button` | `SetLabel`, `SetTextColor`, `SetCornerRadius`, `SetFontSize`, `SetOnHover`, `IsHovered`, `Build` |
 | `lume.widget.text_field` | `TextField` | `SetText`, `SetPlaceholder`, `SetFontSize`, `SetOnChanged`, `SetOnSubmit`, selection/preedit/scroll API, `Text`, `Build` |
 | `lume.widget.spacer` | `Spacer` | `Build(Options)`; constructor sets `flex-grow: 1` |
+| `lume.widget.scroll_view` | `ScrollView` | `SetChild`, `Child`, `SetScrollOffset`, `ScrollBy`, `ScrollOffset`, `ContentHeight`, `MaxScrollOffset`, `SetDragThreshold`, `Build`; see [ScrollView](#scrollview) |
 | `lume.gesture` | `GestureDetector` | `SetChild`, `SetDragThreshold`, `SetOnTap`, `SetOnDragStart`, `SetOnDragUpdate`, `SetOnDragEnd` |
 
 ```cpp
@@ -77,6 +78,48 @@ TextField(std::string placeholder = "", float font_size = 16.0F);
 - `GestureDetector` tracks one pointer at a time. `SetChild` replaces its single
   child and dirties layout; `SetDragThreshold` clamps to non-negative (default 6)
   and, like callback setters, does not dirty. Cancel resets tracking without callbacks.
+
+## ScrollView
+
+`ScrollView` is a vertical scroll container. Its Taitank node is a column with
+`Overflow::kScroll`, so children are measured without the viewport's main-axis
+height bound and keep their natural heights while the viewport keeps its
+definite height. It clips to its own bounds and shifts every child's absolute
+bounds by `-ScrollOffset()`, which makes paint, semantics, and hit testing agree
+without a separate transform step.
+
+| API | Contract |
+| --- | --- |
+| `Build(Options)` | Applies the base options, then attaches `Options::children` as scrollable content (like `Column::Build`). |
+| `SetChild(child)`, `Child()` | Replaces all children with one content widget (or clears with `nullptr`); `Child()` returns the first child. |
+| `SetScrollOffset(offset)`, `ScrollBy(delta)`, `ScrollOffset()` | Programmatic vertical offset in logical DIPs. A non-finite value is ignored; the result clamps to `[0, MaxScrollOffset()]`; a changed value marks layout dirty so shifted bounds follow. |
+| `ContentHeight()`, `MaxScrollOffset()` | Laid-out content height (max child bottom) and `max(0, ContentHeight() - Bounds().Height())`. |
+| `SetDragThreshold(threshold)` | Drag threshold in DIPs (default **6**); negative/non-finite values are ignored. |
+| `TypeId()` | `TypeTag<ScrollView>()`; registered by `RegisterDefaultWidgets()`. |
+
+- **Layout:** the viewport keeps its own height; a single content `Column`
+  taller than the viewport is laid out at its full natural height. A changed
+  offset dirties layout (not Taitank's relative geometry) and the next
+  `Widget::Layout` shifts the content and all descendants; `ContentHeight()` and
+  `MaxScrollOffset()` read the Taitank layout rectangles.
+- **Clamp after reflow:** `BeforeChildrenLayout()` clamps the offset after a new
+  content or viewport height is known, before the children's bounds are
+  recomputed. Hiding/removing rows or resizing the viewport can therefore reduce
+  the offset automatically.
+- **Paint:** the ScrollView clips its subtree (`Save`/`ClipRect`/`Restore` over
+  its bounds) and paints children at their shifted bounds; parts outside the
+  viewport are clipped by the renderer and fully off-viewport children are
+  skipped.
+- **Hit testing:** `HitTest` checks the viewport and the shifted child bounds, so
+  a point that hit row 0 before scrolling hits the row now under it. Points
+  outside the viewport hit nothing even when shifted content bounds extend
+  below it.
+- **Drag:** a press on content is tracked for one pointer. Once vertical motion
+  passes the drag threshold, the pending click target for that pointer is
+  cleared (without releasing capture), further motion scrolls by the pointer
+  delta, and up ends the gesture without clicking the child. A tap below the
+  threshold still reaches the child normally. There is **no mouse-wheel event**
+  yet; scrolling is programmatic or pointer-drag.
 
 ## Options and `Build()` factories
 
@@ -138,6 +181,7 @@ Tests and embedders mount a root, lay it out, and dispatch events directly:
 | `RequestFocus`, `ClearFocus`, `Focused`, `IsFocused`, `SetClickTarget`, `ClickTarget`, `PointerCapture` | Focus and per-pointer routing. `RequestFocus` ignores null, non-focusable, and foreign widgets; no-argument click/capture forms address pointer 0. |
 | `Hovered()`, `Semantics()`, `Generation()` | Hovered widget for the uncaptured mouse; accessibility snapshot; per-tree paint generation. |
 | `OwnerThread()`, `IsOwnerThread()`, `ThreadViolations()` | UI-thread ownership and cumulative wrong-thread call count. |
+| `BuildFailed()`, `BuildErrors()`, `BuildError()`, `PaintErrorBar()`, `InvalidChildAttempts()`, `InvalidChildWarnings()` | Release-build fail-closed build state and rejected-child diagnostics; `BuildErrorsPropagate()` says whether the current build rethrows instead of latching. |
 
 ### Pointer routing
 
@@ -225,25 +269,50 @@ auto BuildChildren() -> std::vector<std::shared_ptr<lume::Widget>> override {
 ```
 
 `ReconcileChildren(desired)` accepts fresh widgets or existing children for
-reordering; null, self, ancestor, foreign-parent, and duplicate-pointer entries are ignored.
+reordering. Null, self, ancestor, foreign-parent, and duplicate entries are
+**rejected and diagnosed**: they are counted in `InvalidChildAttempts()`, emit a
+rate-limited WARNING naming the reasons, and throw `std::invalid_argument` in
+debug builds. Debug/release is selected by `WidgetTree::BuildErrorsPropagate()`.
 
 | Child | Match rule |
 | --- | --- |
-| Keyed | Reuse the retained child with the **same runtime type and equal key**; it may move. Keyed and unkeyed children never match. |
-| Unkeyed | Prefer the same position if it holds an unmatched unkeyed child of the same type; otherwise take the first unmatched unkeyed same-type sibling. |
+| Keyed | Reuse the retained child with the **same `TypeId()` and equal key**; it may move. Keyed and unkeyed children never match. |
+| Unkeyed | Prefer the same position if it holds an unmatched unkeyed child of the same `TypeId()`; otherwise take the first unmatched unkeyed same-`TypeId()` sibling. |
 | No match | The fresh child mounts; an unmatched old child unmounts, disposing its State and clearing routing. |
 
 Reuse keeps the retained object: `UpdateFrom()` copies base and widget-specific
-configuration through setters, so equal values stay clean. Plain container shells
-adopt and reconcile children; `BuildableWidget` keeps its own. `Text`, `Button`,
-`TextField`, and `GestureDetector` implement `UpdateFrom`; a retained `TextField`
-keeps text/cursor unless its configured initial text changed. Returning the
-**same node** from `Build()`/`SetBuiltChild()` keeps it mounted.
+**non-callback** configuration through setters, so equal values stay clean.
+Callbacks are never copied from a fresh shell: `OnUpdate()` runs on the retained
+widget after `UpdateFrom()`. The base implementation adopts a declarative
+`on_click` from `Options` (and clears an omitted declarative one); callbacks set
+directly with `SetOnClick`, in a constructor, or in `OnMount` stay with the
+retained instance so `[this]` always refers to the live object. Custom widgets
+override `OnUpdate()` to rewire their own callbacks and pair it with `OnMount()`
+for initial wiring. Plain container shells adopt and reconcile children;
+`BuildableWidget` keeps its own and rejects a matched shell that carries
+attached children (counted, warned, debug-throws) instead of silently discarding
+them. `Text`, `Button`, `TextField`, and `GestureDetector` implement
+`UpdateFrom`; a retained `TextField` keeps text/cursor unless its configured
+initial text changed. Returning the **same node** from `Build()`/`SetBuiltChild()`
+keeps it mounted.
 
 **Duplicate sibling keys throw `std::invalid_argument`** before the tree is
 modified, in the desired list or among existing children; `AddChild` and `SetKey`
 enforce the same rule. A throwing Build propagates out of `WidgetTree::Build`;
-old children stay intact and the widget is re-queued.
+old children stay intact and the widget is re-queued. In release builds the
+top-level `WidgetTree::Mount()`/`Build()` catches build failures and latches the
+first diagnostic (`BuildFailed()`, `BuildErrors()`, `BuildError()`), logs an
+ERROR, stops that pass, and keeps the widget queued; `Application::Run` paints
+the error bar and exits nonzero instead of terminating. Debug builds keep the
+throw for developers. A later complete pass or `Unmount()` clears the latch;
+`PaintErrorBar()` and `BuildErrorsPropagate()` are public for tests and error UI.
+
+**`TypeId()` is the RTTI-free identity.** The default returns
+`TypeTag<Widget>()`; every stock widget overrides it with `TypeTag<Self>()`.
+A custom subclass must override `TypeId()` too, otherwise it shares its nearest
+base's tag. `IsBuildable()` is the virtual predicate behind the buildable-shell
+contract (the base is false; `BuildableWidget` and its stateful/stateless
+subclasses are true).
 
 ## TextField selection, IME preedit, and scrolling
 
@@ -329,6 +398,14 @@ requested float size. Wrapping and multi-line paint are planned.
 - `FontMetrics` metrics cache: **4096 entries, 128 KiB key bytes, 4096 text bytes
   per entry**; two-generation probation/protected with a small ghost history;
   incremental eviction keeps hot entries; oversized runs bypass it.
+- **`Text` per-widget cache:** each `Text` stores its last `TextMetrics` keyed
+  by (text, font size, font path) and the current `FontMetrics::Generation()`.
+  Layout measure and paint reuse it, so an unchanged `Text` does not call
+  `FontMetrics::Measure` or hash its string on each frame. `SetText`,
+  `SetFontSize`, and `SetFontPath` invalidate only on an actual change;
+  `SetColor` does not. `UpdateFrom` goes through those setters. A new default face
+  is detected lazily on the next measure or paint through the generation.
+  `MetricsCacheHits()` and `MetricsCacheMisses()` are the cumulative counters.
 - Embedder caches: one **typeface per requested path, including failures**;
   shaped blobs keyed by resolved typeface key, size, and text, bounded to
   **256 entries, 128 KiB key bytes, 4096 text bytes per run**, with two-generation
@@ -367,12 +444,19 @@ its first call because Taitank's `FLEX_ALIGN_AUTO` default is not exposed.
 | `TextField::SetText` | always calls `on_changed` | layout if text changed; else paint if caret, selection, or preedit changed |
 | `TextField::SetSelection`, `SelectAll`, `ClearSelection`, `SetPreedit`, `ClearPreedit` | no-op | paint dirty |
 | `TextField::CommitPreedit` | empty preedit: no-op | layout dirty and `on_changed` once |
+| `ScrollView::SetScrollOffset`, `ScrollBy` | non-finite or clamped-equal value: no-op | layout dirty; children's absolute bounds shift by the new offset |
+| `ScrollView::SetDragThreshold` | negative/non-finite ignored | no dirty |
 
 - `MarkNeedsLayout` marks the Taitank node dirty, sets the layout flag, advances
   the generation, and propagates through `ParentRaw()` to the root. A clean tree
   with an unchanged viewport takes an **O(1) `Widget::Layout` fast path**;
-  otherwise Taitank runs from the root and `UpdateBounds` skips clean subtrees
-  (`LastLayoutStats()` reports `visited` and `skipped_subtrees`).
+  otherwise Taitank's cached layout runs from the root, Lume converts only the
+  reached pixel-grid subtrees (`LayoutNode::LastLayoutStats()` reports
+  `recomputed`, `converted`, and `skipped_subtrees`), and `UpdateBounds` skips
+  clean subtrees (`Widget::LastLayoutStats()` reports `visited` and
+  `skipped_subtrees`). `ScrollView` uses `ChildContentOffset()`/
+  `BeforeChildrenLayout()` so its shifted children participate in the same
+  bounds refresh.
   `LayoutNode::InsertChild` returns `bool` and rejects out-of-range indexes,
   measured parents, duplicates, and cycles; see
   [architecture.md](architecture.md#11-layout).
@@ -406,15 +490,20 @@ or asset input.
 ## Subclassing and the registry
 
 A widget subclass adds children in its constructor and may override `Paint`,
-`OnPointerEvent`, `OnKeyEvent`, `HitTestSelf`, `UpdateFrom`, `CollectSemantics`,
-or the mount hooks. Removing callbacks must snapshot the callback, pin with
+`OnPointerEvent`, `OnKeyEvent`, `HitTestSelf`, `UpdateFrom`, `OnUpdate`,
+`CollectSemantics`, `TypeId`, or the mount hooks. Custom types must override
+`TypeId()` to return `TypeTag<Self>()` so reconciliation never confuses two
+types. `UpdateFrom` copies configuration only; rewire `[this]` callbacks in
+`OnUpdate`/`OnMount`. Removing callbacks must snapshot the callback, pin with
 `weak_from_this().lock()`, and not touch members after the return;
-`OnMount`/`OnUnmount` must be idempotent.
+`OnMount`/`OnUnmount` must be idempotent. Layout containers can override
+`ChildContentOffset()` and `BeforeChildrenLayout()` (for example `ScrollView`);
+`ChildLayoutRect(child)` returns a child's unshifted Taitank rectangle.
 
 Register a creator with
 `WidgetRegistry::Instance().Register("Badge", [] { return std::make_shared<Badge>("new"); })`
 and create with `Create("Badge")`. `Create`/`Contains` use heterogeneous lookup
 (no temporary string). `Register` overwrites; `RegisterIfAbsent` keeps.
 `RegisterDefaultWidgets()` registers `Widget`, `Row`, `Column`, `Text`, `Button`,
-`TextField`, and `Spacer` via `RegisterIfAbsent`; `lume.widget.defaults`
-re-exports all widgets and declares it.
+`TextField`, `Spacer`, and `ScrollView` via `RegisterIfAbsent`;
+`lume.widget.defaults` re-exports all widgets and declares it.

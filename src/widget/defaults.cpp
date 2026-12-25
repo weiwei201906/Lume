@@ -8,6 +8,7 @@ import lume.widget.text;
 import lume.widget.button;
 import lume.widget.text_field;
 import lume.widget.spacer;
+import lume.widget.scroll_view;
 
 namespace lume {
 
@@ -20,6 +21,7 @@ void RegisterDefaultWidgets() {
   registry.RegisterIfAbsent("Button", [] { return std::make_shared<Button>(); });
   registry.RegisterIfAbsent("TextField", [] { return std::make_shared<TextField>(); });
   registry.RegisterIfAbsent("Spacer", [] { return std::make_shared<Spacer>(); });
+  registry.RegisterIfAbsent("ScrollView", [] { return std::make_shared<ScrollView>(); });
 }
 
 }  // namespace lume

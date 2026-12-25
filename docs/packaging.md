@@ -127,10 +127,14 @@ inputs, and the platform adapter. These resolution rules are the contract for ar
 - **Missing tree:** if `<install>/lib` is missing, the build exits nonzero before compilation with
   an error naming the missing tree and the `scripts/build-thirdparty.sh`, `LUME_INSTALL_DIR`, and
   `LUME_THIRDPARTY_DIR` remedies.
-- **Backend:** read from `<install>/lume_backend.txt`, **not** from `LUME_BACKEND`. An absent or
-  empty marker means OpenGL; an unknown non-empty marker is a build error naming the allowed values.
-  The marker defines `LUME_BACKEND_*` and `TGFX_USE_*` and selects the link set; see
-  [backends.md](backends.md).
+- **Backend:** read from `<install>/lume_backend.txt`, **not** from `LUME_BACKEND`. The keyed marker
+  is two lines, `platform=<os>` and `backend=<backend>`; the platform must equal the build target,
+  and the backend must have a bridge for that platform. An absent or empty marker means OpenGL; a
+  legacy single-line backend name is accepted; an unknown value, missing/duplicate key, or
+  platform/backend mismatch is a build error naming the offending marker. The marker defines
+  `LUME_BACKEND_*` and `TGFX_USE_*` and selects only that backend's link libraries; see
+  [backends.md](backends.md). The standalone `scripts/check-backend-marker.sh` check accepts an
+  install directory or marker file plus the platform and backend.
 - **Taitank:** compiled into the library from `<thirdparty>/taitank/src` when present, else
   `<package>/taitank-src`.
 - **Adapter:** exactly one of `platform/win32.cpp`, `platform/linux.cpp`,

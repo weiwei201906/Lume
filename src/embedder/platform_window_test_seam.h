@@ -5,19 +5,33 @@
 // teardown ordering without a display or a GPU. The embedder wraps the fake in
 // an adapter whose CreateTgfxWindow() always fails, so a fake window reaches the
 // pre-GPU paths of NativeWindow::Create. A fake that reports itself as
-// render-ready instead lets Create succeed without a GPU, so a test can reach
-// the RunOnWindowThread surface-creation hook in NativeWindow::BeginFrame. The
-// seam is private to Lume and is not part of the public embedding API.
+// render-ready instead lets Create succeed without a GPU, so a test can stand
+// in for the whole backend: NativeWindow::BeginFrame and EndFrame drive the
+// TestPlatformWindow frame hooks below, which lets a test replay frames and
+// inject begin/submit failures headlessly. A fake that overrides
+// SupportsFrameReplay() to false instead keeps the surface-hook path and can
+// observe the RunOnWindowThread surface-creation hook in BeginFrame. The seam
+// is private to Lume and is not part of the public embedding API.
 #pragma once
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "platform_events.h"
+#include "platform_surface.h"
 
 namespace lume::detail {
+
+// Result of one headless backend frame step. `ok` is success; a failure may
+// carry a message, which NativeWindow::EndFrame reports through its
+// BackendStatus and RenderThread forwards into the engine kError event.
+struct TestFrameResult {
+  bool ok = true;
+  std::string message;
+};
 
 // The subset of the platform adapter that a fake needs to implement.
 class TestPlatformWindow {
@@ -36,6 +50,13 @@ class TestPlatformWindow {
   // like a real adapter, so a scaled fake computes its physical size itself.
   [[nodiscard]] virtual auto DpiScale() const -> float {
     return 1.0F;
+  }
+
+  // Mirrors PlatformWindow::NativeSurface: the opaque handle a backend bridge
+  // would receive. The default reports no surface, so the real bridge fails
+  // closed; a bridge-seam test overrides this to model the platform it wants.
+  [[nodiscard]] virtual auto NativeSurface() const -> PlatformNativeSurface {
+    return {};
   }
 
   // Mirrors PlatformWindow::PollEvents so a fake can inject raw (physical
@@ -59,11 +80,33 @@ class TestPlatformWindow {
   // True when the fake stands in for a successfully created window with a
   // Tgfx window, device, and locked context. A fake never supplies a real Tgfx
   // window, so NativeWindow::Create fails by default; a render-ready fake lets
-  // it succeed so headless tests can observe BeginFrame asking the platform to
-  // run surface creation on its window thread. No GPU surface is created in
-  // this mode, so BeginFrame still returns false.
+  // Create succeed without a GPU.
   [[nodiscard]] virtual auto IsRenderReady() const -> bool {
     return false;
+  }
+
+  // True when the fake stands in for the whole backend and replays frames
+  // through the hooks below instead of creating a Tgfx surface. A render-ready
+  // fake opts in by default so headless Application and RenderThread tests
+  // exercise successful frames; a fake that wants the original behavior
+  // (BeginFrame runs RunOnWindowThread surface creation and returns false
+  // without a GPU surface) overrides this to false.
+  [[nodiscard]] virtual auto SupportsFrameReplay() const -> bool {
+    return IsRenderReady();
+  }
+
+  // Headless frame replay hooks, consulted only when SupportsFrameReplay() is
+  // true. BeginFrame returning ok=false makes NativeWindow::BeginFrame fail, so
+  // the render thread reports a replay failure without calling EndFrame.
+  // EndFrame's result becomes NativeWindow::EndFrame's BackendStatus: a
+  // non-ok result is a submit failure carrying `message` into the engine error
+  // event. The fake may sleep here to model a slow renderer or driver submit.
+  virtual auto BeginFrame() -> TestFrameResult {
+    return {};
+  }
+
+  virtual auto EndFrame() -> TestFrameResult {
+    return {};
   }
 };
 

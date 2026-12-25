@@ -73,7 +73,13 @@ void Button::UpdateFrom(const Widget& next) {
   SetTextColor(source.text_color_);
   SetCornerRadius(source.corner_radius_);
   SetFontSize(source.font_size_);
-  on_hover_ = source.on_hover_;
+  // on_hover_ is intentionally not copied: SetOnHover installs a callback on
+  // this retained instance (there is no Options::WithOnHover), and a fresh
+  // shell's default-empty callback must not clear it.
+}
+
+auto Button::TypeId() const noexcept -> const void* {
+  return TypeTag<Button>();
 }
 
 auto Button::OnPointerEvent(const PointerEvent& event) -> bool {

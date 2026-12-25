@@ -77,12 +77,12 @@ weiwei201906.lume-0.2.1/
 
 `build.mcpp` 在模块构建之前运行，提供原生 include 路径、宏定义、链接输入和平台适配器。以下解析规则对归档以及 `path`/`git` 依赖同样适用：
 
-- **第三方根目录：**优先 `LUME_THIRDPARTY_DIR`；否则当 Lume 位于 `<project>/thirdparty/Lume` 且该父目录包含 `tgfx/include` 时使用 `../`；否则使用 `<package>/thirdparty`。
-- **安装树：**设置了 `LUME_INSTALL_DIR` 时使用该值；否则在 Windows 上，若 `<thirdparty>/_install-windows` 存在则使用它，否则使用 `<thirdparty>/_install`。显式的 `LUME_INSTALL_DIR` 会覆盖 Windows 的自动选择。
-- **目录树缺失：**若 `<install>/lib` 不存在，构建会在编译前以非零状态退出，错误信息会指明缺失的目录树，以及 `scripts/build-thirdparty.sh`、`LUME_INSTALL_DIR` 和 `LUME_THIRDPARTY_DIR` 三项补救措施。
-- **后端：**从 `<install>/lume_backend.txt` 读取，**而不是** `LUME_BACKEND`。标记缺失或为空表示 OpenGL；未知的非空标记会导致构建错误，并列出允许的取值。该标记定义 `LUME_BACKEND_*` 和 `TGFX_USE_*`，并选择链接集合；见[图形后端](./backends.md)。
-- **Taitank：**存在 `<thirdparty>/taitank/src` 时将其编译进库，否则使用 `<package>/taitank-src`。
-- **适配器：**从 `platform/win32.cpp`、`platform/linux.cpp`、`platform/macos_bridge.cpp` 加 `platform/macos.mm`、或 `platform/stub.cpp` 中**恰好选择一个**。
+- **第三方根目录：** 优先 `LUME_THIRDPARTY_DIR`；否则当 Lume 位于 `<project>/thirdparty/Lume` 且该父目录包含 `tgfx/include` 时使用 `../`；否则使用 `<package>/thirdparty`。
+- **安装树：** 设置了 `LUME_INSTALL_DIR` 时使用该值；否则在 Windows 上，若 `<thirdparty>/_install-windows` 存在则使用它，否则使用 `<thirdparty>/_install`。显式的 `LUME_INSTALL_DIR` 会覆盖 Windows 的自动选择。
+- **目录树缺失：** 若 `<install>/lib` 不存在，构建会在编译前以非零状态退出，错误信息会指明缺失的目录树，以及 `scripts/build-thirdparty.sh`、`LUME_INSTALL_DIR` 和 `LUME_THIRDPARTY_DIR` 三项补救措施。
+- **后端：** 从 `<install>/lume_backend.txt` 读取，**而不是** `LUME_BACKEND`。键值标记为两行 `platform=<os>` 与 `backend=<backend>`；平台必须等于构建目标，后端必须在该平台有桥接。标记缺失或为空表示 OpenGL；旧的单行后端名仍可读取；未知值、缺失/重复键或平台/后端不匹配都会导致构建错误并指出违规标记。该标记定义 `LUME_BACKEND_*` 和 `TGFX_USE_*`，并只选择该后端的链接库；见[图形后端](./backends.md)。`scripts/check-backend-marker.sh <install-dir|marker-file> <platform> <backend>` 在 `build.mcpp` 之外执行相同校验。
+- **Taitank：** 存在 `<thirdparty>/taitank/src` 时将其编译进库，否则使用 `<package>/taitank-src`。
+- **适配器：** 从 `platform/win32.cpp`、`platform/linux.cpp`、`platform/macos_bridge.cpp` 加 `platform/macos.mm`、或 `platform/stub.cpp` 中**恰好选择一个**。
 - **链接输入：**`tgfx.a` 后接各供应商归档；每个非 OpenGL 后端都包含 SPIRV-Cross 和 `libshaderc_combined.a`；平台库（Win32/D3D、X11/EGL/GLESv2 或 macOS framework）；在 MinGW 上还会加入 `-Wl,--allow-multiple-definition`。
 
 ## 发布流水线
@@ -221,10 +221,10 @@ weiwei201906.lume = { git = "https://github.com/weiwei201906/Lume.git", tag = "v
 
 使用方遵循 [build.mcpp 的解析规则](#构建程序约定)：第三方根目录依次取 `LUME_THIRDPARTY_DIR`、`<project>/thirdparty/Lume` 时的 `../`、`<dependency>/thirdparty`；安装树依次取 `LUME_INSTALL_DIR`、Windows 的 `_install-windows`、`_install`。后端来自所选目录树的 `lume_backend.txt`，**而不是**使用方环境中的 `LUME_BACKEND` 变量；请通过指定匹配的安装树来选择后端。实际使用时：
 
-- **Linux 发布归档：**内嵌 `_install`（OpenGL），无需设置变量。
-- **Windows 发布归档：**默认归档的 `_install-windows`（MinGW OpenGL）会被自动选中，变体归档唯一的 `_install` 也会被自动选中。用 `scripts/build-thirdparty.sh` 构建的原生 Windows 检出使用 `thirdparty/_install`，即 `_install-windows` 不存在时的回退项。
-- **macOS：**源码依赖需要原生 macOS 安装树；请设置 `LUME_INSTALL_DIR`，必要时设置 `LUME_THIRDPARTY_DIR`。不内嵌或发布任何 payload；macOS 仅作 CI 验证。
-- **其他后端：**将 `LUME_INSTALL_DIR` 指向从源码构建的 `thirdparty/_install-vulkan` 或 `_install-d3d12`。
+- **Linux 发布归档：** 内嵌 `_install`（OpenGL），无需设置变量。
+- **Windows 发布归档：** 默认归档的 `_install-windows`（MinGW OpenGL）会被自动选中，变体归档唯一的 `_install` 也会被自动选中。用 `scripts/build-thirdparty.sh` 构建的原生 Windows 检出使用 `thirdparty/_install`，即 `_install-windows` 不存在时的回退项。
+- **macOS：** 源码依赖需要原生 macOS 安装树；请设置 `LUME_INSTALL_DIR`，必要时设置 `LUME_THIRDPARTY_DIR`。不内嵌或发布任何 payload；macOS 仅作 CI 验证。
+- **其他后端：** 将 `LUME_INSTALL_DIR` 指向从源码构建的 `thirdparty/_install-vulkan` 或 `_install-d3d12`。
 
 没有安装树时，`build.mcpp` 会在编译前以非零状态退出并报告缺失目录树错误。
 
@@ -246,13 +246,13 @@ weiwei201906.lume = { git = "https://github.com/weiwei201906/Lume.git", tag = "v
 
 ## 限制
 
-- **不发布预编译二进制。**每个发布产物都是源码归档；使用方需自行编译 Lume。
-- **macOS 需要自带原生目录树。**不内嵌也不发布 macOS payload；macOS arm64 OpenGL/CGL 在 CI 中构建和测试，但使用方必须自行构建原生目录树并设置 `LUME_INSTALL_DIR`；不要复用 Linux 或 Windows payload。
-- **Linux Vulkan 不可用。**当前锁定的 Tgfx 版本没有 X11 `VulkanWindow`；`thirdparty/CMakeLists.txt` 会在非 Apple Unix 上拒绝 `LUME_BACKEND=vulkan`。
-- **Windows Vulkan/D3D12 运行时未经 CI 测试。**CD 会构建并校验其原生 payload，再发布变体归档，但运行时冒烟测试仅在本地进行。OpenGL 是经 CI 运行时验证的默认后端。
-- **重建原生栈需要子模块。**归档内嵌 OpenGL payload 与 Taitank 源码，但不含其他子模块源码；重建原生栈需要一个包含子模块的 git 检出，以及首次使用时联网获取的 Tgfx-DEPS payload（每个后端都需要 FreeType；非 OpenGL 后端还需要着色器 payload）。
-- **归档不是最小化的使用方分发包。**它是已提交的 `HEAD` 加上 payload 与 Taitank，因此包含 `.github/`、`docs/`、`scripts/` 和 `tests/`。
-- **发布自动化不会在干净的使用方环境中重建每个变体。**它校验归档、标记、descriptor 与校验和。Linux 包检查针对构建目录树运行；`sandbox-consistency` 在 Linux 与 Windows 上于全新 mcpp home 中验证已发布的默认包。`backend-payloads.yml` 构建各 Windows Vulkan/D3D12 原生栈，并校验其标记与所需归档。
+- **不发布预编译二进制。** 每个发布产物都是源码归档；使用方需自行编译 Lume。
+- **macOS 需要自带原生目录树。** 不内嵌也不发布 macOS payload；macOS arm64 OpenGL/CGL 在 CI 中构建和测试，但使用方必须自行构建原生目录树并设置 `LUME_INSTALL_DIR`；不要复用 Linux 或 Windows payload。
+- **Linux Vulkan 不可用。** 当前锁定的 Tgfx 版本没有 X11 `VulkanWindow`；`thirdparty/CMakeLists.txt` 会在非 Apple Unix 上拒绝 `LUME_BACKEND=vulkan`。
+- **Windows Vulkan/D3D12 运行时未经 CI 测试。** CD 会构建并校验其原生 payload，再发布变体归档，但运行时冒烟测试仅在本地进行。OpenGL 是经 CI 运行时验证的默认后端。
+- **重建原生栈需要子模块。** 归档内嵌 OpenGL payload 与 Taitank 源码，但不含其他子模块源码；重建原生栈需要一个包含子模块的 git 检出，以及首次使用时联网获取的 Tgfx-DEPS payload（每个后端都需要 FreeType；非 OpenGL 后端还需要着色器 payload）。
+- **归档不是最小化的使用方分发包。** 它是已提交的 `HEAD` 加上 payload 与 Taitank，因此包含 `.github/`、`docs/`、`scripts/` 和 `tests/`。
+- **发布自动化不会在干净的使用方环境中重建每个变体。** 它校验归档、标记、descriptor 与校验和。Linux 包检查针对构建目录树运行；`sandbox-consistency` 在 Linux 与 Windows 上于全新 mcpp home 中验证已发布的默认包。`backend-payloads.yml` 构建各 Windows Vulkan/D3D12 原生栈，并校验其标记与所需归档。
 
 ## 发布清单
 

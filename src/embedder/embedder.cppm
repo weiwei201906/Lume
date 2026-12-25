@@ -1,12 +1,73 @@
 // Native window and Tgfx surface. This is the embedder layer: it owns the
-// platform window, the GPU device/context, and presentation. The rest of Lume
-// sees only this small interface.
+// platform window, the GPU device/context, and frame replay/submit. The rest
+// of Lume sees only this small interface.
 export module lume.embedder;
 
 import std;
 import lume.core;
 
 export namespace lume {
+
+// Why a backend frame operation failed. Replay and submit are the fallible
+// steps between recording a frame and handing its GPU work to the device;
+// codes stay coarse so backends can map native errors without leaking them
+// through the framework interface.
+enum class BackendErrorCode : std::uint8_t {
+  kOk = 0,
+  // The window, surface, GPU context, or frame state was not usable.
+  kNotReady,
+  // The frame could not be begun or replay produced no GPU work to submit.
+  kReplayFailed,
+  // The backend rejected or failed to submit the replayed frame.
+  kSubmitFailed,
+};
+
+// Outcome of a backend frame operation. A default-constructed status is
+// success. A failure carries a coarse code and a human-readable message
+// suitable for logs and the engine's kError event.
+struct BackendStatus {
+  BackendErrorCode error = BackendErrorCode::kOk;
+  std::string message;
+
+  [[nodiscard]] auto Ok() const noexcept -> bool {
+    return error == BackendErrorCode::kOk;
+  }
+
+  [[nodiscard]] auto ErrorCode() const noexcept -> BackendErrorCode {
+    return error;
+  }
+
+  [[nodiscard]] auto Message() const noexcept -> std::string_view {
+    return message;
+  }
+
+  [[nodiscard]] explicit operator bool() const noexcept {
+    return Ok();
+  }
+
+  [[nodiscard]] static auto Success() -> BackendStatus {
+    return {};
+  }
+
+  [[nodiscard]] static auto Failure(BackendErrorCode code, std::string text) -> BackendStatus {
+    return BackendStatus{code, std::move(text)};
+  }
+};
+
+[[nodiscard]] constexpr auto BackendErrorCodeName(BackendErrorCode code) noexcept
+    -> std::string_view {
+  switch (code) {
+    case BackendErrorCode::kOk:
+      return "ok";
+    case BackendErrorCode::kNotReady:
+      return "not_ready";
+    case BackendErrorCode::kReplayFailed:
+      return "replay_failed";
+    case BackendErrorCode::kSubmitFailed:
+      return "submit_failed";
+  }
+  return "unknown";
+}
 
 class NativeWindow {
  public:
@@ -37,7 +98,17 @@ class NativeWindow {
   void Save();
   void Restore();
   void ClipRect(const Rect& rect);
-  void EndFrame();
+  // Restores the canvas scale, flushes the recorded drawing and submits it to
+  // the GPU. Returns success once that GPU work has been submitted, or a
+  // failure when the frame was not begun, the window/context is not ready,
+  // replay produced no GPU work, or the backend rejected the submit.
+  //
+  // This is a replay/submit barrier, not a display or vsync fence: success
+  // means the backend accepted the frame, not that it reached the screen. A
+  // failed status must be treated as fatal by the caller (RenderThread fails
+  // the engine and Application returns nonzero rather than reporting the
+  // frame as completed).
+  [[nodiscard]] auto EndFrame() -> BackendStatus;
 
   // Physical client area in device pixels (the render target size).
   [[nodiscard]] auto Width() const noexcept -> int;

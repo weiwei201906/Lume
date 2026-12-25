@@ -22,16 +22,6 @@ module;
 #include <windowsx.h>
 #endif
 
-#if defined(LUME_BACKEND_VULKAN)
-#include "tgfx/gpu/vulkan/VulkanDevice.h"
-#include "tgfx/gpu/vulkan/VulkanWindow.h"
-#elifdef LUME_BACKEND_D3D12
-#include "tgfx/gpu/d3d12/D3D12Device.h"
-#include "tgfx/gpu/d3d12/D3D12Window.h"
-#else
-#include "tgfx/gpu/opengl/wgl/WGLWindow.h"
-#endif
-
 module lume.embedder;
 
 #include "platform.h"
@@ -253,22 +243,8 @@ class Win32Window final : public PlatformWindow {
     task();
   }
 
-  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
-#if defined(LUME_BACKEND_VULKAN)
-    vulkan_device_ = tgfx::VulkanDevice::Make();
-    if (vulkan_device_ == nullptr) {
-      return nullptr;
-    }
-    return tgfx::VulkanWindow::MakeFrom(hwnd_, vulkan_device_);
-#elifdef LUME_BACKEND_D3D12
-    d3d12_device_ = tgfx::D3D12Device::Make();
-    if (d3d12_device_ == nullptr) {
-      return nullptr;
-    }
-    return tgfx::D3D12Window::MakeForHwnd(hwnd_, d3d12_device_);
-#else
-    return tgfx::WGLWindow::MakeFrom(hwnd_);
-#endif
+  [[nodiscard]] auto NativeSurface() const -> PlatformNativeSurface override {
+    return {NativeSurfaceKind::Win32Hwnd, hwnd_};
   }
 
   [[nodiscard]] auto Width() const -> int override {
@@ -575,11 +551,6 @@ class Win32Window final : public PlatformWindow {
   bool closed_ = false;
   std::vector<RawPointerEvent>* events_ = nullptr;
   std::vector<RawKeyEvent>* keys_ = nullptr;
-#if defined(LUME_BACKEND_VULKAN)
-  std::shared_ptr<tgfx::VulkanDevice> vulkan_device_;
-#elifdef LUME_BACKEND_D3D12
-  std::shared_ptr<tgfx::D3D12Device> d3d12_device_;
-#endif
 };
 
 }  // namespace

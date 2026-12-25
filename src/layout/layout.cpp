@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 #include "taitank.h"
@@ -83,6 +84,7 @@ struct LayoutNode::Impl {
   std::vector<Impl*> children;
   MeasureFunction measure;
   bool measure_enabled = false;
+  LayoutNode::LayoutStats stats;
 
   static auto MeasureTrampoline(taitank::TaitankNodeRef node, float width,
                                 taitank::MeasureMode width_mode, float height,
@@ -101,9 +103,172 @@ struct LayoutNode::Impl {
   }
 };
 
+namespace {
+
+// Lume's Taitank node. TaitankNode::Layout() ends with ConvertLayoutResult(),
+// which walks every node in the tree and rounds its layout result to the pixel
+// grid even when nothing below it changed. That single trailing pass is what
+// keeps a leaf-dirty layout O(total nodes). Taitank's public members and
+// protected LayoutImpl/ConvertLayoutResult hooks let a derived node run the
+// same incremental LayoutImpl (with Taitank's own cache short-circuiting clean
+// siblings) followed by a selective conversion that only visits subtrees the
+// pass touched. All Taitank entry points accept the base pointer, and
+// NodeFree() deletes through TaitankNode's virtual destructor.
+class LumeTaitankNode final : public taitank::TaitankNode {
+ public:
+  LumeTaitankNode() = default;
+
+  // Mirrors TaitankNode::Layout() (constraint bootstrap, LayoutImpl, root
+  // position, pixel conversion) with the selective conversion pass.
+  void LayoutIncremental(float parent_width, float parent_height,
+                         LayoutNode::LayoutStats* stats) {
+    if (isUndefined(style_.flex_basis_) &&
+        !isUndefined(style_.dim_[taitank::kAxisDim[style_.flex_direction_]])) {
+      style_.flex_basis_ = style_.dim_[taitank::kAxisDim[style_.flex_direction_]];
+    }
+
+    bool style_width_reset = false;
+    if (isUndefined(style_.dim_[taitank::DIMENSION_WIDTH]) && isDefined(parent_width)) {
+      const float container_width = parent_width - GetMargin(taitank::FLEX_DIRECTION_ROW);
+      style_.SetDimension(taitank::DIMENSION_WIDTH,
+                          container_width > 0.0F ? container_width : 0.0F);
+      style_width_reset = true;
+    }
+
+    bool style_height_reset = false;
+    if (isUndefined(style_.dim_[taitank::DIMENSION_HEIGHT]) && isDefined(parent_height)) {
+      const float container_height = parent_height - GetMargin(taitank::FLEX_DIRECTION_COLUMN);
+      style_.SetDimension(taitank::DIMENSION_HEIGHT,
+                          container_height > 0.0F ? container_height : 0.0F);
+      style_height_reset = true;
+    }
+
+    LayoutImpl(parent_width, parent_height, taitank::DIRECTION_LTR, taitank::LAYOUT_ACTION_LAYOUT,
+               nullptr);
+
+    if (style_width_reset) {
+      style_.SetDimension(taitank::DIMENSION_WIDTH, VALUE_UNDEFINED);
+    }
+    if (style_height_reset) {
+      style_.SetDimension(taitank::DIMENSION_HEIGHT, VALUE_UNDEFINED);
+    }
+
+    const taitank::FlexDirection main_axis = ResolveMainAxis();
+    const taitank::FlexDirection cross_axis = ResolveCrossAxis();
+    SetLayoutStartPosition(main_axis, GetStartMargin(main_axis), true);
+    SetLayoutEndPosition(main_axis, GetEndMargin(main_axis), true);
+    SetLayoutStartPosition(cross_axis, GetStartMargin(cross_axis), true);
+    SetLayoutEndPosition(cross_axis, GetEndMargin(cross_axis), true);
+
+    // Taitank's default config uses scale factor 1.0; Lume never changes it.
+    ConvertIncremental(0.0F, 0.0F, GetConfig()->GetScaleFactor(), stats);
+  }
+
+ private:
+  // Last pixel-grid conversion applied to this node. Taitank keeps the raw
+  // pre-conversion values in layout_result_ only until conversion overwrites
+  // them; storing the converted result lets the next pass tell an untouched
+  // clean node from a reflowed one.
+  struct Converted {
+    float left = 0.0F;
+    float top = 0.0F;
+    float width = 0.0F;
+    float height = 0.0F;
+    float abs_left = 0.0F;
+    float abs_top = 0.0F;
+    bool valid = false;
+  };
+
+  static auto SameRoundingOrigin(float lhs, float rhs) -> bool {
+    // Taitank rounds absolute pixel edges. Moving an origin by a whole number
+    // of pixels leaves every rounded edge unchanged, so a clean subtree that
+    // only shifted by an integral amount keeps its previous conversion.
+    const float delta = lhs - rhs;
+    return std::fabs(delta - std::round(delta)) < 1.0e-3F;
+  }
+
+  // Equivalent to TaitankNode::ConvertLayoutResult(), but visits children only
+  // when this node was recomputed, its converted geometry changed, or its
+  // pixel origin moved. Everything else keeps its previously converted values.
+  void ConvertIncremental(float abs_left, float abs_top, float scale,
+                          LayoutNode::LayoutStats* stats) {
+    ++stats->converted;
+    const bool recomputed = has_new_layout_;
+    has_new_layout_ = false;
+    if (recomputed) {
+      ++stats->recomputed;
+    }
+
+    const float left = layout_result_.position[taitank::CSS_LEFT];
+    const float top = layout_result_.position[taitank::CSS_TOP];
+    const float width = layout_result_.dim[taitank::DIMENSION_WIDTH];
+    const float height = layout_result_.dim[taitank::DIMENSION_HEIGHT];
+
+    const float raw_abs_left = abs_left + left;
+    const float raw_abs_top = abs_top + top;
+    const bool is_text = style_.node_type_ == taitank::NODETYPE_TEXT;
+
+    const float rounded_left =
+        taitank::RoundValueToPixelGrid(left, scale, false, is_text);
+    const float rounded_top =
+        taitank::RoundValueToPixelGrid(top, scale, false, is_text);
+    const bool fractional_width = !taitank::FloatIsEqual(fmodf(width * scale, 1.0), 0.0) &&
+                                  !taitank::FloatIsEqual(fmodf(width * scale, 1.0), 1.0);
+    const bool fractional_height = !taitank::FloatIsEqual(fmodf(height * scale, 1.0), 0.0) &&
+                                   !taitank::FloatIsEqual(fmodf(height * scale, 1.0), 1.0);
+    const float abs_right = raw_abs_left + width;
+    const float abs_bottom = raw_abs_top + height;
+    const float rounded_width =
+        taitank::RoundValueToPixelGrid(abs_right, scale, (is_text && fractional_width),
+                                       (is_text && !fractional_width)) -
+        taitank::RoundValueToPixelGrid(raw_abs_left, scale, false, is_text);
+    const float rounded_height =
+        taitank::RoundValueToPixelGrid(abs_bottom, scale, (is_text && fractional_height),
+                                       (is_text && !fractional_height)) -
+        taitank::RoundValueToPixelGrid(raw_abs_top, scale, false, is_text);
+
+    const bool was_valid = converted_.valid;
+    const bool geometry_changed =
+        !was_valid || converted_.left != rounded_left || converted_.top != rounded_top ||
+        converted_.width != rounded_width || converted_.height != rounded_height;
+    const bool origin_moved =
+        was_valid && (!SameRoundingOrigin(raw_abs_left, converted_.abs_left) ||
+                      !SameRoundingOrigin(raw_abs_top, converted_.abs_top));
+
+    layout_result_.position[taitank::CSS_LEFT] = rounded_left;
+    layout_result_.position[taitank::CSS_TOP] = rounded_top;
+    layout_result_.dim[taitank::DIMENSION_WIDTH] = rounded_width;
+    layout_result_.dim[taitank::DIMENSION_HEIGHT] = rounded_height;
+    converted_.left = rounded_left;
+    converted_.top = rounded_top;
+    converted_.width = rounded_width;
+    converted_.height = rounded_height;
+    converted_.abs_left = raw_abs_left;
+    converted_.abs_top = raw_abs_top;
+    converted_.valid = true;
+
+    // A recomputed node had its children's raw positions/dimensions rewritten
+    // by Taitank's alignment pass, so they must be converted even when this
+    // node's own rounded geometry happens to be unchanged. A clean, unmoved
+    // subtree was not touched at all and is skipped as one unit.
+    if (!recomputed && !geometry_changed && !origin_moved) {
+      ++stats->skipped_subtrees;
+      return;
+    }
+    for (taitank::TaitankNodeRef child : children_) {
+      static_cast<LumeTaitankNode*>(child)->ConvertIncremental(raw_abs_left, raw_abs_top, scale,
+                                                               stats);
+    }
+  }
+
+  Converted converted_;
+};
+
+}  // namespace
+
 LayoutNode::LayoutNode() : impl_(std::make_unique<Impl>()) {
   impl_->owner = this;
-  impl_->node = taitank::NodeCreate();
+  impl_->node = new LumeTaitankNode();
   // LayoutNode is non-movable, so the context pointer remains valid.
   taitank::SetContext(impl_->node, impl_.get());
 }
@@ -213,6 +378,11 @@ void LayoutNode::SetTextNode() {
   taitank::SetNodeType(impl_->node, taitank::NODETYPE_TEXT);
 }
 
+void LayoutNode::SetOverflow(Overflow overflow) {
+  taitank::SetOverflow(impl_->node, overflow == Overflow::kScroll ? taitank::OVERFLOW_SCROLL
+                                                                  : taitank::OVERFLOW_VISIBLE);
+}
+
 void LayoutNode::SetMeasureFunction(MeasureFunction measure) {
   // Taitank refuses the call when this node already has children. Only record
   // the callback and the measure flag when Taitank accepted it, so the
@@ -311,7 +481,12 @@ auto LayoutNode::ChildCount() const noexcept -> std::size_t {
 }
 
 void LayoutNode::Layout(float width, float height) {
-  taitank::DoLayout(impl_->node, width, height);
+  impl_->stats = {};
+  static_cast<LumeTaitankNode*>(impl_->node)->LayoutIncremental(width, height, &impl_->stats);
+}
+
+auto LayoutNode::LastLayoutStats() const noexcept -> const LayoutStats& {
+  return impl_->stats;
 }
 
 auto LayoutNode::Left() const noexcept -> float {

@@ -46,20 +46,25 @@ class CounterState : public lume::State<Counter> {
 
 class Counter : public lume::StatefulWidget {
  public:
+  // RTTI-free reconciliation identity; see Widget::TypeId().
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<Counter>();
+  }
+
   void Increment(int delta = 1) {
-    if (auto* state = dynamic_cast<CounterState*>(StateObject()); state != nullptr) {
+    if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
       state->Increment(delta);
     }
   }
 
   void SetValue(int value) {
-    if (auto* state = dynamic_cast<CounterState*>(StateObject()); state != nullptr) {
+    if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
       state->SetValue(value);
     }
   }
 
   auto Value() -> int {
-    if (auto* state = dynamic_cast<CounterState*>(StateObject()); state != nullptr) {
+    if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
       return state->value;
     }
     return -1;
@@ -227,7 +232,7 @@ LUME_TEST(set_state_coalesces_and_rebuilds) {
   // in place instead of being unmounted and replaced.
   LUME_CHECK(root->BuiltChild() == first_child);
   LUME_CHECK_EQ(tree.PendingBuilds(), std::size_t{0});
-  auto text = std::dynamic_pointer_cast<lume::Text>(root->BuiltChild());
+  auto text = lume::test::Cast<lume::Text>(root->BuiltChild());
   LUME_CHECK(text != nullptr);
   if (text != nullptr) {
     LUME_CHECK_EQ(text->Value(), std::string{"6"});
@@ -295,11 +300,30 @@ LUME_TEST(build_marks_paint_dirty_and_forces_a_frame) {
 LUME_TEST(invalid_build_outputs_are_rejected) {
   auto tree = lume::WidgetTree();
   auto root = std::make_shared<SelfReturningCounter>();
-  tree.Mount(root);
+  // Returning the owning StatefulWidget from its own State::Build() is an
+  // invalid child. Debug builds surface the programming error as a throw;
+  // release builds fail closed by latching it and dropping the child.
+  bool threw = false;
+  try {
+    tree.Mount(root);
+  } catch (const std::invalid_argument& error) {
+    threw = true;
+    LUME_CHECK(std::string_view{error.what()}.contains("self=1"));
+  }
+  LUME_CHECK_EQ(threw, lume::WidgetTree::BuildErrorsPropagate());
   LUME_CHECK(root->BuiltChild() == nullptr);
-  LUME_CHECK_EQ(tree.Build(), std::size_t{0});
-  LUME_CHECK(root->BuiltChild() == nullptr);
+  if (!threw) {
+    // Release: the invalid self-child is counted and dropped, and the build
+    // pass completes normally (an invalid-child diagnostic is not a latched
+    // build error; duplicate keys are the throwing boundary).
+    LUME_CHECK(!tree.BuildFailed());
+    LUME_CHECK(tree.BuildError().empty());
+    LUME_CHECK_EQ(tree.BuildErrors(), std::size_t{0});
+    LUME_CHECK_EQ(tree.Build(), std::size_t{0});
+    LUME_CHECK_EQ(tree.BuildErrors(), std::size_t{0});
+  }
   tree.Unmount();
+  LUME_CHECK(!tree.BuildFailed());
 }
 
 LUME_TEST(parent_retains_cached_child_state) {
@@ -333,13 +357,13 @@ LUME_TEST(parent_retains_cached_child_state) {
   class Panel : public lume::StatefulWidget {
    public:
     void Rebuild() {
-      if (auto* state = dynamic_cast<PanelState*>(StateObject()); state != nullptr) {
+      if (auto* state = static_cast<PanelState*>(StateObject()); state != nullptr) {
         state->Rebuild();
       }
     }
 
     auto Child() -> std::shared_ptr<Counter> {
-      if (auto* state = dynamic_cast<PanelState*>(StateObject()); state != nullptr) {
+      if (auto* state = static_cast<PanelState*>(StateObject()); state != nullptr) {
         return state->BuildChild();
       }
       return nullptr;
@@ -468,7 +492,7 @@ LUME_TEST(build_pass_is_capped_and_popped_builds_can_be_requeued) {
   LUME_CHECK_EQ(tree.Build(), std::size_t{2});
   LUME_CHECK_EQ(tree.PendingBuilds(), std::size_t{0});
   LUME_CHECK_EQ(static_cast<std::size_t>(counters.build - builds_at_mount), kWidgets + 1);
-  auto text = std::dynamic_pointer_cast<lume::Text>(widgets.front()->BuiltChild());
+  auto text = lume::test::Cast<lume::Text>(widgets.front()->BuiltChild());
   LUME_CHECK(text != nullptr);
   if (text != nullptr) {
     LUME_CHECK_EQ(text->Value(), std::string{"2"});
@@ -512,7 +536,7 @@ LUME_TEST(queued_state_cleans_up_on_detach_and_reattach) {
   first->Increment(7);
   LUME_CHECK_EQ(tree.PendingBuilds(), std::size_t{1});
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
-  auto text = std::dynamic_pointer_cast<lume::Text>(first->BuiltChild());
+  auto text = lume::test::Cast<lume::Text>(first->BuiltChild());
   LUME_CHECK(text != nullptr);
   if (text != nullptr) {
     LUME_CHECK_EQ(text->Value(), std::string{"7"});
@@ -541,7 +565,7 @@ LUME_TEST(queued_state_cleans_up_on_unmount) {
   root->Increment(5);
   LUME_CHECK_EQ(tree.PendingBuilds(), std::size_t{1});
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
-  auto text = std::dynamic_pointer_cast<lume::Text>(root->BuiltChild());
+  auto text = lume::test::Cast<lume::Text>(root->BuiltChild());
   LUME_CHECK(text != nullptr);
   if (text != nullptr) {
     LUME_CHECK_EQ(text->Value(), std::string{"5"});

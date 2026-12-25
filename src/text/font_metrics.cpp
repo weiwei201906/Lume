@@ -272,6 +272,7 @@ struct FontMetrics::Impl {
   std::size_t cache_bytes = 0;
   std::size_t cache_hits = 0;
   std::size_t cache_misses = 0;
+  std::uint64_t generation = 0;
 
   ~Impl() {
     for (auto& pair : faces) {
@@ -461,6 +462,7 @@ auto FontMetrics::Load(std::string_view path) -> bool {
       if (entry != nullptr && !entry->failed && entry->face != nullptr) {
         impl_->default_entry = entry;
         impl_->default_path.assign(candidate);
+        ++impl_->generation;
         return true;
       }
     }
@@ -476,6 +478,7 @@ auto FontMetrics::Load(std::string_view path) -> bool {
   }
   impl_->default_entry = entry;
   impl_->default_path.assign(path);
+  ++impl_->generation;
   return true;
 }
 
@@ -529,6 +532,10 @@ auto FontMetrics::CacheHits() const noexcept -> std::size_t {
 
 auto FontMetrics::CacheMisses() const noexcept -> std::size_t {
   return impl_ == nullptr ? 0 : impl_->cache_misses;
+}
+
+auto FontMetrics::Generation() const noexcept -> std::uint64_t {
+  return impl_ == nullptr ? 0 : impl_->generation;
 }
 
 }  // namespace lume

@@ -36,6 +36,7 @@ import lume.config;
 import lume.core;
 
 #include "platform.h"
+#include "tgfx_bridge.h"
 
 namespace lume {
 namespace {
@@ -91,8 +92,8 @@ class TestPlatformWindowAdapter final : public detail::PlatformWindow {
     }
   }
 
-  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
-    return nullptr;
+  [[nodiscard]] auto NativeSurface() const -> detail::PlatformNativeSurface override {
+    return window_ == nullptr ? detail::PlatformNativeSurface{} : window_->NativeSurface();
   }
 
   void RunOnWindowThread(const std::function<void()>& task) override {
@@ -101,6 +102,28 @@ class TestPlatformWindowAdapter final : public detail::PlatformWindow {
     } else {
       task();
     }
+  }
+
+  // Headless frame replay: forward the fake backend hooks so NativeWindow can
+  // replay frames and inject begin/submit failures without a GPU.
+  // Not overrides: PlatformWindow has no test hooks; NativeWindow reaches these
+  // through the concrete adapter pointer in Impl.
+  [[nodiscard]] auto SupportsFrameReplay() const -> bool {
+    return window_ != nullptr && window_->SupportsFrameReplay();
+  }
+
+  auto BeginFrame() -> detail::TestFrameResult {
+    if (window_ == nullptr) {
+      return detail::TestFrameResult{false, "fake platform window is missing"};
+    }
+    return window_->BeginFrame();
+  }
+
+  auto EndFrame() -> detail::TestFrameResult {
+    if (window_ == nullptr) {
+      return detail::TestFrameResult{false, "fake platform window is missing"};
+    }
+    return window_->EndFrame();
   }
 
   [[nodiscard]] auto Width() const -> int override {
@@ -142,11 +165,20 @@ struct NativeWindow::Impl {
   tgfx::Paint paint;
   int surface_width = 0;
   int surface_height = 0;
+  // Non-null only when the platform window is the private test adapter. The
+  // test backend owns frame replay when SupportsFrameReplay() is true; real
+  // adapters always go through the Tgfx surface below.
+  TestPlatformWindowAdapter* test_platform = nullptr;
   // Canvas scale state for the current frame. BeginFrame saves the canvas and
   // applies DpiScale() so logical DIP paint commands rasterize at physical
   // resolution; EndFrame restores to the save count captured before that save.
   int frame_save_count = 0;
   bool frame_scaled = false;
+  // True between a successful BeginFrame and EndFrame. EndFrame uses it to
+  // distinguish a backend failure from a call with no frame to submit.
+  bool frame_active = false;
+  // True while the active frame is replayed by the headless test backend.
+  bool fake_frame = false;
 
   // Release steps used by detail::CloseNativeWindowInOrder. Each step is
   // idempotent so Close() can run on a failed or already closed window.
@@ -188,6 +220,11 @@ struct NativeWindow::Impl {
   // Closes the platform window only after every Tgfx object that references
   // its native handle has been released.
   void CloseResources() {
+    frame_active = false;
+    fake_frame = false;
+    frame_scaled = false;
+    test_platform = nullptr;
+
     struct PlatformCloser {
       Impl* self = nullptr;
 
@@ -222,6 +259,7 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
     auto test_window = test_factory();
     test_render_ready = test_window != nullptr && test_window->IsRenderReady();
     impl_->platform = std::make_unique<TestPlatformWindowAdapter>(std::move(test_window));
+    impl_->test_platform = static_cast<TestPlatformWindowAdapter*>(impl_->platform.get());
   } else {
     impl_->platform = detail::CreatePlatformWindow();
   }
@@ -242,7 +280,7 @@ auto NativeWindow::Create(int width, int height, std::string_view title, std::st
     return true;
   }
 
-  impl_->tgfx_window = impl_->platform->CreateTgfxWindow();
+  impl_->tgfx_window = detail::CreateTgfxWindow(*impl_->platform);
   if (impl_->tgfx_window == nullptr) {
     LOG(ERROR) << "tgfx could not create a window for the native handle";
     Close();
@@ -326,6 +364,24 @@ auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
   if (impl_ == nullptr || impl_->platform == nullptr) {
     return false;
   }
+  // A new BeginFrame abandons any previous frame state; only EndFrame completes
+  // a frame.
+  impl_->frame_active = false;
+  impl_->fake_frame = false;
+  if (impl_->test_platform != nullptr && impl_->test_platform->SupportsFrameReplay()) {
+    // Headless test backend: no Tgfx surface is created; the fake owns the
+    // frame lifecycle and Draw* calls remain no-ops (the canvas is null).
+    const detail::TestFrameResult result = impl_->test_platform->BeginFrame();
+    if (!result.ok) {
+      if (!result.message.empty()) {
+        LOG(ERROR) << "fake backend could not begin frame: " << result.message;
+      }
+      return false;
+    }
+    impl_->frame_active = true;
+    impl_->fake_frame = true;
+    return true;
+  }
   const int width = Width();
   const int height = Height();
   if (impl_->surface == nullptr || width != impl_->surface_width ||
@@ -368,6 +424,7 @@ auto NativeWindow::BeginFrame(const Color& clear_color) -> bool {
     impl_->canvas->scale(scale, scale);
     impl_->frame_scaled = true;
   }
+  impl_->frame_active = true;
   return true;
 }
 
@@ -438,20 +495,55 @@ void NativeWindow::ClipRect(const Rect& rect) {
   }
 }
 
-void NativeWindow::EndFrame() {
-  if (impl_ == nullptr || impl_->context == nullptr) {
-    return;
+auto NativeWindow::EndFrame() -> BackendStatus {
+  if (impl_ == nullptr) {
+    return BackendStatus::Failure(BackendErrorCode::kNotReady,
+                                  "EndFrame called on an uninitialized native window");
+  }
+  if (!impl_->frame_active) {
+    return BackendStatus::Failure(BackendErrorCode::kNotReady,
+                                  "EndFrame called without a successfully begun frame");
+  }
+  impl_->frame_active = false;
+  if (impl_->fake_frame) {
+    impl_->fake_frame = false;
+    if (impl_->test_platform == nullptr) {
+      return BackendStatus::Failure(BackendErrorCode::kNotReady,
+                                    "fake backend disappeared before EndFrame");
+    }
+    const detail::TestFrameResult result = impl_->test_platform->EndFrame();
+    if (!result.ok) {
+      return BackendStatus::Failure(BackendErrorCode::kSubmitFailed,
+                                    result.message.empty()
+                                        ? std::string{"fake backend rejected the frame submit"}
+                                        : result.message);
+    }
+    return BackendStatus::Success();
   }
   if (impl_->canvas != nullptr && impl_->frame_scaled) {
     impl_->canvas->restoreToCount(impl_->frame_save_count);
     impl_->frame_scaled = false;
   }
-  auto recording = impl_->context->flush();
-  if (recording != nullptr) {
-    impl_->context->submit(std::move(recording));
+  if (impl_->context == nullptr) {
+    return BackendStatus::Failure(BackendErrorCode::kNotReady,
+                                  "no GPU context is locked for the frame");
   }
+  auto recording = impl_->context->flush();
+  if (recording == nullptr) {
+    // A begun frame always clears the surface, so an empty flush means replay
+    // produced no GPU work: fail closed instead of reporting a submitted frame.
+    return BackendStatus::Failure(BackendErrorCode::kReplayFailed,
+                                  "frame replay produced no GPU recording to submit");
+  }
+  impl_->context->submit(std::move(recording));
+  // Tgfx::Context::submit() returns void and exposes no submit error, so the
+  // native backend can only verify the frame existed and produced a recording
+  // here. A backend that observes a native submit failure reports it through
+  // this same BackendStatus.
+  //
   // Keep the surface and canvas; BeginFrame reuses them until the window size
   // changes. The canvas is cleared at the start of every frame.
+  return BackendStatus::Success();
 }
 
 auto NativeWindow::Width() const noexcept -> int {

@@ -120,6 +120,16 @@ resumes are unchanged; for those states, `Resume` from outside any `RunReady` is
 `CoroutineScheduler::Current()`, `Timing()`, and `Lifetime()` expose the running
 scheduler, current timing, and liveness token.
 
+**Wait registration also fails closed in every build.** `NextFrame()`/`Sleep()`/an
+external waiter register a `SchedulerNode` through `AddFrameWaiter`, `AddTimer`, or
+`AddExternalWaiter`; each accepts only a non-null handle whose node is in
+`WaitState::kNone`. A null handle or a node already queued or parked in any list
+is refused and counted in **`CoroutineScheduler::WaiterViolations()`** without
+touching any list, the node's state, or its registration fields. The original
+registration then still wakes through its normal path; valid registrations never
+increment the counter. This contract holds in release builds as well as debug,
+and is separate from `ResumeViolations()`.
+
 ## Awaiters
 
 | Awaiter | Contract |

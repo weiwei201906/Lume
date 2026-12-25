@@ -135,21 +135,48 @@ void TextField::UpdateFrom(const Widget& next) {
   Widget::UpdateFrom(source);
   SetPlaceholder(source.placeholder_);
   SetFontSize(source.font_size_);
-  SetOnChanged(source.on_changed_);
-  SetOnSubmit(source.on_submit_);
+  // Callbacks are deliberately not copied here: a callback set on the fresh
+  // shell may capture that shell's `this`, which dies with the build. OnUpdate()
+  // adopts declarative Build() callbacks; imperative ones stay with the
+  // retained field.
   if (source.configured_text_ != configured_text_) {
     configured_text_ = source.configured_text_;
     SetText(source.configured_text_);
   }
 }
 
+void TextField::OnUpdate(const Widget& next) {
+  const auto& source = static_cast<const TextField&>(next);
+  Widget::OnUpdate(source);
+  if (source.on_changed_configured_) {
+    on_changed_ = source.on_changed_;
+    on_changed_configured_ = true;
+  } else if (on_changed_configured_) {
+    on_changed_ = nullptr;
+    on_changed_configured_ = false;
+  }
+  if (source.on_submit_configured_) {
+    on_submit_ = source.on_submit_;
+    on_submit_configured_ = true;
+  } else if (on_submit_configured_) {
+    on_submit_ = nullptr;
+    on_submit_configured_ = false;
+  }
+}
+
+auto TextField::TypeId() const noexcept -> const void* {
+  return TypeTag<TextField>();
+}
+
 auto TextField::SetOnChanged(std::function<void(std::string_view)> callback) -> TextField& {
   on_changed_ = std::move(callback);
+  on_changed_configured_ = false;
   return *this;
 }
 
 auto TextField::SetOnSubmit(std::function<void(std::string_view)> callback) -> TextField& {
   on_submit_ = std::move(callback);
+  on_submit_configured_ = false;
   return *this;
 }
 
@@ -655,10 +682,14 @@ auto TextField::Build(Widget::Options options) -> std::shared_ptr<TextField> {
     widget->SetText(*options.text);
   }
   if (options.on_changed.has_value()) {
-    widget->SetOnChanged(*options.on_changed);
+    // Declarative configuration from Build(): OnUpdate() may refresh it when
+    // the field is rebuilt, and a rebuild that omits it clears it.
+    widget->on_changed_ = *options.on_changed;
+    widget->on_changed_configured_ = true;
   }
   if (options.on_submit.has_value()) {
-    widget->SetOnSubmit(*options.on_submit);
+    widget->on_submit_ = *options.on_submit;
+    widget->on_submit_configured_ = true;
   }
   for (const auto& child : options.children) {
     widget->AddChild(child);

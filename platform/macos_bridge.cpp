@@ -9,8 +9,6 @@ module;
 #include <functional>
 #include <memory>
 
-#include "tgfx/gpu/Window.h"
-
 module lume.embedder;
 
 #include "platform.h"

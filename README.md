@@ -32,15 +32,15 @@ is [v0.2.1](docs/release-notes/v0.2.1.md)** (history: [CHANGELOG.md](CHANGELOG.m
 ## Status
 
 **v0.2.1** is functional on **Linux (EGL/X11)** and **Windows/MinGW (WGL)** with
-**61 tests** passing. **macOS is CI-tested** with OpenGL/CGL (headless build,
+**70 tests** passing. **macOS is CI-tested** with OpenGL/CGL (headless build,
 tests, benchmarks) but has no release payload; Metal remains experimental and
 is not built in CI.
 
 | Area | Implemented |
 | --- | --- |
-| **Framework** | Widgets, per-root `WidgetTree` (**per-tree ownership**, **keyed reconciliation**), state layer, Taitank layout, registry, gestures, coroutines |
-| **Layout, DPI, input** | **Incremental bounds** (`LayoutStats`), **logical-DIP** geometry and fonts, Windows per-monitor v2 scaling, hover, **per-pointer capture**, UTF-8 selection, **TextField scroll**, **Win32-only IME preedit**, pull-only `Semantics()` |
-| **Engine and embedder** | Two-thread pipeline, bounded channels, **single in-flight frame** with fail-closed timeout; Win32/X11/CGL Tgfx windows; FreeType metrics (Tgfx's pinned 2.14.3) |
+| **Framework** | Widgets, per-root `WidgetTree` (**per-tree ownership**, **keyed reconciliation**, RTTI-free `TypeId()`), state layer, **`ScrollView`**, Taitank layout, registry, gestures, coroutines |
+| **Layout, DPI, input** | **Incremental bounds** (`LayoutStats`), **selective pixel conversion**, **logical-DIP** geometry and fonts, Windows per-monitor v2 scaling, hover, **per-pointer capture**, UTF-8 selection, **TextField scroll**, **Win32-only IME preedit**, pull-only `Semantics()` |
+| **Engine and embedder** | Two-thread pipeline, bounded channels, **single in-flight frame** with fail-closed replay timeout, **`BackendStatus` replay errors**, platform/Tgfx bridge split, **per-Text metrics cache**; Win32/X11/CGL Tgfx windows; FreeType metrics (Tgfx's pinned 2.14.3) |
 
 **Known limitations**
 
@@ -50,10 +50,12 @@ is not built in CI.
   dispatch; IME preedit is **Win32-only** (no X11 XIM or macOS marked text).
 - **TextField:** single-line only; no Home/End, word motion, clipboard,
   undo/redo, double-click selection, bidi, or shaping.
-- **Platforms and layout:** Taitank still ends `DoLayout` with a full-tree
-  `ConvertLayoutResult`; macOS Retina scaling and Linux scale detection remain;
-  Windows Vulkan/D3D12 smoke tests stay local; offscreen render tests are
-  pending; `RenderThread::Wait()` is unbounded.
+- **Platforms and layout:** `ScrollView` is vertical and drag/programmatic only
+  (no mouse-wheel event yet); Taitank's own dirty-spine layout and alignment
+  passes remain third-party work, while Lume's bounds refresh and pixel
+  conversion skip clean subtrees; macOS Retina scaling and Linux scale
+  detection remain; Windows Vulkan/D3D12 smoke tests stay local; offscreen
+  render tests are pending; `RenderThread::Wait()` is unbounded.
 
 ## Architecture
 
@@ -270,7 +272,7 @@ config->window_title = "My App";
 config->window_width = 960;
 config->window_height = 600;
 config->target_fps = 120;
-config->present_timeout_ms = 5000;  // 0 = wait without a deadline
+config->replay_timeout_ms = 5000;  // replay/submit deadline; 0 = no deadline
 lume::Application app(config);
 return app.Run(root);
 ```
@@ -287,15 +289,17 @@ own their widget tree. `Application` owns a `WidgetTree` for the root passed to
 | `render_queue_capacity` | **64** | frames the UI-to-render command ring holds (2..2^20) |
 | `command_budget` | **16384** | per-frame render command limit (64..2^24) |
 | `event_queue_capacity` | **256** | control events in flight (16..2^20) |
-| `present_timeout_ms` | **5000** | presentation deadline; **0 = unlimited**, max **600000** |
+| `replay_timeout_ms` | **5000** | replay/submit deadline; **0 = unlimited**, max **600000** |
 | `font_path` | empty | default TTF/OTF; empty uses platform font candidates |
 
 `--help` and `--version` exit **0**; usage errors exit **2**; value-range checks
 still report `ConfigError` from `CreateConfig`. Window title and size (logical
 DIPs) are set on the returned `Config`. `Application::Run` returns nonzero for an
 invalid configuration, null root, re-entrant call, window-creation failure, fatal
-presentation timeout, or engine error; directly constructed `Config` values are
-checked with `lume::ValidateConfig`/`lume::ConfigError` before window creation.
+replay timeout, widget build error, or engine/backend error; directly constructed
+`Config` values are checked with `lume::ValidateConfig`/`lume::ConfigError` before
+window creation. `Application::LastError()` returns the first fatal diagnostic
+from the last `Run()`.
 
 ## Layout
 

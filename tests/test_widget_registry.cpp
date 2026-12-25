@@ -1,9 +1,16 @@
+#include "rtti_free_cast.h"
+
 import std;
 import lume;
 
 namespace {
 
-class RegisteredWidget : public lume::Widget {};
+class RegisteredWidget : public lume::Widget {
+ public:
+  [[nodiscard]] auto TypeId() const noexcept -> const void* override {
+    return TypeTag<RegisteredWidget>();
+  }
+};
 
 }  // namespace
 
@@ -33,7 +40,7 @@ auto main() -> int {
   registry.Register("Button", [] { return std::make_shared<RegisteredWidget>(); });
   lume::RegisterDefaultWidgets();
   auto overridden = registry.Create("Button");
-  if (std::dynamic_pointer_cast<RegisteredWidget>(overridden) == nullptr) {
+  if (lume::test::Cast<RegisteredWidget>(overridden) == nullptr) {
     return 1;
   }
 

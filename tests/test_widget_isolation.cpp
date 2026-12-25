@@ -55,7 +55,7 @@ class Counter : public lume::StatefulWidget {
 
  private:
   [[nodiscard]] auto StatePtr() -> CounterState* {
-    return dynamic_cast<CounterState*>(StateObject());
+    return static_cast<CounterState*>(StateObject());
   }
 
   auto CreateState() -> std::unique_ptr<lume::StateBase> override {
@@ -268,7 +268,7 @@ LUME_TEST(wrong_thread_tree_calls_are_counted_and_rejected) {
 
   // The owner thread can still complete the queued build normally.
   LUME_CHECK_EQ(tree.Build(), std::size_t{1});
-  auto text = std::dynamic_pointer_cast<lume::Text>(root->BuiltChild());
+  auto text = lume::test::Cast<lume::Text>(root->BuiltChild());
   LUME_CHECK(text != nullptr);
   if (text != nullptr) {
     LUME_CHECK_EQ(text->Value(), std::string{"1"});

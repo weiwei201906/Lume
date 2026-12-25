@@ -3,8 +3,6 @@
 #include <string_view>
 #include <vector>
 
-#include "tgfx/gpu/Window.h"
-
 module lume.embedder;
 
 #include "platform.h"
@@ -33,8 +31,8 @@ class UnsupportedWindow final : public PlatformWindow {
     return 1.0F;
   }
 
-  auto CreateTgfxWindow() -> std::shared_ptr<tgfx::Window> override {
-    return nullptr;
+  [[nodiscard]] auto NativeSurface() const -> PlatformNativeSurface override {
+    return {};
   }
 
   [[nodiscard]] auto Width() const -> int override {
