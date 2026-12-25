@@ -30,9 +30,15 @@ using lume::detail::TgfxBackend;
 constexpr std::array<TgfxBackend, 4> kBackends = {TgfxBackend::OpenGL, TgfxBackend::Vulkan,
                                                   TgfxBackend::D3D12, TgfxBackend::Metal};
 constexpr std::array<NativeSurfaceKind, 5> kKinds = {
-    NativeSurfaceKind::None,      NativeSurfaceKind::X11Window,       NativeSurfaceKind::Win32Hwnd,
+    NativeSurfaceKind::kNone,     NativeSurfaceKind::X11Window,       NativeSurfaceKind::Win32Hwnd,
     NativeSurfaceKind::MacOSView, NativeSurfaceKind::MacOSMetalLayer,
 };
+
+// A non-null, stable fake handle without an integer-to-pointer cast.
+auto TestHandle(std::size_t slot) -> void* {
+  static std::array<std::uint64_t, 4> storage{};
+  return &storage[slot];
+}
 
 auto ExpectedSupported(TgfxBackend backend, NativeSurfaceKind kind) -> bool {
   switch (backend) {
@@ -75,18 +81,18 @@ auto TestCompatibilityMatrix() -> bool {
   if (lume::detail::IsNativeSurfaceSupported(TgfxBackend::D3D12, NativeSurfaceKind::X11Window)) {
     return false;
   }
-  if (lume::detail::IsNativeSurfaceSupported(TgfxBackend::OpenGL, NativeSurfaceKind::None)) {
+  if (lume::detail::IsNativeSurfaceSupported(TgfxBackend::OpenGL, NativeSurfaceKind::kNone)) {
     return false;
   }
   return true;
 }
 
 auto TestCompiledBackendMatchesBuild() -> bool {
-#if defined(LUME_BACKEND_VULKAN)
+#ifdef LUME_BACKEND_VULKAN
   return lume::detail::CompiledTgfxBackend() == TgfxBackend::Vulkan;
-#elif defined(LUME_BACKEND_D3D12)
+#elifdef LUME_BACKEND_D3D12
   return lume::detail::CompiledTgfxBackend() == TgfxBackend::D3D12;
-#elif defined(LUME_BACKEND_METAL)
+#elifdef LUME_BACKEND_METAL
   return lume::detail::CompiledTgfxBackend() == TgfxBackend::Metal;
 #else
   return lume::detail::CompiledTgfxBackend() == TgfxBackend::OpenGL;
@@ -210,8 +216,7 @@ auto FakeBackendB(int surface_kind, void* surface_handle) -> std::shared_ptr<tgf
 // opaque native surface on the window thread.
 auto TestBackendVariesWithPlatformFixed() -> bool {
   BridgeFakeState state;
-  state.surface = {NativeSurfaceKind::Win32Hwnd,
-                   reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234))};
+  state.surface = {NativeSurfaceKind::Win32Hwnd, TestHandle(0)};
   for (const auto factory : {&FakeBackendA, &FakeBackendB}) {
     state.factory_calls = 0;
     state.factory_ran = false;
@@ -247,10 +252,8 @@ auto TestBackendVariesWithPlatformFixed() -> bool {
 // surface the platform reported.
 auto TestPlatformVariesWithBackendFixed() -> bool {
   const std::array<PlatformNativeSurface, 2> surfaces = {
-      PlatformNativeSurface{NativeSurfaceKind::X11Window,
-                            reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x20))},
-      PlatformNativeSurface{NativeSurfaceKind::MacOSView,
-                            reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x30))},
+      PlatformNativeSurface{NativeSurfaceKind::X11Window, TestHandle(1)},
+      PlatformNativeSurface{NativeSurfaceKind::MacOSView, TestHandle(2)},
   };
   for (const PlatformNativeSurface& surface : surfaces) {
     BridgeFakeState state;
@@ -280,8 +283,7 @@ auto TestRealBridgeRejectsMismatchedSurface() -> bool {
     for (const bool with_handle : {false, true}) {
       BridgeFakeState state;
       state.surface.kind = kind;
-      state.surface.handle =
-          with_handle ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1)) : nullptr;
+      state.surface.handle = with_handle ? TestHandle(3) : nullptr;
       const BridgeSeamGuard guard(&state, nullptr);
       lume::NativeWindow window;
       if (window.Create(320, 200, "Lume", "")) {

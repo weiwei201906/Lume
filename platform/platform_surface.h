@@ -11,7 +11,7 @@ namespace lume::detail {
 // against the backend it was compiled for; a mismatch fails closed in the
 // bridge instead of being cast to the wrong handle type.
 enum class NativeSurfaceKind : std::uint8_t {
-  None = 0,
+  kNone = 0,
   X11Window,        // Linux: X11 Window (XID) stored as uintptr_t in `handle`
   Win32Hwnd,        // Windows: HWND
   MacOSView,        // macOS CGL: NSView*
@@ -23,11 +23,11 @@ enum class NativeSurfaceKind : std::uint8_t {
 // window keeps the native handle alive until the bridge's Tgfx window has been
 // released.
 struct PlatformNativeSurface {
-  NativeSurfaceKind kind = NativeSurfaceKind::None;
+  NativeSurfaceKind kind = NativeSurfaceKind::kNone;
   void* handle = nullptr;
 
   [[nodiscard]] auto IsValid() const noexcept -> bool {
-    return kind != NativeSurfaceKind::None && handle != nullptr;
+    return kind != NativeSurfaceKind::kNone && handle != nullptr;
   }
 };
 

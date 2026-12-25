@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <clocale>
+#include <cstdint>
 #include <functional>
 #include <utility>
 #include <memory>
@@ -152,6 +153,9 @@ class LinuxWindow final : public PlatformWindow {
   }
 
   [[nodiscard]] auto NativeSurface() const -> PlatformNativeSurface override {
+    // X11 Window is an XID (an integer type); the bridge carries it as an
+    // opaque handle without dereferencing it.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     return {NativeSurfaceKind::X11Window, reinterpret_cast<void*>(window_)};
   }
 

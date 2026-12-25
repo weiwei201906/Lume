@@ -6,8 +6,12 @@
 // lume.embedder imports.
 module;
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 module lume.embedder;
 

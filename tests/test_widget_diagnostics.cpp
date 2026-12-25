@@ -215,7 +215,7 @@ LUME_TEST(invalid_child_warning_is_rate_limited_but_every_entry_is_counted) {
   const auto reject_once = [&] {
     try {
       parent->ReconcileChildren({nullptr});
-    } catch (const std::invalid_argument&) {
+    } catch (const std::invalid_argument&) {  // NOLINT(bugprone-empty-catch)
       // Expected in debug builds; the counters are updated before the throw.
     }
   };

@@ -27,7 +27,7 @@ auto MakeFixture() -> Fixture {
                    .WithWidth(200.0F)
                    .WithHeight(60.0F)
                    .WithBackground(
-                       lume::Color::FromRgba8(static_cast<std::uint8_t>(30 + index * 60), 40, 50))
+                       lume::Color::FromRgba8(static_cast<std::uint8_t>(30 + (index * 60)), 40, 50))
                    .WithOnClick([clicks = fixture.clicks, index] { ++(*clicks)[index]; })
                    .Build();
     fixture.rows.push_back(row);
@@ -63,7 +63,7 @@ auto CountRectsAtTop(const lume::Frame& frame, float top) -> std::size_t {
 }
 
 LUME_TEST(layout_measures_natural_height_and_offset_shifts_bounds) {
-  Fixture fixture = MakeFixture();
+  const Fixture fixture = MakeFixture();
   fixture.scroll->Layout(200.0F, 100.0F);
 
   // The viewport keeps its definite height while the content is measured at
@@ -128,7 +128,7 @@ LUME_TEST(layout_measures_natural_height_and_offset_shifts_bounds) {
 }
 
 LUME_TEST(hit_testing_follows_the_scroll_offset) {
-  Fixture fixture = MakeFixture();
+  const Fixture fixture = MakeFixture();
   lume::WidgetTree tree;
   tree.Mount(fixture.scroll);
   fixture.scroll->Layout(200.0F, 100.0F);
@@ -157,7 +157,7 @@ LUME_TEST(hit_testing_follows_the_scroll_offset) {
 }
 
 LUME_TEST(drag_scrolls_and_cancels_the_pending_click) {
-  Fixture fixture = MakeFixture();
+  const Fixture fixture = MakeFixture();
   lume::WidgetTree tree;
   tree.Mount(fixture.scroll);
   fixture.scroll->Layout(200.0F, 100.0F);
@@ -186,7 +186,7 @@ LUME_TEST(drag_scrolls_and_cancels_the_pending_click) {
 }
 
 LUME_TEST(shrunken_content_reclamps_the_offset_after_layout) {
-  Fixture fixture = MakeFixture();
+  const Fixture fixture = MakeFixture();
   fixture.scroll->Layout(200.0F, 100.0F);
   fixture.scroll->SetScrollOffset(80.0F);
   LUME_CHECK_EQ(fixture.scroll->ScrollOffset(), 80.0F);
@@ -208,7 +208,7 @@ LUME_TEST(shrunken_content_reclamps_the_offset_after_layout) {
 }
 
 LUME_TEST(set_child_replaces_content_and_registry_exposes_scroll_view) {
-  Fixture fixture = MakeFixture();
+  const Fixture fixture = MakeFixture();
   auto replacement = Options().WithHeight(30.0F).WithWidth(200.0F).Build();
   fixture.scroll->SetChild(replacement);
   LUME_CHECK(fixture.scroll->Child() == replacement);

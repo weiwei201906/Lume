@@ -103,6 +103,7 @@ class Probe : public lume::StatefulWidget {
   [[nodiscard]] auto StatePtr() -> ProbeState* {
     // The state created by CreateState() is always ProbeState; static_cast
     // keeps the test itself buildable with -fno-rtti.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     return static_cast<ProbeState*>(StateObject());
   }
 
@@ -146,6 +147,7 @@ class Panel : public lume::StatefulWidget {
   }
 
   [[nodiscard]] auto StatePtr() -> PanelState* {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     return static_cast<PanelState*>(StateObject());
   }
 
@@ -194,12 +196,15 @@ class KeyedList : public lume::StatefulWidget {
     order = std::move(next_order);
     with_label = next_with_label;
     label = std::move(next_label);
+    // RTTI is disabled; CreateState() always returns KeyedListState.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     if (auto* state = static_cast<KeyedListState*>(StateObject()); state != nullptr) {
       state->SetState();
     }
   }
 
   [[nodiscard]] auto Builds() -> int {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     const auto* state = static_cast<KeyedListState*>(StateObject());
     return state == nullptr ? -1 : state->builds;
   }

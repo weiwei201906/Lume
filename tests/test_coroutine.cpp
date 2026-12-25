@@ -67,7 +67,7 @@ auto OuterSleep(int* woke) -> lume::Task<void> {
 // project's CamelCase function naming rule does not apply to them.
 // NOLINTBEGIN(readability-identifier-naming)
 struct CaptureFrame {
-  lume::PromiseBase** slot;
+  lume::PromiseBase** slot = nullptr;
   lume::Task<void>::Handle* handle_slot = nullptr;
   bool register_twice = false;
 
@@ -81,6 +81,7 @@ struct CaptureFrame {
     if (handle_slot != nullptr) {
       *handle_slot = handle;
     }
+    // NOLINTNEXTLINE(misc-const-correctness): registration mutates the scheduler.
     lume::CoroutineScheduler* scheduler = lume::CoroutineScheduler::Current();
     scheduler->AddFrameWaiter(handle);
     if (register_twice) {
@@ -92,7 +93,7 @@ struct CaptureFrame {
 };
 
 struct CaptureTimer {
-  lume::PromiseBase** slot;
+  lume::PromiseBase** slot = nullptr;
   std::chrono::nanoseconds delay;
   lume::Task<void>::Handle* handle_slot = nullptr;
   bool register_twice = false;
@@ -107,6 +108,7 @@ struct CaptureTimer {
     if (handle_slot != nullptr) {
       *handle_slot = handle;
     }
+    // NOLINTNEXTLINE(misc-const-correctness): registration mutates the scheduler.
     lume::CoroutineScheduler* scheduler = lume::CoroutineScheduler::Current();
     scheduler->AddTimer(handle, delay);
     if (register_twice) {
@@ -118,7 +120,7 @@ struct CaptureTimer {
 };
 
 struct CaptureExternal {
-  lume::PromiseBase** slot;
+  lume::PromiseBase** slot = nullptr;
   lume::Task<void>::Handle* handle_slot = nullptr;
   bool register_twice = false;
 
@@ -132,6 +134,7 @@ struct CaptureExternal {
     if (handle_slot != nullptr) {
       *handle_slot = handle;
     }
+    // NOLINTNEXTLINE(misc-const-correctness): registration mutates the scheduler.
     lume::CoroutineScheduler* scheduler = lume::CoroutineScheduler::Current();
     scheduler->AddExternalWaiter(handle, nullptr, nullptr);
     if (register_twice) {
@@ -145,7 +148,7 @@ struct CaptureExternal {
 // Parks without registering a scheduler wait list. A scheduled root already has
 // its scheduler node handle and owner set, so a direct Resume is a valid wake-up.
 struct CaptureUnregistered {
-  lume::PromiseBase** slot;
+  lume::PromiseBase** slot = nullptr;
 
   [[nodiscard]] auto await_ready() const noexcept -> bool {
     return false;
@@ -358,6 +361,7 @@ auto TestResumeFromOtherScheduler() -> bool {
 // coroutine is resumed exactly once at the next frame.
 auto TestDoubleFrameRegistrationRefused() -> bool {
   lume::CoroutineScheduler scheduler;
+  // NOLINTNEXTLINE(misc-const-correctness): the capture writes through PromiseBase**.
   lume::PromiseBase* parked = nullptr;
   int runs = 0;
   scheduler.Schedule(ParkOnFrameTwice(&parked, &runs));
@@ -380,6 +384,7 @@ auto TestDoubleFrameRegistrationRefused() -> bool {
 // fires at its deadline only.
 auto TestDoubleTimerRegistrationRefused() -> bool {
   lume::CoroutineScheduler scheduler;
+  // NOLINTNEXTLINE(misc-const-correctness): the capture writes through PromiseBase**.
   lume::PromiseBase* parked = nullptr;
   int runs = 0;
   scheduler.Schedule(ParkOnTimerTwice(&parked, &runs, 16ms));
@@ -433,6 +438,7 @@ auto TestDoubleExternalRegistrationRefused() -> bool {
 // coroutine once and the refused timer never fires later.
 auto TestFrameNodeRejectsOtherRegistrations() -> bool {
   lume::CoroutineScheduler scheduler;
+  // NOLINTNEXTLINE(misc-const-correctness): the capture writes through PromiseBase**.
   lume::PromiseBase* parked = nullptr;
   lume::Task<void>::Handle handle{};
   int runs = 0;
@@ -461,6 +467,7 @@ auto TestFrameNodeRejectsOtherRegistrations() -> bool {
 // earlier delay would otherwise fire first), and the coroutine wakes once.
 auto TestTimerNodeRejectsOtherRegistrations() -> bool {
   lume::CoroutineScheduler scheduler;
+  // NOLINTNEXTLINE(misc-const-correctness): the capture writes through PromiseBase**.
   lume::PromiseBase* parked = nullptr;
   lume::Task<void>::Handle handle{};
   int runs = 0;

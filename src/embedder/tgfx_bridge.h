@@ -58,7 +58,7 @@ enum class TgfxBackend : std::uint8_t { OpenGL, Vulkan, D3D12, Metal };
 
 [[nodiscard]] constexpr auto NativeSurfaceKindName(NativeSurfaceKind kind) -> const char* {
   switch (kind) {
-    case NativeSurfaceKind::None:
+    case NativeSurfaceKind::kNone:
       return "none";
     case NativeSurfaceKind::X11Window:
       return "x11-window";

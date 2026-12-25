@@ -52,18 +52,21 @@ class Counter : public lume::StatefulWidget {
   }
 
   void Increment(int delta = 1) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
       state->Increment(delta);
     }
   }
 
   void SetValue(int value) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
       state->SetValue(value);
     }
   }
 
   auto Value() -> int {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     if (auto* state = static_cast<CounterState*>(StateObject()); state != nullptr) {
       return state->value;
     }
@@ -357,12 +360,14 @@ LUME_TEST(parent_retains_cached_child_state) {
   class Panel : public lume::StatefulWidget {
    public:
     void Rebuild() {
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
       if (auto* state = static_cast<PanelState*>(StateObject()); state != nullptr) {
         state->Rebuild();
       }
     }
 
     auto Child() -> std::shared_ptr<Counter> {
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
       if (auto* state = static_cast<PanelState*>(StateObject()); state != nullptr) {
         return state->BuildChild();
       }

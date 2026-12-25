@@ -155,11 +155,15 @@ class OnUpdateClicker : public lume::Widget {
 
   void UpdateFrom(const lume::Widget& next) override {
     Widget::UpdateFrom(next);
+    // RTTI-free build: reconciliation matched the same Widget::TypeId().
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     step_ = static_cast<const OnUpdateClicker&>(next).step_;
   }
 
   void OnUpdate(const lume::Widget& next) override {
     Widget::OnUpdate(next);
+    // RTTI-free build: OnUpdate runs on a retained widget of the same type.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     step_ = static_cast<const OnUpdateClicker&>(next).step_;
     // `this` is the retained object, never the fresh shell.
     SetOnClick([this] { clicks_ += step_; });
@@ -217,7 +221,7 @@ LUME_TEST(constructor_this_callbacks_stay_on_the_retained_object_across_rebuilds
       Click(tree, 10.0F, 10.0F);
     }
     Click(tree, 10.0F, 80.0F);
-    LUME_CHECK_EQ(counter->Clicks(), 1 + (rebuild + 1) * 3);
+    LUME_CHECK_EQ(counter->Clicks(), 1 + ((rebuild + 1) * 3));
     LUME_CHECK_EQ(host->Clicks(), 1 + (rebuild + 1));
   }
   tree.Unmount();

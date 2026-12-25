@@ -55,6 +55,8 @@ class Counter : public lume::StatefulWidget {
 
  private:
   [[nodiscard]] auto StatePtr() -> CounterState* {
+    // RTTI is disabled; CreateState() always returns CounterState.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     return static_cast<CounterState*>(StateObject());
   }
 
