@@ -25,10 +25,6 @@ enum class NativeSurfaceKind : std::uint8_t {
 struct PlatformNativeSurface {
   NativeSurfaceKind kind = NativeSurfaceKind::kNone;
   void* handle = nullptr;
-
-  [[nodiscard]] auto IsValid() const noexcept -> bool {
-    return kind != NativeSurfaceKind::kNone && handle != nullptr;
-  }
 };
 
 }  // namespace lume::detail

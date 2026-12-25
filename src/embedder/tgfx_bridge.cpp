@@ -43,7 +43,7 @@ auto CreateTgfxWindow(PlatformWindow& platform) -> std::shared_ptr<tgfx::Window>
                  << "'";
       return;
     }
-    if (!surface.IsValid()) {
+    if (surface.kind == NativeSurfaceKind::kNone || surface.handle == nullptr) {
       LOG(ERROR) << "tgfx bridge: platform window reported no native surface for backend '"
                  << BackendName(backend) << "'";
       return;

@@ -62,7 +62,7 @@ auto main() -> int {
     return 1;
   }
   const lume::detail::PlatformNativeSurface surface = window.NativeSurface();
-  if (surface.kind != lume::detail::NativeSurfaceKind::X11Window || surface.IsValid()) {
+  if (surface.kind != lume::detail::NativeSurfaceKind::X11Window || surface.handle != nullptr) {
     return 1;
   }
   return 0;
